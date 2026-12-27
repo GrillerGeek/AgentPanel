@@ -25,8 +25,8 @@ terminal. Built on Tauri (Rust) + React + xterm.js.
 - **Open in editor** — one-click tab bar button to open the active local worktree in your editor;
   configurable command (`code`, `cursor`, `code-insiders`, …) via Settings.
 - **Quick open** (`Ctrl+P`, active local worktree), **command palette** (`Ctrl+Shift+P`), keyboard
-  shortcuts (`Ctrl+T/W/Tab/1–9`), session restore, and **12 themes** (Tokyo Night, Catppuccin,
-  Dracula, Nord, Solarized, …).
+  shortcuts (`Ctrl+T/W/Tab/1–9`; on macOS `Cmd+W` closes), session restore, and **12 themes**
+  (Tokyo Night, Catppuccin, Dracula, Nord, Solarized, …).
 
 ## User guide
 

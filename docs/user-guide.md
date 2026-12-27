@@ -85,6 +85,13 @@ program. A terminal can therefore keep running after its tab disappears.
 | Existing terminal imported through **Machines & terminals**, local or remote | Detaches | Detaches |
 | Terminal created for a remote project | Detaches | Detaches |
 
+Close the current terminal with **Ctrl+W** on Windows and Linux, or **Cmd+W** on macOS, where
+Ctrl+W goes to the shell and deletes a word. AgentPanel asks first when closing would end an
+agent that is running or waiting for input, whether you use the ✕ on a tab or pane, the
+keyboard, or the command palette. Closing every terminal in a worktree at once always asks,
+and says how many agents are still active. **Don't ask again** turns off either question.
+Detaching never asks.
+
 To stop a remote program, finish or exit it in its terminal. If exiting an agent returns you
 to a shell, that shell is still a live program: run `exit` when you are done with it too.
 Closing its tab is not a stop command. Use **Machines & terminals** to attach again if you

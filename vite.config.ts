@@ -13,6 +13,7 @@ export default defineConfig(async () => ({
     // Git worktrees parked under .claude/ carry their own copy of the tests;
     // they have no node_modules of their own and must not run from here.
     exclude: [...configDefaults.exclude, "**/.claude/**"],
+    setupFiles: ["./src/test/setup.ts"],
   },
 
   build: {

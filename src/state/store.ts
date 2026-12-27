@@ -18,11 +18,12 @@ import type {
   Worktree,
   WorktreeStatus,
 } from "../types";
-import type { AgentState } from "./activity";
+import { aggregateAgentState, agentStateLabel, type AgentState } from "./activity";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
 import { pasteToPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
+import { displayLabels } from "../lib/tabLabels";
 
 let toastSeq = 0;
 let refreshingStatuses = false;
@@ -207,6 +208,14 @@ interface AppState {
   /** close one pane; if it was the tab's last pane, close the tab */
   closePane: (tabId: string, paneId: string) => void;
   closeTab: (id: string) => void;
+  /** close a tab, asking first if an agent in it is working. This and the two
+   *  below are what every button, shortcut and command should call. They do
+   *  nothing while another question is open. */
+  requestCloseTab: (id: string) => Promise<void>;
+  /** close one pane, asking first if its agent is working */
+  requestClosePane: (tabId: string, paneId: string) => Promise<void>;
+  /** close all of a worktree's terminals, asking first unless it only detaches */
+  requestCloseSession: (worktreeId: string) => Promise<void>;
   updateSettings: (partial: Partial<Settings>) => void;
   setActiveTab: (id: string) => void;
   /** make a worktree the active one (its tabs fill the tab bar), returning to the
@@ -253,6 +262,14 @@ interface AppState {
   /** resolve the open confirmation (called by ConfirmDialog) */
   resolveConfirm: (ok: boolean, dontAskAgain?: boolean) => void;
 }
+
+/** Closing this pane stops a Herdr program, rather than detaching from it. */
+const stopsHerdrProgram = (p: Pane) => !!p.runtime && !p.runtime.attachOnly && !p.runtime.target;
+
+/** Closing this tab only detaches; its programs keep running. */
+const onlyDetaches = (t: TerminalTab) => !!t.attachment || !!t.remote;
+
+const isWorking = (state: AgentState | undefined) => state === "running" || state === "awaiting";
 
 /** Build a fresh single-pane tab for a worktree. */
 function newPane(initialCommand?: string, remote?: RemoteTarget): Pane {
@@ -681,7 +698,7 @@ export const useStore = create<AppState>((set, get) => ({
         paneSessions,
       };
     });
-    if (pane?.runtime && !pane.runtime.attachOnly && !pane.runtime.target) {
+    if (pane && stopsHerdrProgram(pane)) {
       const id = get().paneSessions[paneId];
       if (id === undefined) {
         void get().requestConfirm({ message: "Forget this unconnected pane?",
@@ -694,7 +711,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   closeTab: (id) => {
-    const persistent = get().terminals.find((t) => t.id === id)?.panes.filter((p) => p.runtime && !p.runtime.attachOnly && !p.runtime.target) ?? [];
+    const persistent = get().terminals.find((t) => t.id === id)?.panes.filter(stopsHerdrProgram) ?? [];
     const complete = () => set((s) => {
       const tab = s.terminals.find((t) => t.id === id);
       const terminals = s.terminals.filter((t) => t.id !== id);
@@ -728,6 +745,42 @@ export const useStore = create<AppState>((set, get) => ({
       void Promise.all(persistent.map((p) => invoke("herdr_terminate", { id: get().paneSessions[p.id] })))
         .then(complete).catch((err) => get().pushToast(`Could not stop terminal: ${err}`));
     } else complete();
+  },
+
+  requestCloseTab: async (id) => {
+    const tab = get().terminals.find((t) => t.id === id);
+    if (!tab || get().confirmState) return;
+    if (await confirmClosingPanes(tab, tab.panes)) get().closeTab(id);
+  },
+
+  requestClosePane: async (tabId, paneId) => {
+    const tab = get().terminals.find((t) => t.id === tabId);
+    const pane = tab?.panes.find((p) => p.id === paneId);
+    if (!tab || !pane || get().confirmState) return;
+    if (await confirmClosingPanes(tab, [pane])) get().closePane(tabId, paneId);
+  },
+
+  requestCloseSession: async (worktreeId) => {
+    const { terminals, agentStatus, repositories, worktrees, confirmState } = get();
+    const tabs = terminals.filter((t) => t.worktreeId === worktreeId);
+    if (tabs.length === 0 || confirmState) return;
+    if (!tabs.every(onlyDetaches)) {
+      const working = tabs.flatMap((t) => t.panes).filter((p) => isWorking(agentStatus[p.id])).length;
+      const name = worktreeLabels(repositories, worktrees)[worktreeId]?.branch ?? "this worktree";
+      const ending =
+        working === 0 ? "Ends the shell sessions in this worktree."
+        : working === 1 ? "1 agent is still active here — closing ends its session."
+        : `${working} agents are still active here — closing ends their sessions.`;
+      const ok = await get().requestConfirm({
+        message: `Close all terminals in "${name}"?`,
+        detail: `${ending} Your code isn't affected.`,
+        confirmLabel: "Close",
+        danger: true,
+        dontAskKey: "close-session",
+      });
+      if (!ok) return;
+    }
+    await get().closeWorktreeTerminals(worktreeId);
   },
 
   setActiveTab: (id) =>
@@ -961,6 +1014,28 @@ export const useStore = create<AppState>((set, get) => ({
     resolve?.(ok);
   },
 }));
+
+/** Ask before closing `panes` of `tab` if an agent in them is working. Resolves
+ *  true when closing should go ahead. */
+async function confirmClosingPanes(tab: TerminalTab, panes: Pane[]): Promise<boolean> {
+  const { terminals, agentStatus, paneSessions, repositories, worktrees, requestConfirm } = useStore.getState();
+  const state = aggregateAgentState(panes.map((p) => agentStatus[p.id]).filter(isWorking));
+  if (onlyDetaches(tab) || !state) return true;
+  // closeTab and closePane ask their own question about a Herdr pane that never
+  // connected. Leave it to them, so nobody answers two questions for one close.
+  if (panes.some((p) => stopsHerdrProgram(p) && paneSessions[p.id] === undefined)) return true;
+
+  const siblings = terminals.filter((t) => t.worktreeId === tab.worktreeId);
+  const branch = worktreeLabels(repositories, worktrees)[tab.worktreeId]?.branch;
+  const label = displayLabels(siblings.map((t) => t.title), branch)[siblings.indexOf(tab)];
+  return requestConfirm({
+    message: panes.length < tab.panes.length ? `Close this pane of "${label}"?` : `Close "${label}"?`,
+    detail: `An agent here is ${agentStateLabel(state)} — closing ends its session.`,
+    confirmLabel: "Close",
+    danger: true,
+    dontAskKey: "close-running-tab",
+  });
+}
 
 /** The worktree whose terminals are currently shown — derived from the active
  *  tab, so it's always consistent with which tab is focused. */

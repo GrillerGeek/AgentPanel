@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { displayLabels } from "./TabBar";
+import { displayLabels } from "../lib/tabLabels";
 
 describe("displayLabels", () => {
   const branch = "feature/login";

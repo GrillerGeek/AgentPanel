@@ -36,9 +36,9 @@ export function CommandPalette({
   const splitActiveTab = useStore((s) => s.splitActiveTab);
   const runAgentInActive = useStore((s) => s.runAgentInActive);
   const setActiveWorktree = useStore((s) => s.setActiveWorktree);
-  const closeWorktreeTerminals = useStore((s) => s.closeWorktreeTerminals);
+  const requestCloseSession = useStore((s) => s.requestCloseSession);
   const updateSettings = useStore((s) => s.updateSettings);
-  const closeTab = useStore((s) => s.closeTab);
+  const requestCloseTab = useStore((s) => s.requestCloseTab);
 
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
@@ -66,12 +66,12 @@ export function CommandPalette({
         cmds.push({ id: `agent:${cmd}`, title: `Run ▶ ${cmd} in a new terminal`, run: () => runAgentInActive(cmd) });
       }
       }
-      cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", run: () => closeTab(activeTabId) });
+      cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", run: () => requestCloseTab(activeTabId) });
       if (activeWorktreeId) {
         cmds.push({
           id: "close-session",
           title: attached ? "Detach current terminal session" : "Close current session (all its terminals)",
-          run: () => void closeWorktreeTerminals(activeWorktreeId),
+          run: () => void requestCloseSession(activeWorktreeId),
         });
       }
     }
@@ -113,9 +113,9 @@ export function CommandPalette({
     splitActiveTab,
     runAgentInActive,
     setActiveWorktree,
-    closeWorktreeTerminals,
+    requestCloseSession,
     updateSettings,
-    closeTab,
+    requestCloseTab,
     openWorktreeTerminal,
   ]);
 

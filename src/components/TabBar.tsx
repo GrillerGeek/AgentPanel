@@ -8,43 +8,10 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
 import { aggregateAgentState, agentStateLabel, type AgentState } from "../state/activity";
+import { displayLabels } from "../lib/tabLabels";
 
 // Tab color swatches for the right-click menu.
 const TAB_COLORS = ["#f7768e", "#e0af68", "#9ece6a", "#7dcfff", "#7aa2f7", "#bb9af7"];
-
-/**
- * Base tab label. The branch/worktree is already shown permanently in the tab-bar
- * context chip on the left, so we don't repeat it on each tab:
- *  - a default tab (title == branch)        -> "Terminal" (generic)
- *  - an agent tab  (title == "branch · cmd")-> "cmd"      (generic)
- *  - a custom-renamed tab                   -> shown as-is (not generic)
- *
- * `generic` labels get numbered when several share the same text; custom names
- * are left exactly as the user typed them.
- */
-function labelInfo(title: string, branch?: string): { text: string; generic: boolean } {
-  if (!branch) return { text: title, generic: false };
-  if (title === branch) return { text: "Terminal", generic: true };
-  const prefix = `${branch} · `;
-  if (title.startsWith(prefix)) return { text: title.slice(prefix.length), generic: true };
-  return { text: title, generic: false };
-}
-
-/** Resolve display labels for a worktree's tabs, numbering repeated generic ones. */
-export function displayLabels(titles: string[], branch?: string): string[] {
-  const infos = titles.map((t) => labelInfo(t, branch));
-  const counts = new Map<string, number>();
-  for (const i of infos) if (i.generic) counts.set(i.text, (counts.get(i.text) ?? 0) + 1);
-  const seen = new Map<string, number>();
-  return infos.map((i) => {
-    if (i.generic && (counts.get(i.text) ?? 0) > 1) {
-      const n = (seen.get(i.text) ?? 0) + 1;
-      seen.set(i.text, n);
-      return `${i.text} ${n}`;
-    }
-    return i.text;
-  });
-}
 
 export function TabBar({
   onOpenSettings,
@@ -66,14 +33,13 @@ export function TabBar({
   const worktrees = useStore((s) => s.worktrees);
   const labels = useMemo(() => worktreeLabels(repositories, worktrees), [repositories, worktrees]);
   const setActiveTab = useStore((s) => s.setActiveTab);
-  const closeTab = useStore((s) => s.closeTab);
+  const requestCloseTab = useStore((s) => s.requestCloseTab);
   const duplicateActiveTerminal = useStore((s) => s.duplicateActiveTerminal);
   const splitActiveTab = useStore((s) => s.splitActiveTab);
   const reorderTab = useStore((s) => s.reorderTab);
   const runAgentInActive = useStore((s) => s.runAgentInActive);
   const agentCommands = useStore((s) => s.settings.agentCommands);
   const agentStatus = useStore((s) => s.agentStatus);
-  const requestConfirm = useStore((s) => s.requestConfirm);
   const renameTab = useStore((s) => s.renameTab);
   const setTabColor = useStore((s) => s.setTabColor);
   const editorCommand = useStore((s) => s.settings.editorCommand);
@@ -211,21 +177,9 @@ export function TabBar({
             className="tab-close"
             title={t.attachment || t.remote ? "Detach terminal (leave program running)" : "Close terminal"}
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={async (e) => {
+            onClick={(e) => {
               e.stopPropagation();
-              if (!t.attachment && !t.remote && (tabState === "running" || tabState === "awaiting")) {
-                if (
-                  !(await requestConfirm({
-                    message: `Close "${label}"?`,
-                    detail: `An agent here is ${agentStateLabel(tabState)} — closing ends its session.`,
-                    confirmLabel: "Close",
-                    danger: true,
-                    dontAskKey: "close-running-tab",
-                  }))
-                )
-                  return;
-              }
-              closeTab(t.id);
+              void requestCloseTab(t.id);
             }}
           >
             ✕

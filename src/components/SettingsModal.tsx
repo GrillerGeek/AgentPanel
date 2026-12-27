@@ -4,6 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { useStore } from "../state/store";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { runUpdateCheck } from "../lib/updater";
+import { IS_MAC } from "../lib/platform";
 import { getTelemetryConsent, setTelemetryConsent } from "../lib/telemetry";
 import { SCHEMES } from "../themes/schemes";
 import type { ShellInfo } from "../types";
@@ -442,7 +443,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <span>Keyboard shortcuts</span>
           <ul className="shortcut-list">
             <li><kbd>Ctrl+Shift+P</kbd> Command palette</li>
-            <li><kbd>Ctrl+T</kbd> New terminal · <kbd>Ctrl+W</kbd> Close terminal</li>
+            <li><kbd>Ctrl+T</kbd> New terminal · <kbd>{IS_MAC ? "Cmd+W" : "Ctrl+W"}</kbd> Close terminal</li>
             <li><kbd>Ctrl+Tab</kbd> Next tab · <kbd>Ctrl+1–9</kbd> Select tab</li>
             <li><kbd>Ctrl+Shift+↓ / ↑</kbd> Switch session (worktree)</li>
             <li><kbd>Ctrl+F</kbd> Find in terminal</li>

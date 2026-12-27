@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import App from "./App";
+import { useStore } from "./state/store";
+
+// Pin the platform so the shortcuts are the same on every machine that runs this.
+vi.mock("./lib/platform", () => ({ IS_MAC: false }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "list_repositories" ? [] : undefined)),
+}));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
+vi.mock("./lib/appInfo", () => ({ applyVersionWindowTitle: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("./lib/telemetry", () => ({ initTelemetry: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("./Terminal", () => ({ TerminalPane: () => null }));
+vi.mock("./components/TelemetryBanner", () => ({ TelemetryBanner: () => null }));
+
+const s = () => useStore.getState();
+
+beforeEach(async () => {
+  Element.prototype.scrollIntoView = vi.fn(); // jsdom has none; the palette calls it
+  render(<App />);
+  // Let startup finish first: it restores the saved session over the tabs.
+  await waitFor(() => expect(screen.getByText("Select a worktree to open a terminal.")).toBeInTheDocument());
+  await new Promise((r) => setTimeout(r));
+  useStore.setState({
+    terminals: [{ id: "t1", worktreeId: "/wt1", cwd: "/wt1", title: "feature", panes: [{ id: "p1" }, { id: "p2" }] }],
+    activeTabId: "t1",
+    agentStatus: { p1: "running", p2: "running" },
+  });
+  await screen.findAllByTitle("Close pane");
+});
+
+afterEach(() => {
+  if (s().confirmState) s().resolveConfirm(false);
+  cleanup();
+  useStore.setState({ terminals: [], activeTabId: null, agentStatus: {} });
+});
+
+describe("closing from the window", () => {
+  it("asks on Ctrl+W when an agent is working", () => {
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    expect(s().confirmState?.dontAskKey).toBe("close-running-tab");
+    expect(s().terminals).toHaveLength(1);
+  });
+
+  it("asks on the pane ✕ when its agent is working", () => {
+    fireEvent.click(screen.getAllByTitle("Close pane")[0]);
+    expect(s().confirmState?.dontAskKey).toBe("close-running-tab");
+    expect(s().terminals[0].panes).toHaveLength(2);
+  });
+
+  it("asks from the palette when an agent is working", async () => {
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await userEvent.click(await screen.findByText("Close active terminal"));
+    expect(s().confirmState?.dontAskKey).toBe("close-running-tab");
+  });
+
+  it("asks before closing the session from the palette or the session list", async () => {
+    fireEvent.click(screen.getByTitle("Close all terminals in this worktree"));
+    expect(s().confirmState?.dontAskKey).toBe("close-session");
+    s().resolveConfirm(false);
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await userEvent.click(await screen.findByText("Close current session (all its terminals)"));
+    expect(s().confirmState?.dontAskKey).toBe("close-session");
+    expect(s().terminals).toHaveLength(1);
+  });
+
+  it("takes Ctrl+Shift+T without opening a tab", () => {
+    // fireEvent returns false when the key was consumed
+    expect(fireEvent.keyDown(window, { key: "T", ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(s().terminals).toHaveLength(1);
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    expect(s().terminals).toHaveLength(2);
+  });
+});
