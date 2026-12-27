@@ -35,6 +35,7 @@ export interface ClosedTab {
   title: string;
   color?: string;
   titlePinned?: boolean;
+  agent?: boolean;
 }
 
 const CLOSED_TABS_LIMIT = 10;
@@ -319,8 +320,8 @@ function recordClosed(closed: ClosedTab[], tabs: TerminalTab[]): ClosedTab[] {
   const local = tabs.filter((t) => !t.attachment && !t.remote && !t.panes.some((p) => p.runtime));
   return [
     ...closed,
-    ...local.map(({ worktreeId, repoId, cwd, title, color, titlePinned }) =>
-      ({ worktreeId, repoId, cwd, title, color, titlePinned })),
+    ...local.map(({ worktreeId, repoId, cwd, title, color, titlePinned, agent }) =>
+      ({ worktreeId, repoId, cwd, title, color, titlePinned, agent })),
   ].slice(-CLOSED_TABS_LIMIT);
 }
 
@@ -1088,14 +1089,20 @@ export const useStore = create<AppState>((set, get) => ({
   reopenLastTab: () => {
     const { closedTabs, worktrees, pushToast } = get();
     const last = closedTabs.at(-1);
-    if (!last) return;
+    if (!last) {
+      pushToast("Nothing to reopen.", "info");
+      return;
+    }
     set({ closedTabs: closedTabs.slice(0, -1) });
-    if (!Object.values(worktrees).flat().some((w) => w.id === last.worktreeId)) {
+    const wt = Object.values(worktrees).flat().find((w) => w.id === last.worktreeId);
+    if (!wt) {
       pushToast("That worktree no longer exists.");
       return;
     }
+    // An agent tab comes back as a plain shell, so it can't keep the agent's name.
+    const title = last.agent && !last.titlePinned ? wt.name : last.title;
     const tab: TerminalTab = {
-      ...newTab(last.worktreeId, last.cwd, last.title),
+      ...newTab(last.worktreeId, last.cwd, title),
       repoId: last.repoId,
       color: last.color,
       titlePinned: last.titlePinned,

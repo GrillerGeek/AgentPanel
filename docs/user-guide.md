@@ -112,7 +112,8 @@ shortcut closes only one tab. Detaching never asks.
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
 **Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It
 starts a fresh shell in the same worktree with the tab's name and color; it does not restart
-the agent or restore what was on screen. A split tab comes back as a single terminal. Press
+the agent or restore what was on screen. An agent's tab comes back with the worktree's name,
+unless you renamed the tab yourself. A split tab comes back as a single terminal. Press
 again to go further back, up to the last 10 tabs. The list is forgotten when you quit, and
 does not include Herdr, imported or remote terminals, or tabs closed by removing a worktree.
 

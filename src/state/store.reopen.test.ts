@@ -43,6 +43,29 @@ describe("reopenLastTab", () => {
     expect(s().closedTabs).toHaveLength(0);
   });
 
+  it("does not keep an agent's name on the plain shell that replaces it", () => {
+    useStore.setState({ terminals: [{ ...t1, title: "Fixing the login bug", agent: true, color: "#7aa2f7" }] });
+    s().closeTab("t1");
+    s().reopenLastTab();
+    expect(s().terminals[0]).toMatchObject({ title: "feature", color: "#7aa2f7" });
+    expect(s().terminals[0].agent).toBeFalsy();
+  });
+
+  it("keeps a name the person gave an agent tab", () => {
+    useStore.setState({ terminals: [{ ...t1, title: "feature · claude", agent: true }] });
+    s().renameTab("t1", "Login work");
+    s().closeTab("t1");
+    s().reopenLastTab();
+    expect(s().terminals[0]).toMatchObject({ title: "Login work", titlePinned: true });
+  });
+
+  it("keeps the name of a tab that was not an agent's", () => {
+    useStore.setState({ terminals: [{ ...t1, title: "build" }] });
+    s().closeTab("t1");
+    s().reopenLastTab();
+    expect(s().terminals[0].title).toBe("build");
+  });
+
   it("gives the reopened terminal new tab and pane ids", () => {
     s().closeTab("t1");
     s().reopenLastTab();
@@ -71,10 +94,10 @@ describe("reopenLastTab", () => {
     expect(s().terminals.map((t) => t.title)).toEqual(["feature"]);
   });
 
-  it("does nothing when there is nothing to reopen", () => {
+  it("says so when there is nothing to reopen", () => {
     s().reopenLastTab();
     expect(s().terminals).toEqual([t1]);
-    expect(s().toasts).toHaveLength(0);
+    expect(s().toasts).toMatchObject([{ message: "Nothing to reopen.", kind: "info" }]);
   });
 
   it("keeps only the latest 10, most recent first", () => {
