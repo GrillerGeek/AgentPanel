@@ -103,9 +103,11 @@ program. A terminal can therefore keep running after its tab disappears.
 Close the current terminal with **Ctrl+W** on Windows and Linux, or **Cmd+W** on macOS, where
 Ctrl+W goes to the shell and deletes a word. AgentPanel asks first when closing would end an
 agent that is running or waiting for input, whether you use the ✕ on a tab or pane, the
-keyboard, or the command palette. Closing every terminal in a worktree at once always asks,
-and says how many agents are still active. **Don't ask again** turns off either question.
-Detaching never asks.
+keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
+terminal in a worktree at once asks too. If agents there are still active, it says how many and
+always asks; if none are, **Don't ask again** turns off the question. Questions about closing or
+deleting start on **Cancel**, so a key meant for the terminal does not confirm them. Holding the
+shortcut closes only one tab. Detaching never asks.
 
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
 **Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It
@@ -126,8 +128,10 @@ running. A Herdr terminal that is not connected may also keep running, so reconn
 if you want to stop it. When terminals will stop, notes or comments will be deleted, or a terminal is not
 connected, AgentPanel always asks and says how many. Otherwise **Don't ask again** turns off
 the question. Removing a worktree is a separate action that deletes a
-checkout directory after safety checks. For local worktrees, removal stops connected
-AgentPanel terminals after confirmation; remote removal follows the rules below.
+checkout directory after safety checks, along with the worktree's notes and review comments,
+including drafts. It always asks, and says how many notes and comments will be deleted. For
+local worktrees, removal stops connected AgentPanel terminals after confirmation; remote
+removal follows the rules below.
 
 ## Connect a remote machine
 
@@ -221,7 +225,7 @@ terminal; press Enter there to send them.
 A diff stays on screen while it refreshes. If a refresh fails, the last one stays, with a
 message, and an open comment is not interrupted.
 
-Removing a worktree or its repository deletes its comments and drafts.
+Removing a worktree or its repository deletes its comments and drafts. The question says how many.
 
 ## Review remote Git changes
 
@@ -268,8 +272,9 @@ retry or roll back a potentially completed operation automatically.
    machine do not block removal.
 3. Stop other editors/tools using the checkout, including other core sessions or app instances.
 4. Click the **✕** beside the linked worktree, not the repository's **✕**.
-5. Review the machine and full path in the confirmation. Choose **Cancel** to keep everything,
-   or **Remove remote worktree** to remove the clean checkout. Its branch is retained.
+5. Review the machine, the full path, and any notes and review comments that will be deleted.
+   Choose **Cancel** to keep everything, or **Remove remote worktree** to remove the clean
+   checkout. Its branch is retained.
 
 AgentPanel rejects primary, detached, locked, or missing worktrees, and checkouts containing
 modified, staged, untracked, or ignored files. A detached checkout needs a branch first so

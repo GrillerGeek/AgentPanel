@@ -2,14 +2,18 @@ import type { ConfirmRequest, DiffComment, TerminalTab, Worktree } from "../type
 import type { AgentState } from "../state/activity";
 import { parseDraftKey } from "./diffDrafts";
 
-interface RepoRemovalCounts {
+/** Notes and review text that go when their worktrees do. */
+interface ReviewCounts {
+  notes: number;
+  /** Saved review comments, and drafts of new ones. */
+  comments: number;
+}
+
+interface RepoRemovalCounts extends ReviewCounts {
   localTerminals: number;
   attachedTerminals: number;
   /** Herdr terminals AgentPanel started but cannot currently reach to stop. */
   unconnectedTerminals?: number;
-  notes: number;
-  /** Saved review comments, and drafts of new ones. */
-  comments: number;
 }
 
 interface RepoState {
@@ -29,19 +33,28 @@ export function repoWorktreeIds(state: Pick<RepoState, "worktrees" | "terminals"
   return ids;
 }
 
-/** What removing the repository would do, counting each pane as one terminal. */
-export function repoRemovalCounts(state: RepoState, repoId: string): Required<RepoRemovalCounts> {
-  const ids = [...repoWorktreeIds(state, repoId)];
-  const counts = { localTerminals: 0, attachedTerminals: 0, unconnectedTerminals: 0, notes: 0, comments: 0 };
-  for (const id of ids) {
+/** The notes and review comments that removing these worktrees would delete. */
+export function reviewCounts(
+  state: Pick<RepoState, "notes" | "diffComments" | "diffDrafts">,
+  worktreeIds: string[],
+): ReviewCounts {
+  const counts = { notes: 0, comments: 0 };
+  for (const id of worktreeIds) {
     if (state.notes[id]?.trim()) counts.notes++;
     counts.comments += state.diffComments[id]?.length ?? 0;
   }
   for (const key of Object.keys(state.diffDrafts)) {
     const draft = parseDraftKey(key);
     // An unfinished edit belongs to a saved comment, which is already counted.
-    if (draft && draft.commentId === undefined && ids.includes(draft.worktreeId)) counts.comments++;
+    if (draft && draft.commentId === undefined && worktreeIds.includes(draft.worktreeId)) counts.comments++;
   }
+  return counts;
+}
+
+/** What removing the repository would do, counting each pane as one terminal. */
+export function repoRemovalCounts(state: RepoState, repoId: string): Required<RepoRemovalCounts> {
+  const ids = [...repoWorktreeIds(state, repoId)];
+  const counts = { localTerminals: 0, attachedTerminals: 0, unconnectedTerminals: 0, ...reviewCounts(state, ids) };
   for (const tab of state.terminals) {
     if (!ids.includes(tab.worktreeId)) continue;
     for (const pane of tab.panes) {
@@ -58,13 +71,18 @@ export function repoRemovalCounts(state: RepoState, repoId: string): Required<Re
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** "deletes 1 note and 3 review comments", or "" when there is nothing to delete. */
+export function deletedText({ notes, comments }: ReviewCounts): string {
+  const deleted = [notes && plural(notes, "note"), comments && plural(comments, "review comment")].filter(Boolean);
+  return deleted.length ? `deletes ${deleted.join(" and ")}` : "";
+}
+
 export function repoRemovalRequest({
   name, localTerminals, attachedTerminals, unconnectedTerminals = 0, notes, comments,
 }: RepoRemovalCounts & { name: string }): ConfirmRequest {
-  const deleted = [notes && plural(notes, "note"), comments && plural(comments, "review comment")].filter(Boolean);
   const lost = [
     localTerminals && `stops ${plural(localTerminals, "terminal")}`,
-    deleted.length && `deletes ${deleted.join(" and ")}`,
+    deletedText({ notes, comments }),
   ].filter(Boolean);
   const detail = [
     lost.length && `This ${lost.join(" and ")}.`,

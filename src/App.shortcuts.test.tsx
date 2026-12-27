@@ -45,6 +45,28 @@ describe("closing from the window", () => {
     expect(s().terminals).toHaveLength(1);
   });
 
+  it("closes one idle tab however long Ctrl+W is held, and keeps the key from the shell", async () => {
+    const tab = s().terminals[0];
+    useStore.setState({ terminals: [tab, { ...tab, id: "t2" }, { ...tab, id: "t3" }], agentStatus: {} });
+    for (const repeat of [false, true, true]) {
+      // fireEvent returns false when the key was consumed
+      let passedOn = true;
+      await act(async () => { passedOn = fireEvent.keyDown(window, { key: "w", ctrlKey: true, repeat }); });
+      expect(passedOn).toBe(false);
+    }
+    expect(s().terminals).toHaveLength(2);
+  });
+
+  it("still takes a held Ctrl+W once no tab is left, or while the question is open", () => {
+    const hold = () => fireEvent.keyDown(window, { key: "w", ctrlKey: true, repeat: true });
+    act(() => void s().requestCloseTab("t1"));
+    expect(document.querySelector(".palette-backdrop")).not.toBeNull();
+    expect(hold()).toBe(false);
+    act(() => s().resolveConfirm(false));
+    act(() => s().closeTab("t1"));
+    expect(hold()).toBe(false);
+  });
+
   it("asks on the pane ✕ when its agent is working", () => {
     fireEvent.click(screen.getAllByTitle("Close pane")[0]);
     expect(s().confirmState?.dontAskKey).toBe("close-running-tab");
@@ -59,11 +81,11 @@ describe("closing from the window", () => {
 
   it("asks before closing the session from the palette or the session list", async () => {
     fireEvent.click(screen.getByTitle("Close all terminals in this worktree"));
-    expect(s().confirmState?.dontAskKey).toBe("close-session");
+    expect(s().confirmState?.message).toMatch(/^Close all terminals in/);
     s().resolveConfirm(false);
     fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
     await userEvent.click(await screen.findByText("Close current session (all its terminals)"));
-    expect(s().confirmState?.dontAskKey).toBe("close-session");
+    expect(s().confirmState?.message).toMatch(/^Close all terminals in/);
     expect(s().terminals).toHaveLength(1);
   });
 

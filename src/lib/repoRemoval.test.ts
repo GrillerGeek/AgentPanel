@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { repoRemovalCounts, repoRemovalRequest, repoWorktreeIds } from "./repoRemoval";
+import { deletedText, repoRemovalCounts, repoRemovalRequest, repoWorktreeIds } from "./repoRemoval";
 import { draftKey } from "./diffDrafts";
 import type { TerminalTab, Worktree } from "../types";
 
@@ -40,6 +40,17 @@ describe("repoRemovalRequest", () => {
     expect(r.detail).toBe(`${lead} ${FOLDER}`);
     expect(r.confirmLabel).toBe(label);
     expect(r.dontAskKey).toBe(key);
+  });
+});
+
+describe("deletedText", () => {
+  it.each([
+    [{ notes: 1, comments: 3 }, "deletes 1 note and 3 review comments"],
+    [{ notes: 2, comments: 0 }, "deletes 2 notes"],
+    [{ notes: 0, comments: 1 }, "deletes 1 review comment"],
+    [{ notes: 0, comments: 0 }, ""],
+  ])("%o", (counts, text) => {
+    expect(deletedText(counts)).toBe(text);
   });
 });
 

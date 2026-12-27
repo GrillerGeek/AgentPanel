@@ -1,20 +1,26 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 
 /**
  * The single confirmation dialog, driven by `confirmState` in the store and the
  * promise-based `requestConfirm` action. Renders nothing until a confirm is
- * requested. Offers an optional "don't ask again" that persists per action.
+ * requested. Starts on Cancel when the answer could lose something, so a key
+ * meant for the terminal can't confirm it. Offers an optional "don't ask again" that persists per action.
  */
 export function ConfirmDialog() {
   const req = useStore((s) => s.confirmState);
   const resolve = useStore((s) => s.resolveConfirm);
   const [dontAsk, setDontAsk] = useState(false);
 
-  // Reset the checkbox whenever a new dialog opens.
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  // Reset the checkbox and focus whenever a new question opens, including one
+  // that replaces a question already on screen.
   useEffect(() => {
     setDontAsk(false);
+    (req?.danger ? cancelRef : confirmRef).current?.focus();
   }, [req]);
 
   // Escape = cancel (same as clicking the backdrop). This component stays
@@ -43,13 +49,13 @@ export function ConfirmDialog() {
         )}
         <div className="settings-actions">
           <button
+            ref={confirmRef}
             className={req.danger ? "danger-btn" : "add-btn"}
             onClick={() => resolve(true, dontAsk)}
-            autoFocus
           >
             {req.confirmLabel ?? "Confirm"}
           </button>
-          <button className="icon-btn" onClick={() => resolve(false)}>
+          <button ref={cancelRef} className="icon-btn" onClick={() => resolve(false)}>
             Cancel
           </button>
         </div>

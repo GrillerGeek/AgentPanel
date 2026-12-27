@@ -329,6 +329,13 @@ function App() {
       const action = matchAction(e, SHORTCUTS);
       const digit = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9";
       if (!action && !digit) return;
+      // Holding the close key closes one tab. Repeats are still taken, even with
+      // a question open or no tab left, so they never reach the shell or window.
+      if (action === "closeTerminal" && e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (document.querySelector(".palette-backdrop")) return; // a modal is open
       const st = useStore.getState();
       const { terminals, activeTabId } = st;

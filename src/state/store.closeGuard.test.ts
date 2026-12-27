@@ -36,7 +36,7 @@ describe("requestCloseTab", () => {
   it("asks when any pane is working, and keeps the tab on Cancel", async () => {
     useStore.setState({ agentStatus: { p1: "idle", p2: "running" } });
     const done = s().requestCloseTab("t1");
-    expect(s().confirmState?.dontAskKey).toBe("close-running-tab");
+    expect(s().confirmState).toMatchObject({ danger: true, dontAskKey: "close-running-tab" });
     s().resolveConfirm(false);
     await done;
     expect(s().terminals).toHaveLength(1);
@@ -144,16 +144,30 @@ describe("requestCloseSession", () => {
     expect(s().confirmState).toMatchObject({
       message: 'Close all terminals in "feature"?',
       detail: "2 agents are still active here — closing ends their sessions. Your code isn't affected.",
-      dontAskKey: "close-session",
+      danger: true,
     });
+    expect(s().confirmState?.dontAskKey).toBeUndefined();
     s().resolveConfirm(false);
     await done;
     expect(s().terminals).toHaveLength(2);
   });
 
+  it("asks about working agents even after \"don't ask again\" for idle sessions", async () => {
+    useStore.setState({ settings: { ...s().settings, confirmsDisabled: ["close-session"] }, agentStatus: { p1: "awaiting" } });
+    void s().requestCloseSession("/wt1");
+    expect(s().confirmState?.detail).toBe("1 agent is still active here — closing ends its session. Your code isn't affected.");
+    s().resolveConfirm(false);
+    useStore.setState({ agentStatus: { p1: "idle" } });
+    await s().requestCloseSession("/wt1");
+    expect(s().confirmState).toBeNull();
+    expect(s().terminals).toHaveLength(0);
+  });
+
   it("still asks when nothing is working, and closes when confirmed", async () => {
     const done = s().requestCloseSession("/wt1");
-    expect(s().confirmState?.detail).toBe("Ends the shell sessions in this worktree. Your code isn't affected.");
+    expect(s().confirmState).toMatchObject({
+      detail: "Ends the shell sessions in this worktree. Your code isn't affected.", danger: true, dontAskKey: "close-session",
+    });
     s().resolveConfirm(true);
     await done;
     expect(s().terminals).toHaveLength(0);

@@ -24,8 +24,8 @@ import { saveAllScrollback } from "../lib/scrollbackRegistry";
 import { pasteToPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import { displayLabels } from "../lib/tabLabels";
-import { repoWorktreeIds } from "../lib/repoRemoval";
 import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
+import { deletedText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
 export interface ClosedTab {
@@ -665,11 +665,13 @@ export const useStore = create<AppState>((set, get) => ({
       if (!wt || wt.isPrimary) throw new Error("Select a linked worktree to remove.");
       const remote = !!get().repositories.find((r) => r.id === repoId)?.remote;
       await invoke(remote ? "remote_check_worktree_removal" : "check_worktree_removal", { repoId, worktreePath });
+      const deleted = deletedText(reviewCounts(get(), [wt.id]));
+      const alsoDeletes = deleted && ` Also ${deleted}.`;
       if (!await get().requestConfirm({
         message: `Remove worktree "${wt.name}"${remote ? ` on ${wt.remote?.machine}` : ""}?`,
         detail: remote
-          ? `Deletes the remote directory ${worktreePath}. The branch is kept. All programs in this machine's selected Herdr session must have exited; closing tabs only detaches. Modified, untracked, ignored files, locked and detached worktrees block removal. Stop other tools using this checkout before continuing.`
-          : "Stops all terminals in this worktree and deletes its directory. The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.",
+          ? `Deletes the remote directory ${worktreePath}.${alsoDeletes} The branch is kept. All programs in this machine's selected Herdr session must have exited; closing tabs only detaches. Modified, untracked, ignored files, locked and detached worktrees block removal. Stop other tools using this checkout before continuing.`
+          : `Stops all terminals in this worktree and deletes its directory.${alsoDeletes} The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.`,
         confirmLabel: remote ? "Remove remote worktree" : "Stop terminals and remove",
         danger: true,
       })) return;
@@ -850,7 +852,8 @@ export const useStore = create<AppState>((set, get) => ({
         detail: `${ending} Your code isn't affected.`,
         confirmLabel: "Close",
         danger: true,
-        dontAskKey: "close-session",
+        // Working agents would be lost: ask even after "Don't ask again".
+        ...(working ? {} : { dontAskKey: "close-session" }),
       });
       if (!ok) return;
     }
