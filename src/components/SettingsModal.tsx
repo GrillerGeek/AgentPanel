@@ -444,6 +444,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <ul className="shortcut-list">
             <li><kbd>Ctrl+Shift+P</kbd> Command palette</li>
             <li><kbd>Ctrl+T</kbd> New terminal · <kbd>{IS_MAC ? "Cmd+W" : "Ctrl+W"}</kbd> Close terminal</li>
+            <li><kbd>{IS_MAC ? "Cmd+Shift+T" : "Ctrl+Shift+T"}</kbd> Reopen closed terminal (starts a fresh shell)</li>
             <li><kbd>Ctrl+Tab</kbd> Next tab · <kbd>Ctrl+1–9</kbd> Select tab</li>
             <li><kbd>Ctrl+Shift+↓ / ↑</kbd> Switch session (worktree)</li>
             <li><kbd>Ctrl+F</kbd> Find in terminal</li>

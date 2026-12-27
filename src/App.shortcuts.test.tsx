@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { useStore } from "./state/store";
@@ -35,7 +35,7 @@ beforeEach(async () => {
 afterEach(() => {
   if (s().confirmState) s().resolveConfirm(false);
   cleanup();
-  useStore.setState({ terminals: [], activeTabId: null, agentStatus: {} });
+  useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], worktrees: {} });
 });
 
 describe("closing from the window", () => {
@@ -67,10 +67,33 @@ describe("closing from the window", () => {
     expect(s().terminals).toHaveLength(1);
   });
 
-  it("takes Ctrl+Shift+T without opening a tab", () => {
+  it("takes Ctrl+Shift+T even with nothing to reopen", () => {
     // fireEvent returns false when the key was consumed
     expect(fireEvent.keyDown(window, { key: "T", ctrlKey: true, shiftKey: true })).toBe(false);
     expect(s().terminals).toHaveLength(1);
+  });
+
+  it("reopens a closed tab on Ctrl+Shift+T, even after the last one closed", () => {
+    useStore.setState({
+      worktrees: { r: [{ id: "/wt1", repoId: "r", path: "/wt1", name: "feature", branch: "feature", isPrimary: true }] },
+    });
+    act(() => s().closeTab("t1"));
+    expect(s().terminals).toHaveLength(0);
+    fireEvent.keyDown(window, { key: "T", ctrlKey: true, shiftKey: true });
+    expect(s().terminals.map((t) => t.title)).toEqual(["feature"]);
+  });
+
+  it("reopens from the palette", async () => {
+    useStore.setState({
+      worktrees: { r: [{ id: "/wt1", repoId: "r", path: "/wt1", name: "feature", branch: "feature", isPrimary: true }] },
+    });
+    act(() => s().closeTab("t1"));
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await userEvent.click(await screen.findByText("Reopen closed terminal"));
+    expect(s().terminals).toHaveLength(1);
+  });
+
+  it("opens a new terminal on Ctrl+T", () => {
     fireEvent.keyDown(window, { key: "t", ctrlKey: true });
     expect(s().terminals).toHaveLength(2);
   });

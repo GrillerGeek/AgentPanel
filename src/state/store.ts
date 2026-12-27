@@ -25,6 +25,18 @@ import { pasteToPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import { displayLabels } from "../lib/tabLabels";
 
+/** What it takes to reopen a closed tab. Kept in memory only, never saved. */
+export interface ClosedTab {
+  worktreeId: string;
+  repoId?: string;
+  cwd: string;
+  title: string;
+  color?: string;
+  titlePinned?: boolean;
+}
+
+const CLOSED_TABS_LIMIT = 10;
+
 let toastSeq = 0;
 let refreshingStatuses = false;
 // Resolver for the in-flight confirmation Promise (kept off-store; not serializable).
@@ -141,6 +153,8 @@ interface AppState {
   activeTabId: string | null;
   /** paneId -> Rust PTY session id, so panes can be closed deterministically */
   paneSessions: Record<string, number>;
+  /** recently closed local tabs, newest last */
+  closedTabs: ClosedTab[];
   /** remembers the last-active tab per worktree, so switching back to a worktree
    *  returns you to the tab you were on rather than its first one */
   lastTabByWorktree: Record<string, string>;
@@ -216,6 +230,8 @@ interface AppState {
   requestClosePane: (tabId: string, paneId: string) => Promise<void>;
   /** close all of a worktree's terminals, asking first unless it only detaches */
   requestCloseSession: (worktreeId: string) => Promise<void>;
+  /** open a fresh shell where the most recently closed tab was */
+  reopenLastTab: () => void;
   updateSettings: (partial: Partial<Settings>) => void;
   setActiveTab: (id: string) => void;
   /** make a worktree the active one (its tabs fill the tab bar), returning to the
@@ -269,6 +285,18 @@ const stopsHerdrProgram = (p: Pane) => !!p.runtime && !p.runtime.attachOnly && !
 /** Closing this tab only detaches; its programs keep running. */
 const onlyDetaches = (t: TerminalTab) => !!t.attachment || !!t.remote;
 
+/** `closed` plus those of `tabs` that can be reopened. A Herdr, attached or
+ *  remote terminal is a program that lives elsewhere, which a fresh local shell
+ *  would not bring back. */
+function recordClosed(closed: ClosedTab[], tabs: TerminalTab[]): ClosedTab[] {
+  const local = tabs.filter((t) => !t.attachment && !t.remote && !t.panes.some((p) => p.runtime));
+  return [
+    ...closed,
+    ...local.map(({ worktreeId, repoId, cwd, title, color, titlePinned }) =>
+      ({ worktreeId, repoId, cwd, title, color, titlePinned })),
+  ].slice(-CLOSED_TABS_LIMIT);
+}
+
 const isWorking = (state: AgentState | undefined) => state === "running" || state === "awaiting";
 
 /** Build a fresh single-pane tab for a worktree. */
@@ -297,6 +325,7 @@ export const useStore = create<AppState>((set, get) => ({
   terminals: [],
   activeTabId: null,
   paneSessions: {},
+  closedTabs: [],
   lastTabByWorktree: {},
   agentStatus: {},
   worktreeMru: {},
@@ -691,7 +720,7 @@ export const useStore = create<AppState>((set, get) => ({
           const sameWt = terminals.filter((t) => t.worktreeId === tab.worktreeId);
           activeTabId = (sameWt.at(-1) ?? terminals.at(-1))?.id ?? null;
         }
-        return { terminals, activeTabId, paneSessions };
+        return { terminals, activeTabId, paneSessions, closedTabs: recordClosed(s.closedTabs, [tab]) };
       }
       return {
         terminals: s.terminals.map((t) => (t.id === tabId ? { ...t, panes: remaining } : t)),
@@ -724,7 +753,7 @@ export const useStore = create<AppState>((set, get) => ({
       }
       const paneSessions = { ...s.paneSessions };
       if (tab) for (const p of tab.panes) delete paneSessions[p.id];
-      return { terminals, activeTabId, paneSessions };
+      return { terminals, activeTabId, paneSessions, closedTabs: recordClosed(s.closedTabs, tab ? [tab] : []) };
     });
     if (persistent.length) {
       if (persistent.some((p) => get().paneSessions[p.id] === undefined)) {
@@ -976,8 +1005,31 @@ export const useStore = create<AppState>((set, get) => ({
         s.activeTabId && terminals.some((t) => t.id === s.activeTabId)
           ? s.activeTabId
           : (terminals.at(-1)?.id ?? null);
-      return { terminals, paneSessions, activeTabId };
+      // Only tabs still open: one closed on its own while we waited is already
+      // recorded. `requireStopped` means the worktree is about to be deleted.
+      const closedTabs = requireStopped
+        ? s.closedTabs
+        : recordClosed(s.closedTabs, s.terminals.filter((t) => tabIds.has(t.id)));
+      return { terminals, paneSessions, activeTabId, closedTabs };
     });
+  },
+
+  reopenLastTab: () => {
+    const { closedTabs, worktrees, pushToast } = get();
+    const last = closedTabs.at(-1);
+    if (!last) return;
+    set({ closedTabs: closedTabs.slice(0, -1) });
+    if (!Object.values(worktrees).flat().some((w) => w.id === last.worktreeId)) {
+      pushToast("That worktree no longer exists.");
+      return;
+    }
+    const tab: TerminalTab = {
+      ...newTab(last.worktreeId, last.cwd, last.title),
+      repoId: last.repoId,
+      color: last.color,
+      titlePinned: last.titlePinned,
+    };
+    set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
   pushToast: (message, kind = "error", focusTabId) => {

@@ -92,6 +92,13 @@ keyboard, or the command palette. Closing every terminal in a worktree at once a
 and says how many agents are still active. **Don't ask again** turns off either question.
 Detaching never asks.
 
+To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
+**Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It
+starts a fresh shell in the same worktree with the tab's name and color; it does not restart
+the agent or restore what was on screen. A split tab comes back as a single terminal. Press
+again to go further back, up to the last 10 tabs. The list is forgotten when you quit, and
+does not include Herdr, imported or remote terminals, or tabs closed by removing a worktree.
+
 To stop a remote program, finish or exit it in its terminal. If exiting an agent returns you
 to a shell, that shell is still a live program: run `exit` when you are done with it too.
 Closing its tab is not a stop command. Use **Machines & terminals** to attach again if you

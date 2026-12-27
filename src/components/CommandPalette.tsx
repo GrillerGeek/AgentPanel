@@ -55,6 +55,7 @@ export function CommandPalette({
       { id: "add-repo", title: "Add repository…", run: addRepository },
       { id: "pr-dash", title: "Pull requests across all repos…", run: onOpenPrDashboard },
       { id: "settings", title: "Open settings…", run: onOpenSettings },
+      { id: "reopen-term", title: "Reopen closed terminal", run: () => useStore.getState().reopenLastTab() },
       { id: "toggle-notes", title: "Toggle notes panel", run: () => useStore.getState().toggleNotes() },
       ...(!attached ? [{ id: "toggle-diff", title: "Toggle diff review panel", run: () => useStore.getState().toggleDiff() }] : []),
     ];

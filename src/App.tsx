@@ -365,8 +365,9 @@ function App() {
         take();
         void st.requestCloseTab(activeTabId);
       } else if (action === "reopenTerminal") {
-        // Nothing to reopen yet; keep the key from reaching the shell.
+        // Taken even with nothing to reopen, so it never reaches the shell.
         take();
+        st.reopenLastTab();
       } else if ((action === "nextTab" || action === "prevTab") && wtTabs.length > 1) {
         take();
         const next = action === "prevTab"
