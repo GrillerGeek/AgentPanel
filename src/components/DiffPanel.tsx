@@ -21,9 +21,10 @@ const STATUS_MARK: Record<string, string> = {
  * so every session-switch path drives it for free, and renders nothing when
  * closed or when no worktree is active.
  *
- * Every failure path lands on the same empty state rather than a toast: an
- * unreadable diff is a normal condition (plain folder, no commits yet), and the
- * panel refreshes on every file-watcher event, so a toast here would spam.
+ * No failure shows a toast: an unreadable diff is a normal condition (plain
+ * folder, no commits yet), and the panel refreshes on every file-watcher event,
+ * so a toast here would spam. A first load that fails lands on the empty state;
+ * a refresh that fails keeps the list, and any open comment, and says so.
  */
 export function DiffPanel() {
   const diffOpen = useStore((s) => s.diffOpen);
@@ -49,6 +50,7 @@ export function DiffPanel() {
   );
   const sendReviewToAgent = useStore((s) => s.sendReviewToAgent);
   const clearDiffComments = useStore((s) => s.clearDiffComments);
+  const requestConfirm = useStore((s) => s.requestConfirm);
   const [files, setFiles] = useState<DiffFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   // Bumped alongside every refresh triggered by a worktrees-changed event, and
@@ -72,7 +74,7 @@ export function DiffPanel() {
         remoteRepoId ? { repoId: remoteRepoId, path: worktreePath } : { path: worktreePath });
       if (seq === reqRef.current) { setFiles(next); setError(null); }
     } catch (err) {
-      if (seq === reqRef.current) { setFiles([]); setError(remoteRepoId ? String(err) : null); }
+      if (seq === reqRef.current) { setError(String(err)); }
     }
   }, [worktreePath, remoteRepoId, remoteActive]);
 
@@ -116,6 +118,16 @@ export function DiffPanel() {
 
   if (!diffOpen || !activeWorktreeId) return null;
 
+  const clearComments = async () => {
+    const confirmed = await requestConfirm({
+      message: `Delete ${commentCount} review comment${commentCount === 1 ? "" : "s"}?`,
+      detail: "This can't be undone. Unsaved edits to saved comments are deleted too. Drafts of new comments are kept.",
+      confirmLabel: "Delete comments",
+      danger: true,
+    });
+    if (confirmed) clearDiffComments(activeWorktreeId);
+  };
+
   return (
     <aside className="diff-panel">
       <header className="diff-panel-head">
@@ -133,16 +145,21 @@ export function DiffPanel() {
           <button
             className="diff-clear"
             disabled={commentCount === 0}
-            title="Delete every comment for this worktree"
-            onClick={() => clearDiffComments(activeWorktreeId)}
+            title="Delete every saved comment for this worktree"
+            onClick={() => void clearComments()}
           >
             Clear
           </button>
         </div>
       </header>
 
-      {error ? <p role="alert">Remote diff unavailable: {error}</p> : files.length === 0 ? (
-        <p className="diff-empty">No changes in this worktree.</p>
+      {error && files.length > 0 && (
+        <p role="alert">Couldn't refresh the changed files, so this list may be out of date: {error}</p>
+      )}
+      {files.length === 0 ? (
+        error && remoteActive
+          ? <p role="alert">Remote diff unavailable: {error}</p>
+          : <p className="diff-empty">No changes in this worktree.</p>
       ) : (
         <ul className="diff-file-list">
           {files.map((f) => (

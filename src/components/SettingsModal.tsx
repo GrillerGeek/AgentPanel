@@ -4,10 +4,12 @@ import { getVersion } from "@tauri-apps/api/app";
 import { useStore } from "../state/store";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { runUpdateCheck } from "../lib/updater";
+import { IS_MAC } from "../lib/platform";
 import { getTelemetryConsent, setTelemetryConsent } from "../lib/telemetry";
 import { SCHEMES } from "../themes/schemes";
 import type { ShellInfo } from "../types";
 import { HerdrExecutableField } from "./HerdrExecutableField";
+import { NumberField } from "./NumberField";
 
 const CUSTOM = "__custom__";
 /** Empty shell = let the backend pick the platform default (PowerShell on
@@ -316,21 +318,14 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           </small>
         </label>
 
-        <label className="settings-field">
-          <span>Font size</span>
-          <input
-            className="settings-input"
-            type="number"
-            min={8}
-            max={32}
-            value={settings.fontSize}
-            onChange={(e) => {
-              const n = Number(e.currentTarget.value);
-              if (Number.isFinite(n) && n >= 8 && n <= 32) updateSettings({ fontSize: n });
-            }}
-          />
-          <small>Terminal text size, 8–32 px. Applies instantly.</small>
-        </label>
+        <NumberField
+          label="Font size"
+          value={settings.fontSize}
+          min={8}
+          max={32}
+          hint="Terminal text size, 8–32 px. Applies instantly."
+          onCommit={(fontSize) => updateSettings({ fontSize })}
+        />
 
         <label className="settings-field">
           <span>Agent commands</span>
@@ -442,7 +437,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <span>Keyboard shortcuts</span>
           <ul className="shortcut-list">
             <li><kbd>Ctrl+Shift+P</kbd> Command palette</li>
-            <li><kbd>Ctrl+T</kbd> New terminal · <kbd>Ctrl+W</kbd> Close terminal</li>
+            <li><kbd>Ctrl+T</kbd> New terminal · <kbd>{IS_MAC ? "Cmd+W" : "Ctrl+W"}</kbd> Close terminal</li>
+            <li><kbd>{IS_MAC ? "Cmd+Shift+T" : "Ctrl+Shift+T"}</kbd> Reopen closed terminal (starts a fresh shell)</li>
             <li><kbd>Ctrl+Tab</kbd> Next tab · <kbd>Ctrl+1–9</kbd> Select tab</li>
             <li><kbd>Ctrl+Shift+↓ / ↑</kbd> Switch session (worktree)</li>
             <li><kbd>Ctrl+F</kbd> Find in terminal</li>

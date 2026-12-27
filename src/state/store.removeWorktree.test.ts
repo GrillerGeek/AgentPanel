@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
-import type { Worktree } from "../types";
+import { draftKey } from "../lib/diffDrafts";
+import type { RemoteTarget, Worktree } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const wt: Worktree = { id: "/repo-wt", repoId: "/repo", path: "/repo-wt", name: "feature", branch: "feature", isPrimary: false };
@@ -11,7 +12,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset();
   useStore.setState({
     worktrees: { "/repo": [wt] }, notes: { [wt.id]: "keep notes" },
-    diffComments: { [wt.id]: [] }, toasts: [], confirmState: null,
+    diffComments: { [wt.id]: [] }, diffDrafts: {}, repositories: [], toasts: [], confirmState: null,
     terminals: [{ id: "t1", worktreeId: wt.id, cwd: wt.path, title: "agent", panes: [{ id: "p1" }] }],
     activeTabId: "t1", paneSessions: { p1: 42 },
   });
@@ -40,6 +41,49 @@ describe("safe worktree removal", () => {
     await removal;
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(useStore.getState().terminals).toHaveLength(1);
+  });
+
+  const askToRemove = async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    const removal = useStore.getState().deleteWorktree("/repo", wt.path);
+    await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
+    const request = useStore.getState().confirmState!;
+    useStore.getState().resolveConfirm(false);
+    await removal;
+    return request;
+  };
+  const comment = (id: string) => ({ id, file: "a.ts", line: 1, code: "", body: "fix" });
+
+  it.each([false, true])("says which notes, comments and drafts will be deleted (remote: %s)", async (isRemote) => {
+    const remote: RemoteTarget = {
+      endpoint: { executable: "hc", session: "work" }, coreId: "c", machine: "devbox", machineId: "m", session: null,
+    };
+    if (isRemote) {
+      useStore.setState({
+        repositories: [{ id: "/repo", path: "/repo", name: "repo", isGit: true, defaultBranch: null, remote }],
+        worktrees: { "/repo": [{ ...wt, remote }] },
+      });
+    }
+    useStore.setState({
+      notes: { [wt.id]: "todo", "/other": "keep" },
+      diffComments: { [wt.id]: [comment("c1"), comment("c2")], "/other": [comment("c3")] },
+      diffDrafts: {
+        [draftKey(wt.id, "a.ts", 2)]: "new",
+        [draftKey(wt.id, "a.ts", 1, "c1")]: "an edit of a comment already counted",
+        [draftKey("/other", "a.ts", 2)]: "elsewhere",
+      },
+    });
+    const { detail, dontAskKey } = await askToRemove();
+    expect(detail).toContain(isRemote ? "Deletes the remote directory /repo-wt. " : "deletes its directory. ");
+    expect(detail).toContain("Also deletes 1 note and 3 review comments. The branch is kept.");
+    expect(dontAskKey).toBeUndefined();
+  });
+
+  it("adds nothing when no notes or comments would be lost", async () => {
+    useStore.setState({ notes: { [wt.id]: " \n" } });
+    expect((await askToRemove()).detail).toBe(
+      "Stops all terminals in this worktree and deletes its directory. The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.",
+    );
   });
 
   it("stops terminals only after consent, removes safely, then clears notes", async () => {

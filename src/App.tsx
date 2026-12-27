@@ -19,6 +19,8 @@ import { notify } from "./lib/notify";
 import { runUpdateCheck } from "./lib/updater";
 import { initTelemetry } from "./lib/telemetry";
 import { applyVersionWindowTitle } from "./lib/appInfo";
+import { IS_MAC } from "./lib/platform";
+import { defaultShortcuts, matchAction } from "./lib/shortcuts";
 import "./App.css";
 
 /** Shallow-equal two paneId->state maps, to skip no-op ticker updates. */
@@ -111,14 +113,16 @@ function SidebarDivider({ onCommit }: { onCommit: (px: number) => void }) {
   );
 }
 
+const SHORTCUTS = defaultShortcuts(IS_MAC);
+
 /** Which palette a keystroke opens, or null if it isn't a palette hotkey.
  *
  *  Ctrl+P / Ctrl+Shift+P follow VS Code, which is where this app's users live.
  *  Alt is excluded so we never shadow an OS or terminal binding. */
 export function paletteModeForKey(e: KeyboardEvent): "files" | "commands" | null {
-  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
-  if (e.key !== "p" && e.key !== "P") return null;
-  return e.shiftKey ? "commands" : "files";
+  const action = matchAction(e, SHORTCUTS);
+  if (action === "palette") return "commands";
+  return action === "quickOpen" ? "files" : null;
 }
 
 function App() {
@@ -127,7 +131,7 @@ function App() {
   const refreshPrs = useStore((s) => s.refreshPrs);
   const terminals = useStore((s) => s.terminals);
   const activeTabId = useStore((s) => s.activeTabId);
-  const closePane = useStore((s) => s.closePane);
+  const requestClosePane = useStore((s) => s.requestClosePane);
   const setSplitRatio = useStore((s) => s.setSplitRatio);
   const pushToast = useStore((s) => s.pushToast);
   const theme = useStore((s) => s.settings.theme);
@@ -322,7 +326,16 @@ function App() {
   // fresh from the store so the listener can register once.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      const action = matchAction(e, SHORTCUTS);
+      const digit = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9";
+      if (!action && !digit) return;
+      // Holding the close key closes one tab. Repeats are still taken, even with
+      // a question open or no tab left, so they never reach the shell or window.
+      if (action === "closeTerminal" && e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (document.querySelector(".palette-backdrop")) return; // a modal is open
       const st = useStore.getState();
       const { terminals, activeTabId } = st;
@@ -336,15 +349,15 @@ function App() {
         e.stopPropagation();
       };
 
-      // Ctrl+Shift+Down / Up: jump across worktrees (sessions), not just tabs.
-      if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      // Jump across worktrees (sessions), not just tabs.
+      if (action === "nextSession" || action === "prevSession") {
         const order = [...new Set(terminals.map((tt) => tt.worktreeId))];
         if (order.length > 1) {
           take();
           const cur = terminals.find((tt) => tt.id === activeTabId)?.worktreeId ?? "";
           const ci = order.indexOf(cur);
           const ni =
-            e.key === "ArrowDown"
+            action === "nextSession"
               ? (ci + 1) % order.length
               : (ci - 1 + order.length) % order.length;
           st.setActiveWorktree(order[ni]);
@@ -352,19 +365,23 @@ function App() {
         return;
       }
 
-      if ((e.key === "t" || e.key === "T") && activeTabId) {
+      if (action === "newTerminal" && activeTabId) {
         take();
         st.duplicateActiveTerminal();
-      } else if ((e.key === "w" || e.key === "W") && activeTabId) {
+      } else if (action === "closeTerminal" && activeTabId) {
         take();
-        st.closeTab(activeTabId);
-      } else if (e.key === "Tab" && wtTabs.length > 1) {
+        void st.requestCloseTab(activeTabId);
+      } else if (action === "reopenTerminal") {
+        // Taken even with nothing to reopen, so it never reaches the shell.
         take();
-        const next = e.shiftKey
+        st.reopenLastTab();
+      } else if ((action === "nextTab" || action === "prevTab") && wtTabs.length > 1) {
+        take();
+        const next = action === "prevTab"
           ? (idx - 1 + wtTabs.length) % wtTabs.length
           : (idx + 1) % wtTabs.length;
         st.setActiveTab(wtTabs[next].id);
-      } else if (!e.shiftKey && e.key >= "1" && e.key <= "9") {
+      } else if (digit) {
         const n = Number(e.key) - 1;
         if (n < wtTabs.length) {
           take();
@@ -463,7 +480,7 @@ function App() {
                                 <button
                                   className="pane-close"
                                   title="Close pane"
-                                  onClick={() => closePane(t.id, pane.id)}
+                                  onClick={() => void requestClosePane(t.id, pane.id)}
                                 >
                                   ✕
                                 </button>

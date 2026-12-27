@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, cleanup, act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { DiffPanel } from "./DiffPanel";
+import { draftKey } from "../lib/diffDrafts";
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
-import type { DiffFile } from "../types";
+import { listen } from "@tauri-apps/api/event";
+import type { DiffFile, RemoteTarget } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
@@ -155,5 +158,75 @@ describe("DiffPanel", () => {
     render(<DiffPanel />);
     expect(await screen.findByText(/no changes/i)).toBeTruthy();
     expect(invoke).not.toHaveBeenCalledWith("worktree_diff", expect.anything());
+  });
+});
+
+describe("a failed refresh", () => {
+  it.each([false, true])("keeps the files and an open comment box (remote: %s)", async (isRemote) => {
+    const remote: RemoteTarget = {
+      endpoint: { executable: "hc", session: "work" }, coreId: "c", machine: "devbox", machineId: "m", session: null,
+    };
+    let refresh = () => {};
+    vi.mocked(listen).mockImplementation(async (_, handler) => {
+      refresh = () => handler({} as never);
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd) =>
+      (cmd.endsWith("file_patch") ? "@@ -1,1 +1,1 @@\n const a = 1;\n" : FILES) as never);
+    activateWorktree();
+    useStore.setState({ diffDrafts: {} });
+    if (isRemote) {
+      useStore.setState({
+        worktrees: { r1: [{ id: "/wt1", repoId: "r1", path: "/wt1", name: "b", branch: "b", isPrimary: false, remote }] },
+      });
+    }
+    render(<DiffPanel />);
+    await userEvent.click(await screen.findByText("src/a.ts"));
+    await userEvent.click(await screen.findByTestId("diff-line-1"));
+    await userEvent.type(screen.getByRole("textbox"), "Half");
+    const box = screen.getByRole("textbox");
+
+    vi.mocked(invoke).mockRejectedValue("offline");
+    act(() => refresh());
+    expect(await screen.findByText("Couldn't refresh the changed files, so this list may be out of date: offline")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBe(box);
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("Half");
+  });
+});
+
+describe("Clear", () => {
+  const comment = (id: string) => ({ id, file: "src/a.ts", line: 1, code: "a", body: id });
+  const newDraft = draftKey("/wt1", "src/a.ts", 5);
+  const clickClear = async (count: number) => {
+    vi.mocked(invoke).mockResolvedValue(FILES);
+    activateWorktree();
+    useStore.setState({
+      diffComments: { "/wt1": ["c1", "c2"].slice(0, count).map(comment) },
+      diffDrafts: { [newDraft]: "keep me", [draftKey("/wt1", "src/a.ts", 1, "c1")]: "half an edit" },
+      confirmState: null,
+    });
+    render(<DiffPanel />);
+    await screen.findByText("src/a.ts");
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+  };
+
+  it("asks before clearing, and keeps everything when declined", async () => {
+    await clickClear(2);
+    const request = useStore.getState().confirmState;
+    expect(request).toMatchObject({ message: "Delete 2 review comments?", confirmLabel: "Delete comments", danger: true });
+    expect(request?.dontAskKey).toBeUndefined();
+    expect(useStore.getState().diffComments["/wt1"]).toHaveLength(2);
+    await act(async () => useStore.getState().resolveConfirm(false));
+    expect(useStore.getState().diffComments["/wt1"]).toHaveLength(2);
+    expect(Object.keys(useStore.getState().diffDrafts)).toHaveLength(2);
+  });
+
+  it("deletes the comments and their unfinished edits when accepted, but not new drafts", async () => {
+    await clickClear(1);
+    expect(useStore.getState().confirmState?.message).toBe("Delete 1 review comment?");
+    await act(async () => useStore.getState().resolveConfirm(true));
+    expect(useStore.getState().diffComments["/wt1"]).toEqual([]);
+    expect(useStore.getState().diffDrafts).toEqual({ [newDraft]: "keep me" });
   });
 });

@@ -18,11 +18,27 @@ import type {
   Worktree,
   WorktreeStatus,
 } from "../types";
-import type { AgentState } from "./activity";
+import { aggregateAgentState, agentStateLabel, type AgentState } from "./activity";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
 import { pasteToPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
+import { displayLabels } from "../lib/tabLabels";
+import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
+import { deletedText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
+
+/** What it takes to reopen a closed tab. Kept in memory only, never saved. */
+export interface ClosedTab {
+  worktreeId: string;
+  repoId?: string;
+  cwd: string;
+  title: string;
+  color?: string;
+  titlePinned?: boolean;
+  agent?: boolean;
+}
+
+const CLOSED_TABS_LIMIT = 10;
 
 let toastSeq = 0;
 let refreshingStatuses = false;
@@ -119,6 +135,23 @@ function readDiffComments(): Record<string, DiffComment[]> {
   }
 }
 
+const DIFF_DRAFTS_KEY = "agentpanel.diffDrafts";
+
+function readDiffDrafts(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(DIFF_DRAFTS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        ([key, text]) => typeof text === "string" && text.trim() !== "" && parseDraftKey(key) !== null,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
 let commentSeq = 0;
 const nextCommentId = () => `c${Date.now().toString(36)}${++commentSeq}`;
 
@@ -140,6 +173,8 @@ interface AppState {
   activeTabId: string | null;
   /** paneId -> Rust PTY session id, so panes can be closed deterministically */
   paneSessions: Record<string, number>;
+  /** recently closed local tabs, newest last */
+  closedTabs: ClosedTab[];
   /** remembers the last-active tab per worktree, so switching back to a worktree
    *  returns you to the tab you were on rather than its first one */
   lastTabByWorktree: Record<string, string>;
@@ -155,6 +190,8 @@ interface AppState {
   notesOpen: boolean;
   /** review comments keyed by worktree id, mirroring `notes` */
   diffComments: Record<string, DiffComment[]>;
+  /** unsaved review text (new comments and edits), keyed by `draftKey` */
+  diffDrafts: Record<string, string>;
   /** whether the diff review side panel is open (mutually exclusive with notes) */
   diffOpen: boolean;
   /** the diff file currently being read, or null for "none selected" */
@@ -189,8 +226,10 @@ interface AppState {
   restoreSession: () => void;
   /** Create a worktree on new branch `branch`, started from `base` (a local
    *  branch). Passing `base` also saves it as the repo's default for next time;
-   *  omitting it uses the saved default (or HEAD when none is saved). */
-  createWorktree: (repoId: string, branch: string, base?: string) => Promise<void>;
+   *  omitting it uses the saved default (or HEAD when none is saved). In a local
+   *  repo, rejects with "branch-exists" if there is one, unless `useExisting` is
+   *  set: that opens the branch as it is and ignores `base`. */
+  createWorktree: (repoId: string, branch: string, base?: string, useExisting?: boolean) => Promise<void>;
   /** Local branch names of a repo, for the "based on" picker. */
   listBranches: (repoId: string) => Promise<string[]>;
   deleteWorktree: (repoId: string, worktreePath: string) => Promise<void>;
@@ -207,6 +246,16 @@ interface AppState {
   /** close one pane; if it was the tab's last pane, close the tab */
   closePane: (tabId: string, paneId: string) => void;
   closeTab: (id: string) => void;
+  /** close a tab, asking first if an agent in it is working. This and the two
+   *  below are what every button, shortcut and command should call. They do
+   *  nothing while another question is open. */
+  requestCloseTab: (id: string) => Promise<void>;
+  /** close one pane, asking first if its agent is working */
+  requestClosePane: (tabId: string, paneId: string) => Promise<void>;
+  /** close all of a worktree's terminals, asking first unless it only detaches */
+  requestCloseSession: (worktreeId: string) => Promise<void>;
+  /** open a fresh shell where the most recently closed tab was */
+  reopenLastTab: () => void;
   updateSettings: (partial: Partial<Settings>) => void;
   setActiveTab: (id: string) => void;
   /** make a worktree the active one (its tabs fill the tab bar), returning to the
@@ -218,6 +267,10 @@ interface AppState {
   toggleNotes: () => void;
   /** attach a review comment to a line (or to a whole file when line is null) */
   addDiffComment: (worktreeId: string, draft: Omit<DiffComment, "id">) => void;
+  /** replace a saved comment's text; blank text changes nothing */
+  updateDiffComment: (worktreeId: string, id: string, body: string) => void;
+  /** keep unsaved review text under a `draftKey`; blank text deletes it */
+  setDiffDraft: (key: string, text: string) => void;
   removeDiffComment: (worktreeId: string, id: string) => void;
   clearDiffComments: (worktreeId: string) => void;
   /** open/close the diff review panel */
@@ -254,6 +307,32 @@ interface AppState {
   resolveConfirm: (ok: boolean, dontAskAgain?: boolean) => void;
 }
 
+/** Closing this pane stops a Herdr program, rather than detaching from it. */
+const stopsHerdrProgram = (p: Pane) => !!p.runtime && !p.runtime.attachOnly && !p.runtime.target;
+
+/** Closing this tab only detaches; its programs keep running. */
+const onlyDetaches = (t: TerminalTab) => !!t.attachment || !!t.remote;
+
+/** `closed` plus those of `tabs` that can be reopened. A Herdr, attached or
+ *  remote terminal is a program that lives elsewhere, which a fresh local shell
+ *  would not bring back. */
+function recordClosed(closed: ClosedTab[], tabs: TerminalTab[]): ClosedTab[] {
+  const local = tabs.filter((t) => !t.attachment && !t.remote && !t.panes.some((p) => p.runtime));
+  return [
+    ...closed,
+    ...local.map(({ worktreeId, repoId, cwd, title, color, titlePinned, agent }) =>
+      ({ worktreeId, repoId, cwd, title, color, titlePinned, agent })),
+  ].slice(-CLOSED_TABS_LIMIT);
+}
+
+function withoutKey(drafts: Record<string, string>, key: string): Record<string, string> {
+  const rest = { ...drafts };
+  delete rest[key];
+  return rest;
+}
+
+const isWorking = (state: AgentState | undefined) => state === "running" || state === "awaiting";
+
 /** Build a fresh single-pane tab for a worktree. */
 function newPane(initialCommand?: string, remote?: RemoteTarget): Pane {
   const settings = useStore.getState().settings;
@@ -269,6 +348,18 @@ function newTab(worktreeId: string, cwd: string, title: string, initialCommand?:
   return { id: nextTabId(), worktreeId, cwd, title, panes: [newPane(initialCommand, remote)], agent, remote, ...(remote ? { repoId } : {}) };
 }
 
+/** List an added repository, expanded. The backend returns one it already had
+ *  without saying so, so say it here. */
+function showRepository(repo: Repository) {
+  const { repositories, expanded, pushToast } = useStore.getState();
+  const listed = repositories.find((r) => r.id === repo.id);
+  useStore.setState({
+    repositories: listed ? repositories : [...repositories, repo],
+    expanded: { ...expanded, [repo.id]: true },
+  });
+  if (listed) pushToast(`${listed.name} is already in your list.`, "info");
+}
+
 export const useStore = create<AppState>((set, get) => ({
   repositories: [],
   worktrees: {},
@@ -280,12 +371,14 @@ export const useStore = create<AppState>((set, get) => ({
   terminals: [],
   activeTabId: null,
   paneSessions: {},
+  closedTabs: [],
   lastTabByWorktree: {},
   agentStatus: {},
   worktreeMru: {},
   notes: readNotes(),
   notesOpen: readNotesOpen(),
   diffComments: readDiffComments(),
+  diffDrafts: readDiffDrafts(),
   diffOpen: false,
   selectedDiffFile: null,
   updateStatus: "idle",
@@ -316,18 +409,13 @@ export const useStore = create<AppState>((set, get) => ({
       get().pushToast(`Couldn't add repository: ${err}`);
       return;
     }
-    set((s) =>
-      s.repositories.some((r) => r.id === repo.id)
-        ? s
-        : { repositories: [...s.repositories, repo], expanded: { ...s.expanded, [repo.id]: true } },
-    );
+    showRepository(repo);
     await get().loadWorktrees(repo.id);
   },
 
   addRemoteRepository: async (remote, path) => {
     const repo = await invoke<Repository>("add_remote_repository", { remote, path });
-    set((s) => ({ repositories: s.repositories.some((r) => r.id === repo.id) ? s.repositories : [...s.repositories, repo],
-      expanded: { ...s.expanded, [repo.id]: true } }));
+    showRepository(repo);
     await get().loadWorktrees(repo.id);
     await get().refreshStatuses();
   },
@@ -369,8 +457,7 @@ export const useStore = create<AppState>((set, get) => ({
       return;
     }
     set((s) => {
-      const wtIds = new Set((s.worktrees[id] ?? []).map((w) => w.id));
-      for (const tab of s.terminals) if (tab.repoId === id) wtIds.add(tab.worktreeId);
+      const wtIds = repoWorktreeIds(s, id);
       const worktrees = { ...s.worktrees };
       delete worktrees[id];
       // Drop terminals belonging to this repo's worktrees (their panes unmount
@@ -383,6 +470,7 @@ export const useStore = create<AppState>((set, get) => ({
       for (const wtId of wtIds) delete notes[wtId];
       const diffComments = { ...s.diffComments };
       for (const wtId of wtIds) delete diffComments[wtId];
+      const diffDrafts = withoutDrafts(s.diffDrafts, (d) => wtIds.has(d.worktreeId));
       const activeTabId =
         s.activeTabId && terminals.some((t) => t.id === s.activeTabId)
           ? s.activeTabId
@@ -394,6 +482,7 @@ export const useStore = create<AppState>((set, get) => ({
         paneSessions,
         notes,
         diffComments,
+        diffDrafts,
         activeTabId,
       };
     });
@@ -552,13 +641,15 @@ export const useStore = create<AppState>((set, get) => ({
     hydrated = true;
   },
 
-  createWorktree: async (repoId, branch, base) => {
+  createWorktree: async (repoId, branch, base, useExisting) => {
     const remote = !!get().repositories.find((r) => r.id === repoId)?.remote;
-    const list = await invoke<Worktree[]>(remote ? "remote_create_worktree" : "create_worktree", { repoId, branch, base });
+    const list = await (remote
+      ? invoke<Worktree[]>("remote_create_worktree", { repoId, branch, base })
+      : invoke<Worktree[]>("create_worktree", { repoId, branch, base, useExisting }));
     set((s) => ({
       worktrees: { ...s.worktrees, [repoId]: list },
       expanded: { ...s.expanded, [repoId]: true },
-      repositories: base && !remote
+      repositories: base && !remote && !useExisting
         ? s.repositories.map((r) => (r.id === repoId ? { ...r, defaultBranch: base } : r))
         : s.repositories,
     }));
@@ -575,11 +666,13 @@ export const useStore = create<AppState>((set, get) => ({
       if (!wt || wt.isPrimary) throw new Error("Select a linked worktree to remove.");
       const remote = !!get().repositories.find((r) => r.id === repoId)?.remote;
       await invoke(remote ? "remote_check_worktree_removal" : "check_worktree_removal", { repoId, worktreePath });
+      const deleted = deletedText(reviewCounts(get(), [wt.id]));
+      const alsoDeletes = deleted && ` Also ${deleted}.`;
       if (!await get().requestConfirm({
         message: `Remove worktree "${wt.name}"${remote ? ` on ${wt.remote?.machine}` : ""}?`,
         detail: remote
-          ? `Deletes the remote directory ${worktreePath}. The branch is kept. All programs in this machine's selected Herdr session must have exited; closing tabs only detaches. Modified, untracked, ignored files, locked and detached worktrees block removal. Stop other tools using this checkout before continuing.`
-          : "Stops all terminals in this worktree and deletes its directory. The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.",
+          ? `Deletes the remote directory ${worktreePath}.${alsoDeletes} The branch is kept. All programs in this machine's selected Herdr session must have exited; closing tabs only detaches. Modified, untracked, ignored files, locked and detached worktrees block removal. Stop other tools using this checkout before continuing.`
+          : `Stops all terminals in this worktree and deletes its directory.${alsoDeletes} The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.`,
         confirmLabel: remote ? "Remove remote worktree" : "Stop terminals and remove",
         danger: true,
       })) return;
@@ -595,7 +688,8 @@ export const useStore = create<AppState>((set, get) => ({
         for (const wtId of removedIds) delete notes[wtId];
         const diffComments = { ...s.diffComments };
         for (const wtId of removedIds) delete diffComments[wtId];
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments };
+        const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
+        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts };
       });
     } catch (err) {
       get().pushToast(`Couldn't remove worktree: ${err}`);
@@ -674,14 +768,14 @@ export const useStore = create<AppState>((set, get) => ({
           const sameWt = terminals.filter((t) => t.worktreeId === tab.worktreeId);
           activeTabId = (sameWt.at(-1) ?? terminals.at(-1))?.id ?? null;
         }
-        return { terminals, activeTabId, paneSessions };
+        return { terminals, activeTabId, paneSessions, closedTabs: recordClosed(s.closedTabs, [tab]) };
       }
       return {
         terminals: s.terminals.map((t) => (t.id === tabId ? { ...t, panes: remaining } : t)),
         paneSessions,
       };
     });
-    if (pane?.runtime && !pane.runtime.attachOnly && !pane.runtime.target) {
+    if (pane && stopsHerdrProgram(pane)) {
       const id = get().paneSessions[paneId];
       if (id === undefined) {
         void get().requestConfirm({ message: "Forget this unconnected pane?",
@@ -694,7 +788,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   closeTab: (id) => {
-    const persistent = get().terminals.find((t) => t.id === id)?.panes.filter((p) => p.runtime && !p.runtime.attachOnly && !p.runtime.target) ?? [];
+    const persistent = get().terminals.find((t) => t.id === id)?.panes.filter(stopsHerdrProgram) ?? [];
     const complete = () => set((s) => {
       const tab = s.terminals.find((t) => t.id === id);
       const terminals = s.terminals.filter((t) => t.id !== id);
@@ -707,7 +801,7 @@ export const useStore = create<AppState>((set, get) => ({
       }
       const paneSessions = { ...s.paneSessions };
       if (tab) for (const p of tab.panes) delete paneSessions[p.id];
-      return { terminals, activeTabId, paneSessions };
+      return { terminals, activeTabId, paneSessions, closedTabs: recordClosed(s.closedTabs, tab ? [tab] : []) };
     });
     if (persistent.length) {
       if (persistent.some((p) => get().paneSessions[p.id] === undefined)) {
@@ -728,6 +822,43 @@ export const useStore = create<AppState>((set, get) => ({
       void Promise.all(persistent.map((p) => invoke("herdr_terminate", { id: get().paneSessions[p.id] })))
         .then(complete).catch((err) => get().pushToast(`Could not stop terminal: ${err}`));
     } else complete();
+  },
+
+  requestCloseTab: async (id) => {
+    const tab = get().terminals.find((t) => t.id === id);
+    if (!tab || get().confirmState) return;
+    if (await confirmClosingPanes(tab, tab.panes)) get().closeTab(id);
+  },
+
+  requestClosePane: async (tabId, paneId) => {
+    const tab = get().terminals.find((t) => t.id === tabId);
+    const pane = tab?.panes.find((p) => p.id === paneId);
+    if (!tab || !pane || get().confirmState) return;
+    if (await confirmClosingPanes(tab, [pane])) get().closePane(tabId, paneId);
+  },
+
+  requestCloseSession: async (worktreeId) => {
+    const { terminals, agentStatus, repositories, worktrees, confirmState } = get();
+    const tabs = terminals.filter((t) => t.worktreeId === worktreeId);
+    if (tabs.length === 0 || confirmState) return;
+    if (!tabs.every(onlyDetaches)) {
+      const working = tabs.flatMap((t) => t.panes).filter((p) => isWorking(agentStatus[p.id])).length;
+      const name = worktreeLabels(repositories, worktrees)[worktreeId]?.branch ?? "this worktree";
+      const ending =
+        working === 0 ? "Ends the shell sessions in this worktree."
+        : working === 1 ? "1 agent is still active here — closing ends its session."
+        : `${working} agents are still active here — closing ends their sessions.`;
+      const ok = await get().requestConfirm({
+        message: `Close all terminals in "${name}"?`,
+        detail: `${ending} Your code isn't affected.`,
+        confirmLabel: "Close",
+        danger: true,
+        // Working agents would be lost: ask even after "Don't ask again".
+        ...(working ? {} : { dontAskKey: "close-session" }),
+      });
+      if (!ok) return;
+    }
+    await get().closeWorktreeTerminals(worktreeId);
   },
 
   setActiveTab: (id) =>
@@ -760,6 +891,24 @@ export const useStore = create<AppState>((set, get) => ({
         ...s.diffComments,
         [worktreeId]: [...(s.diffComments[worktreeId] ?? []), { ...draft, id: nextCommentId() }],
       },
+      diffDrafts: withoutKey(s.diffDrafts, draftKey(worktreeId, draft.file, draft.line)),
+    })),
+
+  updateDiffComment: (worktreeId, id, body) => {
+    const text = body.trim();
+    if (!text) return;
+    set((s) => ({
+      diffComments: {
+        ...s.diffComments,
+        [worktreeId]: (s.diffComments[worktreeId] ?? []).map((c) => (c.id === id ? { ...c, body: text } : c)),
+      },
+      diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId === id),
+    }));
+  },
+
+  setDiffDraft: (key, text) =>
+    set((s) => ({
+      diffDrafts: text.trim() ? { ...s.diffDrafts, [key]: text } : withoutKey(s.diffDrafts, key),
     })),
 
   removeDiffComment: (worktreeId, id) =>
@@ -768,10 +917,15 @@ export const useStore = create<AppState>((set, get) => ({
         ...s.diffComments,
         [worktreeId]: (s.diffComments[worktreeId] ?? []).filter((c) => c.id !== id),
       },
+      diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId === id),
     })),
 
   clearDiffComments: (worktreeId) =>
-    set((s) => ({ diffComments: { ...s.diffComments, [worktreeId]: [] } })),
+    set((s) => ({
+      diffComments: { ...s.diffComments, [worktreeId]: [] },
+      // Unfinished edits go with their comments; drafts of new comments stay.
+      diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId !== undefined),
+    })),
 
   // Only one side panel at a time, so the terminal never loses two panels'
   // width (spec D8).
@@ -923,8 +1077,37 @@ export const useStore = create<AppState>((set, get) => ({
         s.activeTabId && terminals.some((t) => t.id === s.activeTabId)
           ? s.activeTabId
           : (terminals.at(-1)?.id ?? null);
-      return { terminals, paneSessions, activeTabId };
+      // Only tabs still open: one closed on its own while we waited is already
+      // recorded. `requireStopped` means the worktree is about to be deleted.
+      const closedTabs = requireStopped
+        ? s.closedTabs
+        : recordClosed(s.closedTabs, s.terminals.filter((t) => tabIds.has(t.id)));
+      return { terminals, paneSessions, activeTabId, closedTabs };
     });
+  },
+
+  reopenLastTab: () => {
+    const { closedTabs, worktrees, pushToast } = get();
+    const last = closedTabs.at(-1);
+    if (!last) {
+      pushToast("Nothing to reopen.", "info");
+      return;
+    }
+    set({ closedTabs: closedTabs.slice(0, -1) });
+    const wt = Object.values(worktrees).flat().find((w) => w.id === last.worktreeId);
+    if (!wt) {
+      pushToast("That worktree no longer exists.");
+      return;
+    }
+    // An agent tab comes back as a plain shell, so it can't keep the agent's name.
+    const title = last.agent && !last.titlePinned ? wt.name : last.title;
+    const tab: TerminalTab = {
+      ...newTab(last.worktreeId, last.cwd, title),
+      repoId: last.repoId,
+      color: last.color,
+      titlePinned: last.titlePinned,
+    };
+    set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
   pushToast: (message, kind = "error", focusTabId) => {
@@ -961,6 +1144,28 @@ export const useStore = create<AppState>((set, get) => ({
     resolve?.(ok);
   },
 }));
+
+/** Ask before closing `panes` of `tab` if an agent in them is working. Resolves
+ *  true when closing should go ahead. */
+async function confirmClosingPanes(tab: TerminalTab, panes: Pane[]): Promise<boolean> {
+  const { terminals, agentStatus, paneSessions, repositories, worktrees, requestConfirm } = useStore.getState();
+  const state = aggregateAgentState(panes.map((p) => agentStatus[p.id]).filter(isWorking));
+  if (onlyDetaches(tab) || !state) return true;
+  // closeTab and closePane ask their own question about a Herdr pane that never
+  // connected. Leave it to them, so nobody answers two questions for one close.
+  if (panes.some((p) => stopsHerdrProgram(p) && paneSessions[p.id] === undefined)) return true;
+
+  const siblings = terminals.filter((t) => t.worktreeId === tab.worktreeId);
+  const branch = worktreeLabels(repositories, worktrees)[tab.worktreeId]?.branch;
+  const label = displayLabels(siblings.map((t) => t.title), branch)[siblings.indexOf(tab)];
+  return requestConfirm({
+    message: panes.length < tab.panes.length ? `Close this pane of "${label}"?` : `Close "${label}"?`,
+    detail: `An agent here is ${agentStateLabel(state)} — closing ends its session.`,
+    confirmLabel: "Close",
+    danger: true,
+    dontAskKey: "close-running-tab",
+  });
+}
 
 /** The worktree whose terminals are currently shown — derived from the active
  *  tab, so it's always consistent with which tab is focused. */
@@ -1080,36 +1285,38 @@ useStore.subscribe((s) => {
   }, 300);
 });
 
-// Persist review comments, debounced like notes (typing a comment body fires a
-// store write per keystroke).
-let lastDiffCommentsSnapshot = JSON.stringify(useStore.getState().diffComments);
-let diffCommentsWriteTimer: ReturnType<typeof setTimeout> | undefined;
-useStore.subscribe((s) => {
-  const snapshot = JSON.stringify(s.diffComments);
-  if (snapshot === lastDiffCommentsSnapshot) return;
-  lastDiffCommentsSnapshot = snapshot;
-  if (diffCommentsWriteTimer) clearTimeout(diffCommentsWriteTimer);
-  diffCommentsWriteTimer = setTimeout(() => {
-    diffCommentsWriteTimer = undefined;
+/**
+ * Save one part of the state to localStorage, debounced so a burst of
+ * keystrokes collapses into one write. Returns a function that writes a pending
+ * change at once, for when the window is hidden or closing.
+ */
+function persistDebounced(key: string, select: (s: AppState) => unknown, label: string): () => void {
+  let lastSnapshot = JSON.stringify(select(useStore.getState()));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const write = (action: "persist" | "flush") => {
+    timer = undefined;
     try {
-      localStorage.setItem(DIFF_COMMENTS_KEY, snapshot);
+      localStorage.setItem(key, lastSnapshot);
     } catch (err) {
-      console.error("diff comments persist failed", err);
+      console.error(`${label} ${action} failed`, err);
     }
-  }, 300);
-});
-
-/** Flush a pending comment write on hide/unload, like flushNotes. */
-function flushDiffComments() {
-  if (diffCommentsWriteTimer === undefined) return;
-  clearTimeout(diffCommentsWriteTimer);
-  diffCommentsWriteTimer = undefined;
-  try {
-    localStorage.setItem(DIFF_COMMENTS_KEY, lastDiffCommentsSnapshot);
-  } catch (err) {
-    console.error("diff comments flush failed", err);
-  }
+  };
+  useStore.subscribe((s) => {
+    const snapshot = JSON.stringify(select(s));
+    if (snapshot === lastSnapshot) return;
+    lastSnapshot = snapshot;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => write("persist"), 300);
+  });
+  return () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    write("flush");
+  };
 }
+
+const flushDiffComments = persistDebounced(DIFF_COMMENTS_KEY, (s) => s.diffComments, "diff comments");
+const flushDiffDrafts = persistDebounced(DIFF_DRAFTS_KEY, (s) => s.diffDrafts, "diff drafts");
 
 // Flush a pending (debounced) notes write synchronously when the window is
 // hidden or closing, so the last keystrokes aren't lost if the app quits
@@ -1148,6 +1355,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
     flushNotes();
     flushDiffComments();
+    flushDiffDrafts();
     flushSession();
     flushScrollback();
   });
@@ -1155,6 +1363,7 @@ if (typeof window !== "undefined") {
     if (document.visibilityState === "hidden") {
       flushNotes();
       flushDiffComments();
+      flushDiffDrafts();
       flushSession();
       flushScrollback();
     }

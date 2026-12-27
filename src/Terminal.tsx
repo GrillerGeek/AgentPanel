@@ -14,6 +14,7 @@ import { useStore } from "./state/store";
 import { noteOutput, noteExit, forgetPane, noteRuntimeState, reportedState } from "./state/agentRuntime";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneWriter, unregisterPaneWriter } from "./lib/paneWriters";
+import { IS_MAC } from "./lib/platform";
 import type { HerdrRuntime } from "./types";
 import { openTerminal, startInitialCommand, type TerminalConnection } from "./lib/terminalRuntime";
 import { schemeBySlug, xtermThemeFor } from "./themes/apply";
@@ -22,12 +23,6 @@ import "@xterm/xterm/css/xterm.css";
 // Reused decoder for the activity tail (lossy is fine — it only feeds ASCII
 // prompt matching; the terminal itself still renders the raw bytes).
 const tailDecoder = new TextDecoder();
-
-// The copy/paste modifier follows platform convention: Cmd on macOS, Ctrl
-// elsewhere. This keeps Ctrl+C as the interrupt key on macOS (where Cmd+C
-// copies) while giving Windows/Linux the Ctrl+C/Ctrl+V they expect.
-const IS_MAC =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Decode a base64 chunk from the Rust PTY into raw bytes for xterm. */
 function decodeBase64(b64: string): Uint8Array {
@@ -170,6 +165,9 @@ export function TerminalPane({
     // honored and the WebView's native paste (suppressed in the handler)
     // can never produce a second write.
     const clipboardDeps: ClipboardDeps = {
+      // The copy/paste modifier follows platform convention: Cmd on macOS, Ctrl
+      // elsewhere. This keeps Ctrl+C as the interrupt key on macOS (where Cmd+C
+      // copies) while giving Windows/Linux the Ctrl+C/Ctrl+V they expect.
       isMac: IS_MAC,
       readClipboard: readText,
       writeClipboard: writeText,

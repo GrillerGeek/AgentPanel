@@ -1,0 +1,516 @@
+diff --git a/src/App.css b/src/App.css
+index 9e60cc7..428f721 100644
+--- a/src/App.css
++++ b/src/App.css
+@@ -1589,3 +1589,129 @@ kbd {
+ }
+ .agent-unknown { background: #858585; }
+ .agent-disconnected, .agent-failed { background: #e5a04b; }
++
++/* ==== visual refresh prototype ==== */
++:root{--ui:-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--mono:"Cascadia Code",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
++--t-xs:11px;--t-sm:12px;--t-md:13px;--t-lg:15px;--r-sm:4px;--r-md:6px;--r-lg:10px;--ctl:28px;--shadow-pop:0 1px 2px rgba(0,0,0,.18),0 12px 32px rgba(0,0,0,.28)}
++.app{font-family:var(--ui);font-size:var(--t-md);line-height:1.4;-webkit-font-smoothing:antialiased}
++button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
++input::placeholder,textarea::placeholder{color:var(--fg-dim);opacity:1}
++:is(button,input,select,textarea,[tabindex]):focus-visible{outline:2px solid var(--accent);outline-offset:-1px;border-radius:var(--r-sm)}
++.icon{flex:0 0 16px;display:block}
++/* default button */
++button{background:none;border:1px solid transparent;border-radius:var(--r-sm)}
++.diff-comment-editor button,.machine-browser button:not(.add-btn),.diff-send,.diff-clear,.settings-check-update,.placeholder-settings,.diff-file-comment-add{height:var(--ctl);padding:0 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--bg-elevated);color:var(--fg);font-size:var(--t-sm);cursor:pointer}
++.diff-comment-editor button:first-of-type{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}
++.add-btn,.danger-btn{height:var(--ctl);padding:0 12px;border-radius:var(--r-md);font-size:var(--t-sm);font-weight:600;display:inline-flex;align-items:center;gap:4px}
++.danger-btn{color:var(--danger-fg)}
++/* sidebar */
++.sidebar-divider,.pane-divider{flex-basis:1px;background:var(--border);position:relative}
++.sidebar-divider::after,.pane-divider::after{content:"";position:absolute;inset:0 -4px;z-index:3}
++.sidebar-header{text-transform:none;letter-spacing:0;font-size:var(--t-sm);font-weight:600;color:var(--fg-muted);padding:0 8px 0 12px;height:40px;box-sizing:border-box;border:0}
++.header-actions{gap:2px}
++.header-actions .icon-btn,.legend-help{width:24px;height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:var(--r-sm);color:var(--fg-dim)}
++.header-actions .icon-btn:hover,.legend-help:hover{background:var(--bg-hover);color:var(--fg)}
++.header-actions .add-btn{height:24px;padding:0 8px 0 5px;margin-left:4px;background:none;border:1px solid var(--border);color:var(--fg);font-weight:500}
++.first-run .add-btn{margin-top:4px}
++.sessions{background:none;border-bottom:1px solid var(--border-soft);padding-bottom:6px}
++.session-list{padding:0 6px;display:flex;flex-direction:column;gap:1px}
++.session-row,.worktree-row,.repo-header{border-radius:var(--r-md);position:relative}
++.session-row.active,.worktree-row.selected{background:var(--selection)}
++.worktree-row.active-worktree{box-shadow:none}
++.session{border:0;align-items:flex-start;gap:9px;padding:7px 8px}
++.session .agent-dot{margin:5px 0 0;align-self:flex-start}
++.session-text{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
++.session-branch,.wt-name{color:var(--fg);font-weight:500;font-size:var(--t-md)}
++.session-row.active .session-branch,.worktree-row.selected .wt-name{color:var(--fg-strong)}
++.session-sub{display:flex;gap:6px;font-size:var(--t-xs);min-width:0}
++.session-repo{color:var(--fg-dim);font-size:var(--t-xs)}
++.session-state{margin-left:auto;color:var(--fg-dim);white-space:nowrap}
++.state-awaiting{color:var(--yellow);font-weight:600}.state-running{color:var(--green)}
++.session-count{display:none}
++.sidebar .session-row>.icon-btn,.sidebar .worktree-row>.icon-btn,.sidebar .repo-header>.icon-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:24px;height:24px;padding:0;display:flex;align-items:center;justify-content:center;opacity:0;background:var(--bg-elevated);color:var(--fg-muted);border-radius:var(--r-sm)}
++.sidebar :is(.session-row,.worktree-row,.repo-header):is(:hover,:focus-within)>.icon-btn{opacity:1}
++.sidebar-filter{padding:0 10px 8px;border:0}
++.sidebar-search{height:var(--ctl);box-sizing:border-box;padding:0 9px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--bg)}
++.filter-chip{height:var(--ctl);border-radius:var(--r-md);padding:0 9px;font-size:var(--t-xs);border-color:var(--border);background:none}
++.repo-list{padding:0 6px 8px}
++.repo+.repo{margin-top:8px}
++.disclosure{height:28px;padding:0 6px;border-radius:var(--r-md)}
++.chevron{display:flex;color:var(--fg-dim);font-size:0}.chevron .icon{width:14px;height:14px}
++.repo-name{color:var(--fg-strong);font-weight:600}
++.worktree{height:28px;padding:0 8px 0 24px;gap:7px}.worktree .icon-branch{color:var(--fg-dim);width:14px}
++.wt-status{gap:7px}.ahead,.behind,.dirty,.pr{font-size:var(--t-xs);font-variant-numeric:tabular-nums}
++.ahead,.behind{color:var(--fg-muted)}
++.badge.subtle{font-size:var(--t-xs)}
++.pr{border:0;background:color-mix(in srgb,currentColor 14%,transparent);border-radius:var(--r-sm);padding:1px 6px;margin-right:8px;font-weight:500}
++.new-worktree-toggle{display:flex;align-items:center;gap:7px;height:28px;padding:0 8px 0 24px;width:100%;color:var(--fg-dim);border-radius:var(--r-md)}
++.new-worktree-toggle:hover{background:var(--bg-hover);color:var(--fg)}
++.browse-machines{margin:0;border:0;border-top:1px solid var(--border-soft);border-radius:0;height:40px;padding:0 14px;display:flex;align-items:center;gap:8px;background:none;color:var(--fg-muted);font-size:var(--t-sm)}
++.browse-machines:hover{background:var(--bg-hover);color:var(--fg)}
++/* tab bar */
++.tabbar{height:40px;overflow:visible;align-items:center;border-color:var(--border);padding-right:8px}
++.tabs-scroll{display:flex;align-items:stretch;height:40px;min-width:0;flex:0 1 auto;overflow-x:auto;scrollbar-width:none}
++.tabbar-context{border:0;padding:0 6px 0 14px;font-size:var(--t-md)}
++.ctx-repo{color:var(--fg-dim)}.ctx-branch{color:var(--fg-strong);font-weight:600}
++.editor-btn,.tab-new,.gear{height:var(--ctl);min-width:var(--ctl);padding:0;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;color:var(--fg-muted);border-radius:var(--r-md);margin:0}
++.editor-btn{margin-right:8px}
++.editor-btn:hover,.tab-new:hover,.gear:hover{background:var(--bg-hover);color:var(--fg-strong)}
++.tab{background:none;border:0;padding:0 6px 0 12px;font-size:var(--t-md);position:relative;gap:7px;color:var(--fg-muted)}
++.tab.active{background:none;color:var(--fg-strong)}
++.tab.active::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;border-radius:2px 2px 0 0;background:var(--accent)}
++.tab-close{width:20px;height:20px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:var(--r-sm);opacity:0}.tab-close .icon{width:12px;height:12px}
++.tab:hover .tab-close,.tab.active .tab-close,.tab-close:focus-visible{opacity:1}.tab-close:hover{background:var(--bg-hover);color:var(--fg)}
++.agent-launchers{gap:6px;padding:0 10px 0 6px;margin-left:auto}
++.agent-btn{height:var(--ctl);padding:0 10px 0 6px;display:inline-flex;align-items:center;gap:4px;background:none;border:1px solid var(--border);border-radius:var(--r-md);color:var(--fg);font-size:var(--t-sm);font-weight:500}
++.agent-btn .icon{color:var(--accent);width:14px;height:14px}
++.gear.diff-toggle,.gear.notes-toggle{padding:0 9px 0 6px;gap:5px;font-size:var(--t-sm)}
++.gear.diff-toggle{border-left:0}
++.gear.active{background:var(--selection);color:var(--fg-strong)}
++/* terminal + empty */
++.terminal-stack{padding:10px 6px 6px 14px}
++/* review */
++.diff-panel{background:var(--bg);font-size:var(--t-sm);border-color:var(--border)}
++.diff-panel-head{height:44px;box-sizing:border-box;padding:0 8px 0 14px}.diff-panel-title{font-size:var(--t-md)}
++.diff-send:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}
++.diff-clear{background:none;border-color:transparent;color:var(--fg-muted)}
++.diff-file{height:32px;padding:0 14px;gap:8px;border-radius:0}.diff-file.selected{background:var(--selection)}
++.diff-file :is(.diff-added,.diff-removed){font-variant-numeric:tabular-nums}
++.diff-status{font-size:var(--t-xs);font-weight:600;opacity:1}
++.diff-view{font-family:var(--mono);line-height:20px}
++.diff-hunk-header{background:var(--bg-alt);padding:3px 14px;font-size:var(--t-xs)}
++.diff-text{font-family:inherit}
++.diff-lineno{width:2.4em;font-size:var(--t-xs)}
++.diff-comment,.diff-comment-editor{font-family:var(--ui);margin:6px 14px 8px 74px;line-height:1.45}
++.diff-comment{background:var(--bg-alt);border:1px solid var(--border);border-radius:var(--r-md);padding:8px 6px 8px 10px}
++.diff-comment-editor{flex-wrap:wrap}.diff-comment-editor textarea{flex:1 0 100%;box-sizing:border-box;border:1px solid var(--border);border-radius:var(--r-md);padding:8px 10px;font-family:var(--ui)}
++.diff-comment-delete{height:20px;width:20px;padding:0;flex:0 0 20px}
++.diff-file-comment{border:0;padding:8px 14px}
++.diff-file-comment-add{background:none}
++/* overlays */
++.palette-backdrop{background:rgba(0,0,0,.4)}
++.palette,.settings,.confirm,.pr-dashboard{border-radius:var(--r-lg);box-shadow:var(--shadow-pop);border-color:var(--border);background:var(--bg-alt)}
++.confirm,.settings,.pr-dashboard{padding:20px}
++.palette-input{background:none;font-size:var(--t-lg);padding:14px 16px}
++.palette-list{padding:6px}
++.palette-item{height:32px;box-sizing:border-box;align-items:center;padding:0 10px;border-radius:var(--r-md)}
++.palette-item.active{background:var(--selection);color:var(--fg-strong)}.palette-item.active .palette-subtitle{color:var(--fg-muted)}
++.confirm-message,.settings h2,.pr-dashboard h2{font-size:var(--t-lg);font-weight:600}
++.confirm-detail{font-size:var(--t-md)}
++.settings-actions{flex-direction:row-reverse;justify-content:flex-start}
++.settings-actions .icon-btn{height:var(--ctl);padding:0 12px;border:1px solid var(--border);border-radius:var(--r-md);color:var(--fg);font-size:var(--t-sm)}
++.settings-actions .icon-btn:hover{color:var(--fg-strong);background:var(--bg-hover)}
++input[type=checkbox]{accent-color:var(--accent)}
++.toast{border:1px solid var(--border);border-radius:var(--r-md);background:var(--bg-elevated);box-shadow:var(--shadow-pop);padding:10px 14px;font-size:var(--t-md)}
++.toast-error{border-color:var(--red)}
++.telemetry-banner{position:fixed;left:0;right:0;bottom:0;z-index:50;display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--bg-elevated);border-top:1px solid var(--border)}
++.telemetry-banner-text{flex:1}.telemetry-banner a{color:var(--accent)}.telemetry-banner button{height:var(--ctl);padding:0 14px;border:1px solid var(--border);border-radius:var(--r-md)}
++@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
++
++.palette-input:focus-visible{outline:none}
++.tab{padding-right:4px}.tab:not(:hover):not(.active) .tab-close{width:4px;overflow:hidden}
++.tab-title{max-width:200px}
++.agent-awaiting{animation-duration:2s}
++
++.sidebar .session-row>.icon-btn{top:5px;transform:none}
++.content{container-type:inline-size}
++@container (max-width:860px){.gear.diff-toggle,.gear.notes-toggle{font-size:0;width:28px;padding:0;gap:0}}
++.tabs-scroll .tab{flex:0 0 auto}
+diff --git a/src/components/ActiveSessions.tsx b/src/components/ActiveSessions.tsx
+index 76efd5f..085438a 100644
+--- a/src/components/ActiveSessions.tsx
++++ b/src/components/ActiveSessions.tsx
+@@ -1,3 +1,4 @@
++import { Icon } from "./Icon";
+ import { useMemo } from "react";
+ import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
+ import {
+@@ -53,7 +54,7 @@ export function ActiveSessions() {
+   return (
+     <div className="sessions">
+       <div className="sidebar-header">
+-        <span>Active terminals</span>
++        <span>Sessions</span>
+       </div>
+       <div className="session-list">
+         {sortedOrder.map((worktreeId) => {
+@@ -78,8 +79,8 @@ export function ActiveSessions() {
+                     aria-label={agentStateLabel(stateByWorktree[worktreeId])}
+                   />
+                 )}
+-                <span className="session-branch">{imported?.title ?? label?.branch ?? "terminal"}</span>
+-                {(imported || label?.repo) && <span className="session-repo">{imported?.attachment?.machine ?? label?.repo}</span>}
++                <span className="session-text"><span className="session-branch">{imported?.title ?? label?.branch ?? "terminal"}</span>
++                <span className="session-sub"><span className="session-repo">{imported?.attachment?.machine ?? label?.repo}</span><span className={"session-state state-" + stateByWorktree[worktreeId]}>{({ awaiting: "Needs your input", running: "Working", idle: "Idle", exited: "Finished" } as Record<string, string>)[stateByWorktree[worktreeId]] ?? ""}</span></span></span>
+                 <span className="session-count" title={`${counts.get(worktreeId)} terminal(s)`}>
+                   {counts.get(worktreeId)}
+                 </span>
+@@ -106,7 +107,7 @@ export function ActiveSessions() {
+                     void closeWorktreeTerminals(worktreeId);
+                 }}
+               >
+-                ✕
++                <Icon name="close" />
+               </button>
+             </div>
+           );
+diff --git b/src/components/Icon.tsx b/src/components/Icon.tsx
+new file mode 100644
+index 0000000..af59b83
+--- /dev/null
++++ b/src/components/Icon.tsx
+@@ -0,0 +1,10 @@
++const P: Record<string, string> = {
++  close: "M4.5 4.5l7 7M11.5 4.5l-7 7", plus: "M8 3.5v9M3.5 8h9", chevron: "M6 4l4 4-4 4",
++  play: "M5.5 3.8v8.4l6.5-4.2z", split: "M2.5 3.5h11v9h-11zM8 3.5v9", code: "M5.5 5L2.5 8l3 3M10.5 5l3 3-3 3",
++  review: "M3.5 2.5h6l3 3v8h-9zM8 6.2v3.4M6.3 7.9h3.4M6.3 11.4h3.4", notes: "M3.5 2.5h9v11h-9zM6 5.8h4M6 8.2h4M6 10.6h2.2",
++  settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3", branch: "M5 4.8v6.4M5 8.6c4 0 6-.6 6-3.4M5 4.8a1.4 1.4 0 100-2.8 1.4 1.4 0 000 2.8zM5 14a1.4 1.4 0 100-2.8A1.4 1.4 0 005 14zM11 5.2a1.4 1.4 0 100-2.8 1.4 1.4 0 000 2.8z",
++  sort: "M4.5 3.5v9M2.5 10.5l2 2 2-2M9 4.5h5M9 8h3.5M9 11.5h2", collapse: "M5 3l3 2.5L11 3M5 13l3-2.5 3 2.5M3 8h10", help: "M6 6.2c0-2.7 4.2-2.5 4.2.1 0 1.7-2.2 1.7-2.2 3.2M8 12v.1", machine: "M2.5 3.5h11v7h-11zM6 13h4M8 10.5V13",
++};
++export function Icon({ name }: { name: string }) {
++  return <svg className={"icon icon-" + name} viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[name]} /></svg>;
++}
+diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
+index 04324cb..46dd454 100644
+--- a/src/components/Sidebar.tsx
++++ b/src/components/Sidebar.tsx
+@@ -8,6 +8,7 @@ import {
+ import { openUrl } from "@tauri-apps/plugin-opener";
+ import { useStore, selectActiveWorktreeId } from "../state/store";
+ import { sortWorktrees, aggregateAgentState, type AgentState } from "../state/activity";
++import { Icon } from "./Icon";
+ import { ActiveSessions } from "./ActiveSessions";
+ import logoIcon from "../../resources/AgentPanelIcon-NoText.png";
+ import type { Repository, Worktree } from "../types";
+@@ -48,7 +49,7 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
+         title="A worktree is a separate working copy of this repo on its own branch, so an agent can work in isolation."
+         onClick={() => setOpen(true)}
+       >
+-        ＋ new worktree
++        <Icon name="plus" /> New worktree
+       </button>
+     );
+   }
+@@ -198,7 +199,7 @@ function RepoRow({
+         onClickCapture={drag.onClickCapture}
+       >
+         <button className="disclosure" onClick={() => toggleExpand(repo.id)} title={repo.remote ? `${repo.remote.machine} · ${repo.path}` : repo.path}>
+-          <span className={`chevron ${expanded ? "open" : ""}`}>▶</span>
++          <span className={`chevron ${expanded ? "open" : ""}`}><Icon name="chevron" /></span>
+           <span className="repo-name">{repo.name}{repo.remote ? ` · ${repo.remote.machine}` : ""}</span>
+           {!repo.isGit && <span className="badge">folder</span>}
+         </button>
+@@ -219,7 +220,7 @@ function RepoRow({
+               removeRepository(repo.id);
+           }}
+         >
+-          ✕
++          <Icon name="close" />
+         </button>
+       </div>
+ 
+@@ -239,8 +240,8 @@ function RepoRow({
+                 onClick={() => openWorktreeTerminal(wt)}
+                 title={[wt.path, statuses[wt.id]?.lastCommit].filter(Boolean).join("\n")}
+               >
+-                <span className="wt-name">{wt.name}</span>
+-                {wt.isPrimary && <span className="badge subtle">main</span>}
++                <Icon name="branch" /><span className="wt-name">{wt.name}</span>
++                {wt.isPrimary && <span className="badge subtle">primary</span>}
+                 <span className="wt-status">
+                   {worktreeErrors[wt.id] && <span title={worktreeErrors[wt.id]}>status unavailable</span>}
+                   {(statuses[wt.id]?.ahead ?? 0) > 0 && (
+@@ -278,7 +279,7 @@ function RepoRow({
+                   title="Remove worktree"
+                   onClick={() => void deleteWorktree(repo.id, wt.path)}
+                 >
+-                  ✕
++                  <Icon name="close" />
+                 </button>
+               )}
+             </div>
+@@ -365,10 +366,6 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void }
+ 
+   return (
+     <aside className="sidebar">
+-      <button className="browse-machines" onClick={(e) => {
+-        e.currentTarget.focus();
+-        onBrowseMachines?.();
+-      }}>Machines &amp; terminals</button>
+       <ActiveSessions />
+       <div className="sidebar-header">
+         <span>Repositories</span>
+@@ -379,7 +376,7 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void }
+               title="Sort repositories A→Z (drag a repository to reorder by hand)"
+               onClick={() => void sortRepositoriesByName()}
+             >
+-              A→Z
++              <Icon name="sort" />
+             </button>
+           )}
+           {repositories.length > 0 && (
+@@ -388,7 +385,7 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void }
+               title={anyExpanded ? "Collapse all" : "Expand all"}
+               onClick={() => setAllExpanded(!anyExpanded)}
+             >
+-              {anyExpanded ? "⊟" : "⊞"}
++              <Icon name="collapse" />
+             </button>
+           )}
+           <span
+@@ -397,10 +394,10 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void }
+               "Status legend:\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed (uncommitted) files\n\nPR badge color:\ngreen = checks passing · red = failing · yellow = pending"
+             }
+           >
+-            ?
++            <Icon name="help" />
+           </span>
+           <button className="add-btn" onClick={() => addRepository()}>
+-            + Add
++            <Icon name="plus" /> Add
+           </button>
+         </span>
+       </div>
+@@ -408,7 +405,7 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void }
+         <div className="sidebar-filter">
+           <input
+             className="sidebar-search"
+-            placeholder="Search repos / branches…"
++            placeholder="Filter repositories"
+             value={query}
+             onChange={(e) => setQuery(e.currentTarget.value)}
+           />
+@@ -457,6 +454,10 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void }
+           />
+         ))}
+       </div>
++      <button className="browse-machines" onClick={(e) => {
++        e.currentTarget.focus();
++        onBrowseMachines?.();
++      }}><Icon name="machine" /> Machines &amp; terminals</button>
+     </aside>
+   );
+ }
+diff --git a/src/components/TabBar.tsx b/src/components/TabBar.tsx
+index 7358eae..0675e89 100644
+--- a/src/components/TabBar.tsx
++++ b/src/components/TabBar.tsx
+@@ -1,10 +1,12 @@
+ import {
++  useEffect,
+   useMemo,
+   useRef,
+   useState,
+   type MouseEvent as ReactMouseEvent,
+   type PointerEvent as ReactPointerEvent,
+ } from "react";
++import { Icon } from "./Icon";
+ import { invoke } from "@tauri-apps/api/core";
+ import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
+ import { aggregateAgentState, agentStateLabel, type AgentState } from "../state/activity";
+@@ -152,6 +154,7 @@ export function TabBar({
+     setActiveTab(id);
+   };
+ 
++  useEffect(() => { document.querySelector(".tab.active")?.scrollIntoView({ inline: "nearest", block: "nearest" }); }, [activeTabId, terminals.length]);
+   const activeTab = terminals.find((t) => t.id === activeTabId);
+   const canSplit = !!activeTab && !activeTab.attachment && activeTab.panes.length < 2;
+   const activeWorktree = Object.values(worktrees)
+@@ -184,9 +187,10 @@ export function TabBar({
+             });
+           }}
+         >
+-          ⟨/⟩
++          <Icon name="code" />
+         </button>
+       )}
++      <div className="tabs-scroll" role="tablist">
+       {terminals.map((t, i) => {
+         const tabState = aggregateAgentState(
+           t.panes.map((p) => agentStatus[p.id]).filter(Boolean) as AgentState[],
+@@ -228,19 +232,20 @@ export function TabBar({
+               closeTab(t.id);
+             }}
+           >
+-            ✕
++            <Icon name="close" />
+           </button>
+         </div>
+         );
+       })}
++      </div>
+       {terminals.length > 0 && !activeTab?.attachment && (
+         <button className="tab-new" title="New terminal in this worktree" onClick={() => duplicateActiveTerminal()}>
+-          +
++          <Icon name="plus" />
+         </button>
+       )}
+       {canSplit && (
+         <button className="tab-new" title="Split: second terminal beside this one" onClick={() => splitActiveTab()}>
+-          ◫
++          <Icon name="split" />
+         </button>
+       )}
+       {activeTabId && !activeTab?.attachment && agentCommands.length > 0 && (
+@@ -252,7 +257,7 @@ export function TabBar({
+               title={`Run "${cmd}" in a new terminal in the active worktree`}
+               onClick={() => runAgentInActive(cmd)}
+             >
+-              ▶ {cmd}
++              <Icon name="play" /> {cmd}
+             </button>
+           ))}
+         </span>
+@@ -263,21 +268,21 @@ export function TabBar({
+         disabled={!!activeTab?.attachment}
+         onClick={() => onToggleDiff?.()}
+       >
+-        ⑂
++        <Icon name="review" /> Review
+       </button>
+       <button
+         className={`gear notes-toggle ${notesOpen ? "active" : ""}`}
+         title="Notes for this session"
+         onClick={() => onToggleNotes?.()}
+       >
+-        📝
++        <Icon name="notes" /> Notes
+       </button>
+       <button
+         className="gear"
+         title="Settings — command palette: Ctrl+Shift+P"
+         onClick={onOpenSettings}
+       >
+-        ⚙
++        <Icon name="settings" />
+       </button>
+ 
+       {menu && (
+diff --git a/src/themes/apply.ts b/src/themes/apply.ts
+index 01c27e8..a968e7e 100644
+--- a/src/themes/apply.ts
++++ b/src/themes/apply.ts
+@@ -36,35 +36,53 @@ export function xtermThemeFor(s: Scheme): ITheme {
+   };
+ }
+ 
+-// CSS variable -> palette index.
+-const VAR_MAP: ReadonlyArray<readonly [string, number]> = [
+-  ["--bg", 0],
+-  ["--bg-alt", 1],
+-  ["--bg-sidebar", 1],
+-  ["--bg-tab", 1],
+-  ["--bg-hover", 2],
+-  ["--bg-elevated", 2],
+-  ["--border", 2],
+-  ["--border-soft", 1],
+-  ["--fg-dim", 3],
+-  ["--fg-muted", 4],
+-  ["--fg", 5],
+-  ["--fg-strong", 6],
+-  ["--white", 6],
+-  ["--accent", 13],
+-  // A second, distinct accent (base0E — purple/magenta) for repo names, so they
+-  // read as a different hue from the branch's blue accent.
+-  ["--accent2", 14],
+-  ["--selection", 2],
+-  ["--selection-fg", 6],
+-  ["--green", 11],
+-  ["--red", 8],
+-  ["--yellow", 10],
+-];
+ 
++
++const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
++export function mix(a: string, b: string, t: number): string {
++  const x = rgb(a), y = rgb(b);
++  return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join("");
++}
++const lum = (h: string) => {
++  const [r, g, b] = rgb(h).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
++  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
++};
++export function contrast(a: string, b: string): number {
++  const x = lum(a), y = lum(b);
++  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
++}
++export function readable(color: string, backgrounds: string[], min: number, variant: "dark" | "light"): string {
++  const end = variant === "dark" ? "#ffffff" : "#000000";
++  for (let t = 0; t <= 1; t += 0.04) {
++    const c = mix(color, end, t);
++    if (backgrounds.every((b) => contrast(c, b) >= min)) return c;
++  }
++  return end;
++}
++export function chromeTokens(s: Scheme): Record<string, string> {
++  const b = s.base, v = s.variant;
++  const bg = b[0], side = b[1];
++  const selection = mix(side, b[13], v === "dark" ? 0.16 : 0.12);
++  const hover = mix(side, b[5], 0.07);
++  const surfaces = [bg, side, selection, hover];
++  const sem = s.semantic ?? { success: b[11], warning: b[10], danger: b[8] };
++  const accent = readable(b[13], surfaces, 4.5, v);
++  const on = (c: string) => (contrast("#ffffff", c) >= contrast("#0b0c14", c) ? "#ffffff" : "#0b0c14");
++  const danger = readable(sem.danger, surfaces, 4.5, v);
++  return {
++    "--bg": bg, "--bg-alt": side, "--bg-sidebar": side, "--bg-tab": side, "--bg-hover": hover,
++    "--bg-elevated": mix(side, b[5], 0.1), "--border": mix(side, b[5], 0.16), "--border-soft": mix(side, b[5], 0.1),
++    "--fg-dim": readable(b[3], surfaces, 4.5, v), "--fg-muted": readable(b[4], surfaces, 5.5, v),
++    "--fg": readable(b[5], surfaces, 7, v), "--fg-strong": readable(b[6], surfaces, 9, v), "--white": b[6],
++    "--accent": accent, "--accent-fg": on(accent), "--accent2": readable(b[14], surfaces, 4.5, v),
++    "--selection": selection, "--selection-fg": readable(b[6], surfaces, 9, v),
++    "--green": readable(sem.success, surfaces, 4.5, v), "--yellow": readable(sem.warning, surfaces, 4.5, v),
++    "--red": danger, "--danger-fg": on(danger),
++  };
++}
+ /** Apply a palette to the app chrome by setting CSS variables on :root. */
+ export function applyTheme(s: Scheme): void {
+   const root = document.documentElement;
+-  for (const [name, idx] of VAR_MAP) root.style.setProperty(name, s.base[idx]);
++  for (const [name, value] of Object.entries(chromeTokens(s))) root.style.setProperty(name, value);
+   root.style.colorScheme = s.variant;
+ }
+diff --git a/src/themes/schemes.ts b/src/themes/schemes.ts
+index 32079f6..b2f2f05 100644
+--- a/src/themes/schemes.ts
++++ b/src/themes/schemes.ts
+@@ -10,6 +10,7 @@ export interface Scheme {
+   name: string;
+   variant: "dark" | "light";
+   base: readonly string[]; // length 16
++  semantic?: { success: string; warning: string; danger: string };
+ }
+ 
+ export const SCHEMES: Scheme[] = [
+@@ -93,6 +94,7 @@ export const SCHEMES: Scheme[] = [
+   },
+   {
+     slug: "github-dark",
++    semantic: { success: "#3fb950", warning: "#d29922", danger: "#f85149" },
+     name: "GitHub Dark",
+     variant: "dark",
+     base: ["#0d1117","#161b22","#484f58","#6e7681","#8b949e","#c9d1d9","#f0f6fc","#ffffff","#ffa657","#79c0ff","#bb8009","#a5d6ff","#7ee787","#d2a8ff","#ff7b72","#ffa198"],
+@@ -123,6 +125,7 @@ export const SCHEMES: Scheme[] = [
+   },
+   {
+     slug: "github-light",
++    semantic: { success: "#1a7f37", warning: "#9a6700", danger: "#cf222e" },
+     name: "GitHub Light",
+     variant: "light",
+     base: ["#ffffff","#f6f8fa","#afb8c1","#8c959f","#6e7781","#424a53","#32383f","#1f2328","#953800","#0550ae","#bf8700","#0a3069","#116329","#8250df","#cf222e","#82071e"],

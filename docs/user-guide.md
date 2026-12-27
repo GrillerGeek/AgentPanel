@@ -15,14 +15,16 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
 1. Install AgentPanel using the [platform instructions](../README.md#install). Install Git and
    any agent CLIs you want to use separately.
 2. Click **+ Add** in the sidebar and choose a local folder. Git repositories show their
-   worktrees; ordinary folders can also have terminals.
+   worktrees; ordinary folders can also have terminals. Adding a folder that is already in
+   your list expands it in the sidebar and tells you so.
 3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
    split button for a second pane. Agent quick-launch buttons run their configured command
    in a new terminal for the active worktree.
 4. For a separate task, expand the repository and choose **＋ new worktree**. Enter a branch
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with
-   slashes in the branch name replaced by hyphens.
+   slashes in the branch name replaced by hyphens. See
+   [Branch names and existing branches](#branch-names-and-existing-branches).
 5. Use **Diff review** to inspect changes and leave comments, **Notes** for task notes, and
    **Open in editor** for a local checkout. GitHub PR/CI information requires the `gh` CLI.
 
@@ -34,6 +36,19 @@ If saved text cannot be restored, the pane shows an error and **Retry**. Its sav
 stays untouched, and the shell does not start. Resolve the reported problem and retry, or
 turn off **Remember terminal scrollback between launches** in Settings, then retry to start
 without restoring that text.
+
+### Branch names and existing branches
+
+Spaces in a branch name become hyphens. As you type, the form shows the name it will use:
+`fix login page` is created as `fix-login-page`. Nothing else is changed for you; if Git
+does not allow the name, the form says why.
+
+If the branch already exists in a local repository, AgentPanel does not open it without
+asking. Choose **Open existing branch** to check it out in a new worktree with its own
+history. **based on** does not apply, and your remembered base branch stays the same. To
+start a new branch instead, edit the name. If Git cannot create the worktree for another
+reason, for example because the branch is already open in another worktree, Git's message is
+under **Details**.
 
 ## Set up persistent local terminals
 
@@ -85,15 +100,39 @@ program. A terminal can therefore keep running after its tab disappears.
 | Existing terminal imported through **Machines & terminals**, local or remote | Detaches | Detaches |
 | Terminal created for a remote project | Detaches | Detaches |
 
+Close the current terminal with **Ctrl+W** on Windows and Linux, or **Cmd+W** on macOS, where
+Ctrl+W goes to the shell and deletes a word. AgentPanel asks first when closing would end an
+agent that is running or waiting for input, whether you use the ✕ on a tab or pane, the
+keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
+terminal in a worktree at once asks too. If agents there are still active, it says how many and
+always asks; if none are, **Don't ask again** turns off the question. Questions about closing or
+deleting start on **Cancel**, so a key meant for the terminal does not confirm them. Holding the
+shortcut closes only one tab. Detaching never asks.
+
+To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
+**Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It
+starts a fresh shell in the same worktree with the tab's name and color; it does not restart
+the agent or restore what was on screen. An agent's tab comes back with the worktree's name,
+unless you renamed the tab yourself. A split tab comes back as a single terminal. Press
+again to go further back, up to the last 10 tabs. The list is forgotten when you quit, and
+does not include Herdr, imported or remote terminals, or tabs closed by removing a worktree.
+
 To stop a remote program, finish or exit it in its terminal. If exiting an agent returns you
 to a shell, that shell is still a live program: run `exit` when you are done with it too.
 Closing its tab is not a stop command. Use **Machines & terminals** to attach again if you
 previously detached. AgentPanel currently has no remote stop/kill button.
 
-Removing a repository with its sidebar **✕** only forgets the app record; it does not delete
-the repository or its history. Removing a worktree is a separate action that deletes a
-checkout directory after safety checks. For local worktrees, removal stops connected
-AgentPanel terminals after confirmation; remote removal follows the rules below.
+Removing a repository with its sidebar **✕** does not change your folder, code or git history.
+It does close that repository's terminals in AgentPanel and delete its notes and review
+comments, including drafts. Local terminals are stopped; remote and imported programs keep
+running. A Herdr terminal that is not connected may also keep running, so reconnect it first
+if you want to stop it. When terminals will stop, notes or comments will be deleted, or a terminal is not
+connected, AgentPanel always asks and says how many. Otherwise **Don't ask again** turns off
+the question. Removing a worktree is a separate action that deletes a
+checkout directory after safety checks, along with the worktree's notes and review comments,
+including drafts. It always asks, and says how many notes and comments will be deleted. For
+local worktrees, removal stops connected AgentPanel terminals after confirmation; remote
+removal follows the rules below.
 
 ## Connect a remote machine
 
@@ -156,7 +195,8 @@ program is on this computer.
    **Add remote repository**. Use an absolute Unix path, not `~`, an SSH URL, or a local path.
    The repository must already exist; this action does not clone it.
 4. The sidebar shows the repository with its machine name and discovers its existing linked
-   worktrees. Identical paths on different machines remain separate projects.
+   worktrees. Identical paths on different machines remain separate projects. Adding a
+   repository that is already in your list expands it and tells you so.
 5. Select a worktree to create a remote terminal. **+**, split, and agent quick-launch actions
    create programs on that same machine even if your default local runtime is Local PTY.
 
@@ -166,6 +206,27 @@ agent CLI and authenticate it on the remote machine before quick-launching it th
 
 Remote Quick Open, local editor launch, and remote GitHub PR lookup are currently unavailable.
 Use the remote terminal for file operations; use Git review for the supported diff workflow.
+
+## Comment on changes
+
+Open **Diff review**, select a changed file, then click a line, or **Comment on this file**, to
+write a comment. **Send to agent** puts every saved comment for the worktree into the agent's
+terminal; press Enter there to send them.
+
+- Save with **Add comment** or Ctrl+Enter (Cmd+Enter also works on macOS).
+- Text you have not saved is kept as a draft for that line or file. It is still there after you
+  click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
+  open that place again to continue. **Cancel** deletes the draft. Drafts are not sent.
+- **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
+  until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
+  comment.
+- **✕** deletes one comment. **Clear** deletes every saved comment for the worktree, with any
+  unfinished edits to them, and always asks first. It keeps drafts of new comments.
+
+A diff stays on screen while it refreshes. If a refresh fails, the last one stays, with a
+message, and an open comment is not interrupted.
+
+Removing a worktree or its repository deletes its comments and drafts. The question says how many.
 
 ## Review remote Git changes
 
@@ -190,7 +251,8 @@ unavailable data rather than claiming that the checkout is clean.
 3. Check the displayed destination and machine, then click **Create**. For `/srv/myapp`, this
    example creates `/srv/myapp-worktrees/feature-search` and opens a remote terminal there.
 
-Existing branches and existing destination directories, including empty ones, are refused.
+Spaces in the name become hyphens, as for local repositories. Existing branches and existing
+destination directories, including empty ones, are refused; the reason is under **Details**.
 Names that flatten to the same directory also collide: `feature/search` and `feature-search`
 cannot use the same destination. Remote base selections are not remembered for next time.
 Use trusted repositories: Git hooks are disabled for these checkout operations, but configured
@@ -211,8 +273,9 @@ retry or roll back a potentially completed operation automatically.
    machine do not block removal.
 3. Stop other editors/tools using the checkout, including other core sessions or app instances.
 4. Click the **✕** beside the linked worktree, not the repository's **✕**.
-5. Review the machine and full path in the confirmation. Choose **Cancel** to keep everything,
-   or **Remove remote worktree** to remove the clean checkout. Its branch is retained.
+5. Review the machine, the full path, and any notes and review comments that will be deleted.
+   Choose **Cancel** to keep everything, or **Remove remote worktree** to remove the clean
+   checkout. Its branch is retained.
 
 AgentPanel rejects primary, detached, locked, or missing worktrees, and checkouts containing
 modified, staged, untracked, or ignored files. A detached checkout needs a branch first so
