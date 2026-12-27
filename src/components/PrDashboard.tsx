@@ -24,30 +24,28 @@ export function PrDashboard({ onClose }: { onClose: () => void }) {
     <Dialog
       title="Pull requests across all repos"
       onClose={onClose}
-      width={640}
+      width={720}
       footer={<Button onClick={onClose}>Close</Button>}
     >
       {repositories.some((r) => r.remote) && <p className="muted">Remote repository PR status is unavailable; this dashboard queries local repositories only.</p>}
       {rows.length === 0 && (
         <div className="palette-empty">No open PRs detected (needs the GitHub CLI `gh`).</div>
       )}
-      <div className="pr-rows">
-        {rows.map(({ wtId, pr, label }) => (
-          <div
-            key={wtId}
-            className="pr-row"
-            title={`${pr.title}\nchecks: ${pr.checks}`}
-            onClick={() => void openUrl(pr.url).catch(() => {})}
-          >
-            <span className={`pr-dot pr-${pr.checks}`} role="img" aria-label={`Checks: ${pr.checks}`} />
-            <span className="pr-num">#{pr.number}</span>
-            <span className="pr-branch">{label?.branch ?? wtId}</span>
-            <span className="pr-repo">{label?.repo ?? ""}</span>
-            <span className="pr-state">{prStateLabel(pr.state)}</span>
-            <span className="pr-title">{pr.title}</span>
-          </div>
-        ))}
-      </div>
+      {rows.map(({ wtId, pr, label }) => (
+        <div
+          key={wtId}
+          className="pr-row"
+          title={`${pr.title}\nchecks: ${pr.checks}`}
+          onClick={() => void openUrl(pr.url).catch(() => {})}
+        >
+          <span className={`pr-dot pr-${pr.checks}`} role="img" aria-label={`Checks: ${pr.checks}`} />
+          <span className="pr-num">#{pr.number}</span>
+          <span className="pr-branch">{label?.branch ?? wtId}</span>
+          <span className="pr-repo">{label?.repo ?? ""}</span>
+          <span className="pr-state">{prStateLabel(pr.state)}</span>
+          <span className="pr-title">{pr.title}</span>
+        </div>
+      ))}
     </Dialog>
   );
 }

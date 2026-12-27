@@ -577,16 +577,12 @@ body,
 }
 
 /* ---- PR dashboard (cross-repo roll-up) ---- */
-/* Columns: checks, number, branch, repository, state, title. */
-.pr-rows {
-  display: grid;
-  grid-template-columns: auto auto fit-content(180px) fit-content(120px) auto minmax(0, 1fr);
-  column-gap: 10px;
-}
 .pr-row {
   display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
+  /* Checks, number, branch, repository, state, title. Each row is its own grid,
+     so no width may depend on what is in it, or the rows would not line up. */
+  grid-template-columns: 8px 48px minmax(0, 3fr) minmax(0, 2fr) 48px minmax(0, 5fr);
+  column-gap: 10px;
   align-items: center;
   padding: 6px 8px;
   border-radius: var(--r-sm);
@@ -1097,18 +1093,13 @@ kbd {
   border-bottom: 1px solid var(--border);
 }
 
-/* Which repo/branch the visible tabs belong to. It and the agent buttons start
-   from a minimum that shrinks with the window, never wider than their content
-   (max-width), and grow to fit only once the tabs do. So nothing is cut short
-   while there is empty space. */
+/* Which repo/branch the visible tabs belong to. Its parts are items of the bar
+   itself. They and the agent buttons start from a minimum that shrinks with the
+   window, never wider than their content (max-width), and grow to fit only once
+   the tabs do, the branch first. So nothing is cut short while there is empty
+   space. The branch keeps 12 characters down to a bar of about 490px. */
 .tabbar-context {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: 1 0 clamp(0px, 25cqi - 75px, 140px);
-  min-width: 0;
-  max-width: max-content;
-  overflow: hidden;
+  display: contents;
   font-size: var(--t-md);
   white-space: nowrap;
 }
@@ -1121,16 +1112,30 @@ kbd {
 .ctx-repo,
 .ctx-branch {
   min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.ctx-repo {
+  flex: 1 0 clamp(18px, 25cqi - 145px, 40px);
 }
 .ctx-repo,
 .ctx-sep {
   color: var(--fg-dim);
 }
+.ctx-sep {
+  margin: 0 5px;
+}
 .ctx-branch {
+  flex: 1000 0 clamp(0px, 45cqi - 115px, 12ch);
   color: var(--fg-strong);
   font-weight: 600;
+}
+/* No room beside the tab and the buttons that must stay in view. */
+@container (max-width: 379.98px) {
+  .tabbar-context {
+    display: none;
+  }
 }
 
 .editor-btn,
@@ -1245,7 +1250,7 @@ kbd {
 
 /* ---- Agent quick-launch buttons ---- */
 .agent-launchers {
-  flex: 1 0 clamp(0px, 45cqi - 170px, 260px);
+  flex: 1 0 clamp(0px, 50cqi - 206px, 260px);
   align-self: stretch;
   min-width: 0;
   max-width: max-content;

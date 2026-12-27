@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
 import { fuzzyScore } from "../lib/fuzzy";
+import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { SCHEMES } from "../themes/schemes";
 
 interface Command {
@@ -22,6 +23,7 @@ export function CommandPalette({
   onOpenSettings: () => void;
   onOpenPrDashboard: () => void;
 }) {
+  useEscapeToClose(onClose);
   const repositories = useStore((s) => s.repositories);
   const worktrees = useStore((s) => s.worktrees);
   const terminals = useStore((s) => s.terminals);
@@ -208,9 +210,6 @@ export function CommandPalette({
             } else if (e.key === "Enter") {
               e.preventDefault();
               runSelected();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
             }
           }}
         />

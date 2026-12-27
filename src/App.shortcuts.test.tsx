@@ -8,11 +8,15 @@ import { useStore } from "./state/store";
 // Pin the platform so the shortcuts are the same on every machine that runs this.
 vi.mock("./lib/platform", () => ({ IS_MAC: false }));
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "list_repositories" ? [] : undefined)),
+  invoke: vi.fn((cmd: string) =>
+    Promise.resolve(["list_repositories", "list_shells", "list_fonts"].includes(cmd) ? [] : undefined)),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 vi.mock("./lib/appInfo", () => ({ applyVersionWindowTitle: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("./lib/telemetry", () => ({ initTelemetry: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("./lib/telemetry", () => ({
+  initTelemetry: vi.fn().mockResolvedValue(undefined),
+  getTelemetryConsent: vi.fn().mockResolvedValue({ consent: "denied" }),
+}));
 vi.mock("./Terminal", () => ({ TerminalPane: () => null }));
 vi.mock("./components/TelemetryBanner", () => ({ TelemetryBanner: () => null }));
 
@@ -58,6 +62,24 @@ describe("window layout", () => {
     expect(s().confirmState).toBeNull();
     expect(screen.getByRole("dialog", { name: "Machines & terminals" })).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/run a command/)).toBeNull();
+  });
+});
+
+describe("the palette over Settings", () => {
+  it("is on top, and Escape closes only it, so unsaved settings stay", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const editor = await screen.findByRole("textbox", { name: /^Editor command/ });
+    await userEvent.type(editor, "-insiders");
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    const input = await screen.findByPlaceholderText(/run a command/);
+    const backdrops = document.querySelectorAll(".palette-backdrop");
+    expect(backdrops[backdrops.length - 1]).toContainElement(input);
+    await userEvent.type(input, "{Escape}");
+    expect(input).not.toBeInTheDocument();
+    expect(editor).toBeInTheDocument();
+    expect(editor).toHaveValue("code-insiders");
+    await userEvent.keyboard("{Escape}");
+    expect(editor).not.toBeInTheDocument();
   });
 });
 

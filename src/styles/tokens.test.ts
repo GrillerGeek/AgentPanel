@@ -36,6 +36,18 @@ it("keeps the banners in the page flow, so they cover nothing", () => {
   expect(css).not.toMatch(/\n\.banner \{[^}]*position:/);
 });
 
+it("aligns pull request rows with column widths that do not depend on the row, so without subgrid", () => {
+  // README promises macOS 11, whose WebKit may lack subgrid.
+  expect(css).not.toContain("subgrid");
+  const columns = css.match(/\n\.pr-row \{[^}]*grid-template-columns:([^;]*);/)?.[1].trim().split(/\s+(?![^(]*\))/);
+  expect(columns).toHaveLength(6);
+  for (const width of columns!) expect(width).toMatch(/^(\d+px|minmax\(0, \dfr\))$/);
+});
+
+it("keeps 12 characters of the branch in the toolbar", () => {
+  expect(css).toMatch(/\n\.ctx-branch \{[^}]*flex:[^;]*, 12ch\);/);
+});
+
 it("takes every font from a token", () => {
   const families = [...css.matchAll(/font-family:([^;}]*)/g)].map((m) => m[1].trim());
   expect(families.filter((v) => !/^var\(--(ui|mono)\)$/.test(v))).toEqual([]);

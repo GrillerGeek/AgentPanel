@@ -399,6 +399,17 @@ function App() {
   return (
     <div className="app">
       {machinesOpen && <Suspense fallback={null}><MachineBrowser onClose={() => setMachinesOpen(false)} /></Suspense>}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal onClose={() => setSettingsOpen(false)} />
+        </Suspense>
+      )}
+      {prDashOpen && (
+        <Suspense fallback={null}>
+          <PrDashboard onClose={() => setPrDashOpen(false)} />
+        </Suspense>
+      )}
+      {/* The palette and then a question can open over the dialogs above. */}
       {paletteMode && (
         <Suspense fallback={null}>
           <CommandPalette
@@ -415,17 +426,6 @@ function App() {
           />
         </Suspense>
       )}
-      {settingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal onClose={() => setSettingsOpen(false)} />
-        </Suspense>
-      )}
-      {prDashOpen && (
-        <Suspense fallback={null}>
-          <PrDashboard onClose={() => setPrDashOpen(false)} />
-        </Suspense>
-      )}
-      {/* After the other dialogs, so that a question shows above them. */}
       <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
         <Sidebar onBrowseMachines={() => setMachinesOpen(true)} />

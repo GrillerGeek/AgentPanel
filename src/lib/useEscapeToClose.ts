@@ -4,14 +4,16 @@ import { useEffect, useRef } from "react";
 const openModals: { readonly current: () => void }[] = [];
 
 const onKey = (e: KeyboardEvent) => {
-  if (e.key === "Escape") openModals[openModals.length - 1].current();
+  if (e.key !== "Escape") return;
+  e.preventDefault(); // or macOS also leaves full screen
+  openModals[openModals.length - 1].current();
 };
 
 /**
- * Close a modal on Escape, only the top one if several are open. Modals have no
- * guaranteed focus target (unlike the command palette, whose autofocused input
- * hears its own keydown), so this listens at the window level while any modal is
- * open. One shared listener, so closing the top modal can't pass the same key on
+ * Close a modal on Escape, only the top one if several are open. Every modal,
+ * the command palette included, must use this rather than listen for itself.
+ * Modals have no guaranteed focus target, so this listens at the window level
+ * while any modal is open. One shared listener, so closing the top modal can't pass the same key on
  * to the next. The callback rides in a ref, so a parent re-rendering with a fresh
  * closure keeps the order.
  */
