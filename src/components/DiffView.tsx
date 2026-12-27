@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../state/store";
-import { parseUnifiedDiff } from "../lib/diffParse";
+import { hunkTitle, parseUnifiedDiff } from "../lib/diffParse";
 import { draftKey } from "../lib/diffDrafts";
 import type { DiffComment } from "../types";
 import { Button } from "./Button";
@@ -132,7 +132,7 @@ export function DiffView({
           rows are keyed by version, so React never moves a line past them, which
           would take the editor's focus. */}
       {hunks.flatMap((hunk, hi) => [
-        <div className="diff-hunk-header" key={`${current.version}-${hi}`}>{hunk.header}</div>,
+        <div className="diff-hunk-header" key={`${current.version}-${hi}`}>{hunkTitle(hunk.header)}</div>,
         ...hunk.lines.map((line, li) => {
           const anchored = line.newNo;
           const lineKey = anchored === null ? null : draftKey(worktreeId, file, anchored);

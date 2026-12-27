@@ -3,15 +3,32 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import type { DiffFile } from "../types";
+import { Button } from "./Button";
 import { DiffView } from "./DiffView";
 
-/** Short marker shown before a file's path. */
-const STATUS_MARK: Record<string, string> = {
-  added: "A",
-  modified: "M",
-  deleted: "D",
-  untracked: "?",
+/** Short marker shown before a file's path, and what it means. */
+const STATUS_MARK: Record<string, { mark: string; words: string }> = {
+  added: { mark: "A", words: "Added" },
+  modified: { mark: "M", words: "Modified" },
+  deleted: { mark: "D", words: "Deleted" },
+  untracked: { mark: "?", words: "New, not yet in git" },
 };
+
+/** Lines added and removed. A zero is left out. */
+function LineCounts({ added, removed }: { added: number; removed: number }) {
+  if (!added && !removed) return null;
+  const lines = (n: number) => (n === 1 ? "line" : "lines");
+  const words = [
+    added ? `${added} ${lines(added)} added` : "",
+    removed ? `${removed}${added ? "" : ` ${lines(removed)}`} removed` : "",
+  ].filter(Boolean).join(", ");
+  return (
+    <span className="diff-counts" role="img" aria-label={words}>
+      {added > 0 && <span className="diff-added">+{added}</span>}
+      {removed > 0 && <span className="diff-removed">-{removed}</span>}
+    </span>
+  );
+}
 
 /**
  * Right-side review panel: the list of files an agent changed in the active
@@ -130,26 +147,26 @@ export function DiffPanel() {
 
   return (
     <aside className="diff-panel">
-      <header className="diff-panel-head">
-        <span className="diff-panel-title">Review</span>
+      <header className="panel-head">
+        <span className="panel-title">Review</span>
         <div className="diff-panel-actions">
           {remoteRepoId && <button className="icon-btn" onClick={() => { setRefreshNonce((n) => n + 1); void refresh(); }}>Refresh remote diff</button>}
-          <button
-            className="diff-send"
+          <Button
+            variant={commentCount ? "primary" : "standard"}
             disabled={commentCount === 0}
             title="Insert every comment into the active agent's terminal"
             onClick={() => void sendReviewToAgent(activeWorktreeId)}
           >
             Send {commentCount || ""} to agent
-          </button>
-          <button
-            className="diff-clear"
+          </Button>
+          <Button
+            variant="quiet"
             disabled={commentCount === 0}
             title="Delete every saved comment for this worktree"
             onClick={() => void clearComments()}
           >
             Clear
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -162,37 +179,42 @@ export function DiffPanel() {
           : <p className="diff-empty">No changes in this worktree.</p>
       ) : (
         <ul className="diff-file-list">
-          {files.map((f) => (
-            <li key={f.path}>
-              <button
-                className={`diff-file${f.path === selectedDiffFile ? " selected" : ""}`}
-                onClick={() => setSelectedDiffFile(f.path === selectedDiffFile ? null : f.path)}
-                title={f.path}
-              >
-                <span className={`diff-status diff-status-${f.status}`}>
-                  {STATUS_MARK[f.status] ?? "M"}
-                </span>
-                <span className="diff-file-path">{f.path}</span>
-                {remoteRepoId && f.status === "untracked" ? <span className="diff-binary">untracked · open to inspect</span> : f.binary ? (
-                  <span className="diff-binary">bin</span>
-                ) : (
-                  <>
-                    <span className="diff-added">+{f.added}</span>
-                    <span className="diff-removed">-{f.removed}</span>
-                  </>
+          {files.map((f) => {
+            const status = STATUS_MARK[f.status] ?? STATUS_MARK.modified;
+            return (
+              <li key={f.path}>
+                <button
+                  className={`diff-file${f.path === selectedDiffFile ? " selected" : ""}`}
+                  onClick={() => setSelectedDiffFile(f.path === selectedDiffFile ? null : f.path)}
+                  title={f.path}
+                >
+                  <span
+                    className={`diff-status diff-status-${f.status}`}
+                    role="img"
+                    aria-label={status.words}
+                    title={status.words}
+                  >
+                    {status.mark}
+                  </span>
+                  <span className="diff-file-path">{f.path}</span>
+                  {remoteRepoId && f.status === "untracked" ? <span className="diff-binary">untracked · open to inspect</span> : f.binary ? (
+                    <span className="diff-binary">bin</span>
+                  ) : (
+                    <LineCounts added={f.added} removed={f.removed} />
+                  )}
+                </button>
+                {f.path === selectedDiffFile && worktreePath && (
+                  <DiffView
+                    worktreeId={activeWorktreeId}
+                    path={worktreePath}
+                    remoteRepoId={remoteRepoId}
+                    file={f.path}
+                    refreshNonce={refreshNonce}
+                  />
                 )}
-              </button>
-              {f.path === selectedDiffFile && worktreePath && (
-                <DiffView
-                  worktreeId={activeWorktreeId}
-                  path={worktreePath}
-                  remoteRepoId={remoteRepoId}
-                  file={f.path}
-                  refreshNonce={refreshNonce}
-                />
-              )}
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </aside>

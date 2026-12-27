@@ -417,6 +417,8 @@ function App() {
             onClose={() => setPaletteMode(null)}
             onOpenSettings={() => {
               setPaletteMode(null);
+              // It would be painted over Settings.
+              setPrDashOpen(false);
               setSettingsOpen(true);
             }}
             onOpenPrDashboard={() => {

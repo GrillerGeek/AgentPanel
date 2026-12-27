@@ -83,6 +83,20 @@ describe("the palette over Settings", () => {
   });
 });
 
+describe("Settings from the palette", () => {
+  it("closes the pull request list, so Settings is not underneath it", async () => {
+    const openFromPalette = async (command: string) => {
+      fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+      await userEvent.click(await screen.findByText(command));
+    };
+    await openFromPalette("Pull requests across all repos…");
+    await screen.findByRole("dialog", { name: "Pull requests across all repos" });
+    await openFromPalette("Open settings…");
+    await screen.findByRole("textbox", { name: /^Editor command/ });
+    expect(screen.queryByRole("dialog", { name: "Pull requests across all repos" })).toBeNull();
+  });
+});
+
 describe("closing from the window", () => {
   it("asks on Ctrl+W when an agent is working", () => {
     fireEvent.keyDown(window, { key: "w", ctrlKey: true });

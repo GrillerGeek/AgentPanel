@@ -26,7 +26,8 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with
    slashes in the branch name replaced by hyphens. See
    [Branch names and existing branches](#branch-names-and-existing-branches).
-5. Use **Review** to inspect changes and leave comments, **Notes** for task notes, and
+5. Use **Review** to inspect changes and leave comments, **Notes** for task notes (its header
+   names the branch they belong to), and
    **Open in editor** for a local checkout. Review, Notes and Settings stay at the right end of
    the tab bar; in a narrow window Review and Notes show only their icons. GitHub PR/CI
    information requires the `gh` CLI.
@@ -238,6 +239,12 @@ Remote Quick Open, local editor launch, and remote GitHub PR lookup are currentl
 Use the remote terminal for file operations; use Git review for the supported diff workflow.
 
 ## Comment on changes
+
+**Review** lists the changed files. The letter before each one is **M** (modified), **A**
+(added), **D** (deleted) or **?** (new, not yet in git); hover over it to see the word. After
+the name are the lines added and removed, with zeros left out. In a diff, each block of changes
+is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
+lines were removed.
 
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
 write a comment. **Send to agent** puts every saved comment for the worktree into the agent's

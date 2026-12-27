@@ -41,6 +41,26 @@ describe("NotesPanel", () => {
     expect(useStore.getState().notes.wtA).toBe("new note");
   });
 
+  it("is titled Notes, with the branch beside it and in a tooltip", () => {
+    seed(true);
+    render(<NotesPanel />);
+    expect(screen.getByText("Notes")).toBeInTheDocument();
+    expect(screen.getByText("alpha")).toHaveAttribute("title", "alpha");
+  });
+
+  it("names an imported terminal as the session list does", () => {
+    seed(true);
+    useStore.setState({
+      worktrees: {},
+      terminals: [{
+        id: "tA", worktreeId: "herdr:1", cwd: ".", title: "build box", panes: [{ id: "pA" }],
+        attachment: { machine: "devbox", session: "work" } as never,
+      }],
+    });
+    render(<NotesPanel />);
+    expect(screen.getByText("build box")).toBeInTheDocument();
+  });
+
   it("renders nothing when there is no active worktree", () => {
     useStore.setState({ notesOpen: true, terminals: [], activeTabId: null });
     const { container } = render(<NotesPanel />);

@@ -230,3 +230,62 @@ describe("Clear", () => {
     expect(useStore.getState().diffDrafts).toEqual({ [newDraft]: "keep me" });
   });
 });
+
+describe("review details", () => {
+  const renderPanel = async (files: DiffFile[], patch = "") => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd.endsWith("file_patch") ? patch : files) as never);
+    activateWorktree();
+    useStore.setState({ diffDrafts: {} });
+    render(<DiffPanel />);
+    await screen.findByText(files[0].path);
+  };
+  const file = (status: string, added: number, removed: number): DiffFile =>
+    ({ path: "a.ts", status, added, removed, binary: false });
+
+  it("hides zero counts", async () => {
+    await renderPanel([file("added", 5, 0)]);
+    expect(screen.getByText("+5")).toBeInTheDocument();
+    expect(screen.queryByText("-0")).toBeNull();
+    expect(screen.getByRole("img", { name: "5 lines added" })).toBeInTheDocument();
+  });
+
+  it("shows no counts when nothing was added or removed", async () => {
+    await renderPanel([file("modified", 0, 0)]);
+    expect(screen.queryByText("+0")).toBeNull();
+    expect(screen.queryByText("-0")).toBeNull();
+    expect(screen.queryByRole("img", { name: /line/ })).toBeNull();
+  });
+
+  it("names the counts in words", async () => {
+    await renderPanel([file("modified", 1, 2)]);
+    expect(screen.getByRole("button", { name: /1 line added, 2 removed/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["modified", "M", "Modified"],
+    ["added", "A", "Added"],
+    ["deleted", "D", "Deleted"],
+    ["untracked", "?", "New, not yet in git"],
+  ])("says what the %s mark means", async (status, mark, words) => {
+    await renderPanel([file(status, 1, 0)]);
+    const letter = screen.getByRole("img", { name: words });
+    expect(letter).toHaveTextContent(mark);
+    expect(letter).toHaveAttribute("title", words);
+  });
+
+  it("describes a hunk in words", async () => {
+    await renderPanel([file("modified", 1, 0)], "@@ -15,3 +15,4 @@ function load() {\n+const a = 1;\n");
+    await userEvent.click(screen.getByText("a.ts"));
+    expect(await screen.findByText("Lines 15 to 18 · function load() {")).toBeInTheDocument();
+  });
+
+  it("makes Send the primary action only when there is something to send", async () => {
+    await renderPanel([file("modified", 1, 0)]);
+    const send = screen.getByRole("button", { name: "Send to agent" });
+    expect(send).toBeDisabled();
+    expect(send).not.toHaveClass("btn-primary");
+    expect(screen.getByRole("button", { name: "Clear" })).toHaveClass("btn-quiet");
+    act(() => useStore.setState({ diffComments: { "/wt1": [{ id: "c", file: "a.ts", line: 1, code: "a", body: "b" }] } }));
+    expect(screen.getByRole("button", { name: "Send 1 to agent" })).toHaveClass("btn-primary");
+  });
+});

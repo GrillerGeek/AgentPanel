@@ -1629,45 +1629,36 @@ kbd {
   min-width: 320px;
   overflow: auto;
   border-left: 1px solid var(--border);
-  background: var(--bg-alt);
+  background: var(--bg);
   font-size: var(--t-sm);
 }
-.diff-panel-head {
+/* The header of the Review and Notes panels. */
+.panel-head {
+  flex: 0 0 44px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--border);
 }
-.diff-panel-title {
+.panel-title {
+  font-size: var(--t-md);
   font-weight: 600;
   color: var(--fg-strong);
 }
+.panel-context {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--t-sm);
+}
 .diff-panel-actions {
+  margin-left: auto;
   display: flex;
   gap: 6px;
-}
-.diff-send,
-.diff-clear {
-  background: var(--bg-tab);
-  border: 1px solid var(--bg-elevated);
-  border-radius: var(--r-sm);
-  color: var(--fg-muted);
-  font-size: var(--t-xs);
-  padding: 2px 8px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.diff-send:hover:not(:disabled),
-.diff-clear:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--accent);
-}
-.diff-send:disabled,
-.diff-clear:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 .diff-empty,
 .diff-loading {
@@ -1682,9 +1673,10 @@ kbd {
 .diff-file {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  padding: 4px 8px;
+  height: 32px;
+  padding: 0 14px;
   background: none;
   border: 0;
   cursor: pointer;
@@ -1692,9 +1684,11 @@ kbd {
   text-align: left;
   font: inherit;
 }
-.diff-file:hover,
-.diff-file.selected {
+.diff-file:hover {
   background: var(--bg-hover);
+}
+.diff-file.selected {
+  background: var(--selection);
 }
 .diff-file-path {
   font-family: var(--mono);
@@ -1706,6 +1700,8 @@ kbd {
 .diff-status {
   width: 1em;
   text-align: center;
+  font-size: var(--t-xs);
+  font-weight: 600;
 }
 .diff-status-added {
   color: var(--green);
@@ -1719,6 +1715,11 @@ kbd {
 .diff-status-untracked {
   color: var(--accent);
 }
+.diff-counts {
+  display: flex;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
 .diff-added {
   color: var(--green);
 }
@@ -1730,22 +1731,23 @@ kbd {
 }
 .diff-view {
   font-family: var(--mono);
+  line-height: 20px;
 }
 /* The diff is code; what people and the app say about it is not. */
 .diff-view > p,
 .diff-file-comment,
 .diff-comment,
+.diff-comment-editor,
 .diff-draft-mark {
   font-family: var(--ui);
-}
-.diff-comment-editor {
-  font-family: var(--ui);
+  line-height: 1.45;
 }
 .diff-hunk-header {
   margin-top: 4px;
-  padding: 2px 8px;
+  padding: 3px 14px;
   color: var(--fg-dim);
-  background: var(--bg);
+  background: var(--bg-alt);
+  font-size: var(--t-xs);
 }
 .diff-row {
   display: flex;
@@ -1793,9 +1795,10 @@ kbd {
   gap: 8px;
   align-items: flex-start;
   margin: 2px 8px 2px 7em;
-  padding: 4px 6px;
-  border-left: 2px solid var(--accent);
-  background: var(--bg);
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-alt);
 }
 .diff-comment-body {
   flex: 1;
@@ -1830,9 +1833,9 @@ kbd {
   font: inherit;
   background: var(--bg);
   color: var(--fg);
-  border: 1px solid var(--bg-elevated);
-  border-radius: var(--r-sm);
-  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
 }
 .diff-file-comment {
   padding: 6px 8px;

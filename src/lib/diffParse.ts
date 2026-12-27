@@ -12,13 +12,31 @@ export interface DiffLine {
 }
 
 export interface DiffHunk {
-  /** the raw `@@ ... @@` line, shown as the hunk's caption */
+  /** the raw `@@ ... @@` line; `hunkTitle` words it for display */
   header: string;
   lines: DiffLine[];
 }
 
 // `@@ -old[,count] +new[,count] @@ optional trailing context`
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+/**
+ * A hunk header in words, by the lines it covers in the new file. A header that
+ * can't be read is returned as it is.
+ */
+export function hunkTitle(header: string): string {
+  const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(header);
+  if (!m) return header;
+  const start = Number(m[1]);
+  const count = Number(m[2] ?? 1);
+  const section = m[3].trim();
+  // With no lines left in the new file, the start is the line before the gap.
+  const where =
+    count === 0 ? (start === 0 ? "Removed from the start of the file" : `Removed after line ${start}`)
+    : count === 1 ? `Line ${start}`
+    : `Lines ${start} to ${start + count - 1}`;
+  return section ? `${where} · ${section}` : where;
+}
 
 /**
  * Parse a unified diff into hunks with per-side line numbers.
