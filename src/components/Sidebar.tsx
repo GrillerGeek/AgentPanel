@@ -94,7 +94,11 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
               message: `"${name}" already exists. Opening it keeps its own history, so "based on" won't apply.`,
               canOpenExisting: true,
             }
-          : { message: "Git couldn't create this worktree.", details: String(e) },
+          : {
+              // A remote worktree may exist even though this failed.
+              message: repo.remote ? "Couldn't finish creating this worktree." : "Git couldn't create this worktree.",
+              details: String(e),
+            },
       );
     } finally {
       setBusy(false);
@@ -158,7 +162,7 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
         <>
           <div className="wt-error" role="alert">{error.message}</div>
           {error.details && (
-            <details className="wt-error-details">
+            <details className="wt-error-details" open={!!repo.remote}>
               <summary>Details</summary>
               <pre>{error.details}</pre>
             </details>

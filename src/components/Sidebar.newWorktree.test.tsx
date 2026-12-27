@@ -98,13 +98,21 @@ describe("existing branches", () => {
 
 describe("other failures", () => {
   it.each([
-    [repo, "fatal: '/x' already exists"],
-    [{ ...repo, remote }, "Remote branch already exists; choose a new branch name"],
-  ])("keeps the raw message under Details", async (target, message) => {
+    { target: repo, message: "fatal: '/x' already exists", headline: "Git couldn't create this worktree.", open: false },
+    // A remote worktree may exist despite the error, so don't say it doesn't.
+    {
+      target: { ...repo, remote },
+      message: "Worktree creation completed, but refresh failed: offline. Refresh before retrying.",
+      headline: "Couldn't finish creating this worktree.",
+      open: true,
+    },
+  ])("says \"$headline\" and keeps the raw message under Details", async ({ target, message, headline, open }) => {
     createWorktree.mockRejectedValueOnce(message);
     await submitBranch("feat", target);
-    expect(screen.getByRole("alert")).toHaveTextContent("Git couldn't create this worktree.");
-    expect(screen.getByText("Details").closest("details")).toHaveTextContent(message);
+    expect(screen.getByRole("alert")).toHaveTextContent(headline);
+    const details = screen.getByText("Details").closest("details");
+    expect(details).toHaveTextContent(message);
+    expect(details).toHaveProperty("open", open);
     expect(offer()).toBeNull();
   });
 
