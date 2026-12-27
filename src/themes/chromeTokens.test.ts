@@ -23,8 +23,9 @@ describe.each(SCHEMES.map((s) => [s.slug, s] as const))("%s", (_slug, s) => {
   // .diff-row-add and .diff-row-del: a 14% tint over the diff panel (--bg-alt).
   it.each(["--green", "--red"])("diff text on a %s tinted row is readable", (tint) => {
     const row = mix(t["--bg-alt"], t[tint], 0.14);
-    // Line text and line numbers both use --fg on tinted rows.
+    // On tinted rows line text uses --fg and line numbers --fg-muted.
     expect(contrast(t["--fg"], row)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(t["--fg-muted"], row)).toBeGreaterThanOrEqual(4.5);
   });
 });
 

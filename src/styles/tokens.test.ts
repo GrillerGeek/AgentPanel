@@ -1,0 +1,45 @@
+import { it, expect } from "vitest";
+// Vitest empties CSS imports, `?raw` included, so read the files from disk.
+// @ts-expect-error the app has no Node types
+import { readFileSync } from "node:fs";
+
+const read = (path: string): string => readFileSync(path, "utf8");
+const css = read("src/App.css");
+const tokens = read("src/styles/tokens.css");
+const base = read("src/styles/base.css");
+
+it("reads the stylesheets, so the checks below are not vacuous", () => {
+  expect(css).toContain(".palette-input");
+});
+
+it("uses only size tokens", () => {
+  expect(css.match(/font-size:\s*\d+px/g) ?? []).toEqual([]);
+  // Every value of a radius, so "2px 2px 0 0" is caught too.
+  const radii = [...css.matchAll(/border(?:-[a-z]+){0,2}-radius:([^;}]*)/g)].flatMap((m) => m[1].trim().split(/[\s/]+/));
+  expect(radii.filter((v) => !/^(0|50%|999px|var\(--r-(sm|md|lg)\))$/.test(v))).toEqual([]);
+});
+
+it("never removes the focus ring without a replacement", () => {
+  expect(css.match(/outline(-style|-width)?:\s*(none|0)\b/g) ?? []).toEqual([]);
+});
+
+it("takes every font from a token", () => {
+  const families = [...css.matchAll(/font-family:([^;}]*)/g)].map((m) => m[1].trim());
+  expect(families.filter((v) => !/^var\(--(ui|mono)\)$/.test(v))).toEqual([]);
+});
+
+it("defines the tokens", () => {
+  for (const name of ["--ui", "--mono", "--shadow-pop"]) expect(tokens).toMatch(new RegExp(`${name}:\\s*\\S`));
+  const sizes = { "t-xs": 11, "t-sm": 12, "t-md": 13, "t-lg": 15, "r-sm": 4, "r-md": 6, "r-lg": 10, ctl: 28, "ctl-row": 24 };
+  for (const [name, px] of Object.entries(sizes)) expect(tokens).toContain(`--${name}: ${px}px;`);
+});
+
+it("has one focus ring, respects reduced motion and supports high contrast", () => {
+  expect(base).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
+  expect(base).toMatch(/prefers-reduced-motion:\s*reduce[^@]*animation:\s*none/);
+  const forced = base.split("forced-colors: active")[1] ?? "";
+  expect(forced).toMatch(/:focus-visible\s*\{[^}]*Highlight/);
+  for (const row of [".palette-item.active", ".session-row.active", ".worktree-row.selected", ".tab.active", ".diff-file.selected"]) {
+    expect(forced).toContain(row);
+  }
+});
