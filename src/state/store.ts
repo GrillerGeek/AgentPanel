@@ -24,6 +24,7 @@ import { saveAllScrollback } from "../lib/scrollbackRegistry";
 import { pasteToPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import { displayLabels } from "../lib/tabLabels";
+import { repoWorktreeIds } from "../lib/repoRemoval";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
 export interface ClosedTab {
@@ -415,8 +416,7 @@ export const useStore = create<AppState>((set, get) => ({
       return;
     }
     set((s) => {
-      const wtIds = new Set((s.worktrees[id] ?? []).map((w) => w.id));
-      for (const tab of s.terminals) if (tab.repoId === id) wtIds.add(tab.worktreeId);
+      const wtIds = repoWorktreeIds(s, id);
       const worktrees = { ...s.worktrees };
       delete worktrees[id];
       // Drop terminals belonging to this repo's worktrees (their panes unmount

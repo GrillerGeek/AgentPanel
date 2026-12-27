@@ -104,8 +104,13 @@ to a shell, that shell is still a live program: run `exit` when you are done wit
 Closing its tab is not a stop command. Use **Machines & terminals** to attach again if you
 previously detached. AgentPanel currently has no remote stop/kill button.
 
-Removing a repository with its sidebar **✕** only forgets the app record; it does not delete
-the repository or its history. Removing a worktree is a separate action that deletes a
+Removing a repository with its sidebar **✕** does not change your folder, code or git history.
+It does close that repository's terminals in AgentPanel and delete its notes and review
+comments. Local terminals are stopped; remote and imported programs keep running. A Herdr
+terminal that is not connected may also keep running, so reconnect it first if you want to
+stop it. When terminals will stop, notes or comments will be deleted, or a terminal is not
+connected, AgentPanel always asks and says how many. Otherwise **Don't ask again** turns off
+the question. Removing a worktree is a separate action that deletes a
 checkout directory after safety checks. For local worktrees, removal stops connected
 AgentPanel terminals after confirmation; remote removal follows the rules below.
 

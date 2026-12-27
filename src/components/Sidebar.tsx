@@ -9,6 +9,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { sortWorktrees, aggregateAgentState, type AgentState } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
+import { repoRemovalCounts, repoRemovalRequest } from "../lib/repoRemoval";
 import logoIcon from "../../resources/AgentPanelIcon-NoText.png";
 import type { Repository, Worktree } from "../types";
 
@@ -206,16 +207,8 @@ function RepoRow({
           className="icon-btn"
           title="Remove repository"
           onClick={async () => {
-            if (
-              await requestConfirm({
-                message: `Remove "${repo.name}" from AgentPanel?`,
-                detail:
-                  "This only removes it from the app's list. Your folder, code, and git history are untouched.",
-                confirmLabel: "Remove",
-                danger: true,
-                dontAskKey: "remove-repo",
-              })
-            )
+            const counts = repoRemovalCounts(useStore.getState(), repo.id);
+            if (await requestConfirm(repoRemovalRequest({ name: repo.name, ...counts })))
               removeRepository(repo.id);
           }}
         >
