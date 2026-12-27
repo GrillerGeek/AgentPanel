@@ -92,3 +92,14 @@ describe("CommandPalette file mode", () => {
     expect(screen.getByText(/showing 200 of 250/i)).toBeTruthy();
   });
 });
+
+describe("CommandPalette command mode", () => {
+  beforeEach(() => { Element.prototype.scrollIntoView = vi.fn(); }); // jsdom has none
+
+  it.each(["review", "diff"])("finds the Review panel by %s", (query) => {
+    activate();
+    render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: query } });
+    expect(screen.getByText("Toggle Review panel (diff)")).toBeTruthy();
+  });
+});

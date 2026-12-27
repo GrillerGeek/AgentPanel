@@ -57,7 +57,7 @@ export function CommandPalette({
       { id: "settings", title: "Open settings…", run: onOpenSettings },
       { id: "reopen-term", title: "Reopen closed terminal", run: () => useStore.getState().reopenLastTab() },
       { id: "toggle-notes", title: "Toggle notes panel", run: () => useStore.getState().toggleNotes() },
-      ...(!attached ? [{ id: "toggle-diff", title: "Toggle diff review panel", run: () => useStore.getState().toggleDiff() }] : []),
+      ...(!attached ? [{ id: "toggle-diff", title: "Toggle Review panel (diff)", run: () => useStore.getState().toggleDiff() }] : []),
     ];
     if (activeTabId) {
       if (!attached) {

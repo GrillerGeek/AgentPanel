@@ -1,10 +1,10 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type RefObject,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -17,26 +17,76 @@ import { Icon } from "./Icon";
 // Tab color swatches for the right-click menu.
 const TAB_COLORS = ["#f7768e", "#e0af68", "#9ece6a", "#7dcfff", "#7aa2f7", "#bb9af7"];
 
-/** Marks the edges where a sideways scroller cuts its content off, so CSS can
- *  fade them. Set on the element directly, so scrolling does not re-render. */
-function useClippedEdges(ref: RefObject<HTMLElement | null>) {
-  const update = () => {
-    const el = ref.current;
-    if (!el) return;
+const isInside = (el: Element, strip: Element) => {
+  const a = el.getBoundingClientRect();
+  const b = strip.getBoundingClientRect();
+  return a.left >= b.left - 1 && a.right <= b.right + 1;
+};
+
+/** A strip that scrolls sideways with its scrollbar hidden. Marks its cut-off
+ *  edges so CSS can fade them (on the element, so scrolling does not re-render),
+ *  and keeps `active` in view through layout changes, unless the user has
+ *  scrolled it away. */
+function useStrip(active: HTMLElement | null = null) {
+  const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const activeInView = useRef(false);
+  const lastLeft = useRef(0);
+
+  const markEdges = useCallback(() => {
+    if (!strip) return;
     // 1px of slack: scroll positions are fractional when the page is zoomed.
-    el.toggleAttribute("data-clip-start", el.scrollLeft > 1);
-    el.toggleAttribute("data-clip-end", el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
-  };
-  // After every render: tabs, names and buttons all change the content width.
-  useLayoutEffect(() => {
-    update();
-    const el = ref.current;
-    if (!el || !("ResizeObserver" in window)) return; // jsdom has none
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
+    strip.toggleAttribute("data-clip-start", strip.scrollLeft > 1);
+    strip.toggleAttribute("data-clip-end", strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1);
+  }, [strip]);
+
+  const showActive = useCallback(() => {
+    if (!strip || !active) return;
+    active.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    activeInView.current = true;
+    lastLeft.current = strip.scrollLeft;
+    markEdges();
+  }, [strip, active, markEdges]);
+
+  const onLayout = useCallback(() => {
+    if (strip && active && activeInView.current && !isInside(active, strip)) showActive();
+    else markEdges();
+  }, [strip, active, showActive, markEdges]);
+
+  // After every render: any tab's name or dot can move the others.
+  useLayoutEffect(onLayout);
+
+  useEffect(() => {
+    if (!strip || !("ResizeObserver" in window)) return; // jsdom has none
+    const observer = new ResizeObserver(onLayout);
+    observer.observe(strip);
+    if (active) observer.observe(active);
     return () => observer.disconnect();
-  });
-  return update;
+  }, [strip, active, onLayout]);
+
+  // A plain mouse wheel has no other way to scroll it. Not onWheel: React's
+  // listener is passive, so it could not stop the default.
+  useEffect(() => {
+    if (!strip) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaX !== 0 || e.ctrlKey || e.shiftKey) return; // trackpad, zoom, Shift+wheel
+      if (strip.scrollWidth - strip.clientWidth <= 1) return;
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+    };
+    strip.addEventListener("wheel", onWheel, { passive: false });
+    return () => strip.removeEventListener("wheel", onWheel);
+  }, [strip]);
+
+  const onScroll = () => {
+    if (!strip) return;
+    markEdges();
+    // Our own scrolling reports late, perhaps after a resize: not the user.
+    if (strip.scrollLeft === lastLeft.current) return;
+    lastLeft.current = strip.scrollLeft;
+    activeInView.current = !!active && isInside(active, strip);
+  };
+
+  return { ref: setStrip, onScroll, showActive };
 }
 
 export function TabBar({
@@ -144,21 +194,19 @@ export function TabBar({
     setActiveTab(id);
   };
 
-  const tabStrip = useRef<HTMLDivElement>(null);
-  const agentStrip = useRef<HTMLDivElement>(null);
-  const onTabsScroll = useClippedEdges(tabStrip);
-  const onAgentsScroll = useClippedEdges(agentStrip);
+  const [activeTabEl, setActiveTabEl] = useState<HTMLElement | null>(null);
+  const tabStrip = useStrip(activeTabEl);
+  const showActive = tabStrip.showActive;
+  const agentStrip = useStrip();
 
   // Show the active tab when it changes or a tab opens. Not when another tab
   // closes: that would undo the user's own scrolling.
-  const activeTabEl = useRef<HTMLDivElement>(null);
-  const shown = useRef<{ id: string | null; count: number }>({ id: null, count: 0 });
-  useEffect(() => {
+  const shown = useRef<{ el: HTMLElement | null; count: number }>({ el: null, count: 0 });
+  useLayoutEffect(() => {
     const prev = shown.current;
-    shown.current = { id: activeTabId, count: terminals.length };
-    if (prev.id === activeTabId && terminals.length <= prev.count) return;
-    activeTabEl.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [activeTabId, terminals.length]);
+    shown.current = { el: activeTabEl, count: terminals.length };
+    if (prev.el !== activeTabEl || terminals.length > prev.count) showActive();
+  }, [activeTabEl, terminals.length, showActive]);
 
   const activeTab = terminals.find((t) => t.id === activeTabId);
   const canSplit = !!activeTab && !activeTab.attachment && activeTab.panes.length < 2;
@@ -205,7 +253,7 @@ export function TabBar({
             <Icon name="code" />
           </button>
         )}
-        <div className="tabs-scroll" ref={tabStrip} onScroll={onTabsScroll}>
+        <div className="tabs-scroll" ref={tabStrip.ref} onScroll={tabStrip.onScroll}>
           {terminals.map((t, i) => {
             const tabState = aggregateAgentState(
               t.panes.map((p) => agentStatus[p.id]).filter(Boolean) as AgentState[],
@@ -215,7 +263,7 @@ export function TabBar({
             return (
               <div
                 key={t.id}
-                ref={t.id === activeTabId ? activeTabEl : undefined}
+                ref={t.id === activeTabId ? setActiveTabEl : undefined}
                 data-tabid={t.id}
                 className={`tab ${t.id === activeTabId ? "active" : ""}`}
                 style={t.color ? { boxShadow: `inset 3px 0 0 0 ${t.color}` } : undefined}
@@ -265,7 +313,7 @@ export function TabBar({
           </button>
         )}
         {activeTabId && !activeTab?.attachment && agentCommands.length > 0 && (
-          <div className="agent-launchers" ref={agentStrip} onScroll={onAgentsScroll}>
+          <div className="agent-launchers" ref={agentStrip.ref} onScroll={agentStrip.onScroll}>
             {agentCommands.map((cmd) => (
               <button
                 key={cmd}

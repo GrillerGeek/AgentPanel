@@ -19,7 +19,7 @@ terminal. Built on Tauri (Rust) + React + xterm.js.
 - **Bring your own agent** — run any CLI (`claude`, `codex`, …); one-click quick-launch buttons.
 - **Live git status** — branch, dirty-file count, and ahead/behind vs upstream per worktree,
   updated via a file watcher for local worktrees and polling for remote worktrees.
-- **Diff review** — read every file an agent changed in a worktree (committed *and*
+- **Review** — read the diff of every file an agent changed in a worktree (committed *and*
   uncommitted), drop comments on any line, and send them all back to the agent as one prompt.
 - **GitHub PR/CI** — PR number + CI state for local worktrees via the `gh` CLI (click to open).
 - **Open in editor** — one-click tab bar button to open the active local worktree in your editor;

@@ -18,9 +18,9 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    worktrees; ordinary folders can also have terminals. Adding a folder that is already in
    your list expands it in the sidebar and tells you so.
 3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
-   split button for a second pane. If the tabs do not all fit, scroll them
-   sideways; a faded edge shows there are more. Agent quick-launch buttons run their
-   configured command in a new terminal for the active worktree.
+   split button for a second pane. If the tabs do not all fit, use the
+   mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
+   buttons run their configured command in a new terminal for the active worktree.
 4. For a separate task, expand the repository and choose **＋ new worktree**. Enter a branch
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with

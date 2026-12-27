@@ -953,14 +953,17 @@ kbd {
   border-bottom: 1px solid var(--border);
 }
 
-/* Which repo/branch the visible tabs belong to. It and the agent buttons give
-   way before the tabs do, down to a minimum that shrinks with the window. */
+/* Which repo/branch the visible tabs belong to. It and the agent buttons start
+   from a minimum that shrinks with the window, never wider than their content
+   (max-width), and grow to fit only once the tabs do. So nothing is cut short
+   while there is empty space. */
 .tabbar-context {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex: 0 10000 auto;
-  min-width: clamp(0px, 25cqi - 75px, 140px);
+  flex: 1 0 clamp(0px, 25cqi - 75px, 140px);
+  min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   font-size: var(--t-md);
   white-space: nowrap;
@@ -1007,7 +1010,7 @@ kbd {
 .editor-btn {
   margin-right: 8px;
 }
-:is(.editor-btn, .tab-new, .gear):hover:not(:disabled) {
+:is(.editor-btn, .tab-new, .gear):hover:not(:disabled, .active) {
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
@@ -1061,7 +1064,7 @@ kbd {
   scroll-padding-inline: 24px;
   isolation: isolate;
 }
-/* A fade over a cut-off edge (useClippedEdges in TabBar.tsx). It takes no room. */
+/* A fade over a cut-off edge (useStrip in TabBar.tsx). It takes no room. */
 :is(.tabs-scroll, .agent-launchers)::before,
 :is(.tabs-scroll, .agent-launchers)::after {
   content: "";
@@ -1098,9 +1101,10 @@ kbd {
 
 /* ---- Agent quick-launch buttons ---- */
 .agent-launchers {
-  flex: 0 10000 auto;
+  flex: 1 0 clamp(0px, 45cqi - 170px, 260px);
   align-self: stretch;
-  min-width: clamp(0px, 45cqi - 170px, 260px);
+  min-width: 0;
+  max-width: max-content;
   margin-left: auto;
   padding-left: 6px;
 }

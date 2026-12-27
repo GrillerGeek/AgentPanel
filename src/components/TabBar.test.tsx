@@ -209,4 +209,103 @@ describe("TabBar scrolling", () => {
     expect(size(900, 300)).toEqual([true, true]);
     expect(size(900, 700)).toEqual([true, false]);
   });
+
+  describe("when the layout changes", () => {
+    let observers: { run: () => void; seen: Element[]; stopped: boolean }[] = [];
+    beforeEach(() => {
+      observers = [];
+      vi.stubGlobal("ResizeObserver", class {
+        entry;
+        constructor(run: () => void) { observers.push((this.entry = { run, seen: [] as Element[], stopped: false })); }
+        observe(el: Element) { this.entry.seen.push(el); }
+        disconnect() { this.entry.stopped = true; }
+      });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    const place = (el: Element, left: number, right: number) => {
+      el.getBoundingClientRect = () => ({ left, right, width: right - left }) as DOMRect;
+    };
+    const resized = (el: Element) =>
+      act(() => observers.filter((o) => !o.stopped && o.seen.includes(el)).forEach((o) => o.run()));
+    /** The active tab t1 fully inside a strip 200px wide. */
+    const setup = () => {
+      const { container } = renderTabBar({ tabs: 12 });
+      const strip = container.querySelector(".tabs-scroll")!;
+      const tab = container.querySelector("[data-tabid=t1]")!;
+      place(strip, 0, 200);
+      place(tab, 100, 200);
+      scrolled.mockClear();
+      return { strip, tab, container };
+    };
+    const userScrolls = (strip: Element, left: number) => {
+      strip.scrollLeft = left;
+      fireEvent.scroll(strip);
+    };
+
+    it("keeps the whole active tab in view when it grows", () => {
+      const { tab } = setup();
+      place(tab, 100, 215);
+      resized(tab);
+      expect(lastScrolledTab()).toBe("t1");
+    });
+
+    it("keeps it in view when a status dot arrives on another tab", () => {
+      const { tab } = setup();
+      place(tab, 115, 215);
+      act(() => useStore.setState({ agentStatus: { p2: "running" } }));
+      expect(lastScrolledTab()).toBe("t1");
+    });
+
+    it("keeps it in view when the strip narrows, even if a scroll event comes first", () => {
+      const { strip } = setup();
+      place(strip, 0, 150);
+      fireEvent.scroll(strip); // late, from our own scrolling: the position is unchanged
+      resized(strip);
+      expect(lastScrolledTab()).toBe("t1");
+    });
+
+    it("leaves the strip alone once the user has scrolled the active tab away", () => {
+      const { strip, tab } = setup();
+      place(tab, -300, -200);
+      userScrolls(strip, 400);
+      resized(strip);
+      resized(tab);
+      expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it("does not rebuild its observers on every render", () => {
+      setup();
+      const before = observers.length;
+      act(() => useStore.setState({ agentStatus: { p2: "idle" } }));
+      act(() => useStore.setState({ agentStatus: { p2: "running" } }));
+      expect(observers).toHaveLength(before);
+    });
+
+    it("observes the agent buttons again after they come back", () => {
+      const { container } = setup();
+      const commands = useStore.getState().settings.agentCommands;
+      const setCommands = (agentCommands: string[]) =>
+        act(() => useStore.setState((s) => ({ settings: { ...s.settings, agentCommands } })));
+      setCommands([]);
+      setCommands(commands);
+      const agents = container.querySelector(".agent-launchers")!;
+      expect(observers.filter((o) => !o.stopped && o.seen.includes(agents))).toHaveLength(1);
+    });
+  });
+
+  it.each([".tabs-scroll", ".agent-launchers"])("turns a vertical wheel sideways over a cut-off %s", (selector) => {
+    const strip = renderTabBar({ tabs: 12 }).container.querySelector(selector)!;
+    Object.defineProperty(strip, "clientWidth", { configurable: true, value: 200 });
+    // fireEvent returns false when the default was prevented
+    expect(fireEvent.wheel(strip, { deltaY: 50 })).toBe(true);
+    expect(strip.scrollLeft).toBe(0); // it all fits
+    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 900 });
+    expect(fireEvent.wheel(strip, { deltaY: 50 })).toBe(false);
+    expect(strip.scrollLeft).toBe(50);
+    // Trackpad swipes and zoom gestures stay with the browser.
+    expect(fireEvent.wheel(strip, { deltaX: 30, deltaY: 5 })).toBe(true);
+    expect(fireEvent.wheel(strip, { deltaY: 50, ctrlKey: true })).toBe(true);
+    expect(strip.scrollLeft).toBe(50);
+  });
 });
