@@ -102,4 +102,12 @@ describe("CommandPalette command mode", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: query } });
     expect(screen.getByText("Toggle Review panel (diff)")).toBeTruthy();
   });
+
+  it("offers each agent in plain words", () => {
+    activate();
+    useStore.getState().updateSettings({ agentCommands: ["claude"] });
+    render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "claude" } });
+    expect(screen.getByText("Run claude in a new terminal")).toBeInTheDocument();
+  });
 });

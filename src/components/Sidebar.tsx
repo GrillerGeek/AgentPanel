@@ -304,7 +304,7 @@ function RepoRow({
                   {dirty > 0 && (
                     <span className="dirty" title={`${dirty} changed file${dirty === 1 ? "" : "s"}`}>●{dirty}</span>
                   )}{" "}
-                  {worktreeErrors[wt.id] && <span className="wt-unavailable" title={`Status unavailable: ${worktreeErrors[wt.id]}`}>No status</span>}
+                  {worktreeErrors[wt.id] && <span className="wt-unavailable" title={`Status unavailable: ${worktreeErrors[wt.id]}`}>Unavailable</span>}
                 </button>
                 {prs[wt.id] && (
                   <span
@@ -442,7 +442,7 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
             role="img"
             aria-label="What the symbols mean"
             title={
-              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
+              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\nUnavailable: Git's status could not be read\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
             }
           >
             <Icon name="help" />

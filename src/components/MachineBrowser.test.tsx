@@ -54,6 +54,8 @@ it("browses configured machines, shows unknown status, and disables offline term
   fireEvent.click(screen.getByText("Refresh terminals"));
   const attach = await screen.findByRole("button", { name: "Attach box/t1" });
   expect(screen.getByText("live · status not reported")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "This computer Connected" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "offline Needs login" })).toBeInTheDocument();
   expect(screen.getByText("SSH authentication required")).toBeTruthy();
   expect(screen.getByText("Last observed live · current status unavailable")).toBeTruthy();
   expect(screen.queryByText("live · working")).toBeNull();

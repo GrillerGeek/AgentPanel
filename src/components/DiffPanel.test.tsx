@@ -273,6 +273,11 @@ describe("review details", () => {
     expect(letter).toHaveAttribute("title", words);
   });
 
+  it("says Binary in place of the counts", async () => {
+    await renderPanel([{ ...file("modified", 0, 0), binary: true }]);
+    expect(screen.getByText("Binary")).toBeInTheDocument();
+  });
+
   it("describes a hunk in words", async () => {
     await renderPanel([file("modified", 1, 0)], "@@ -15,3 +15,4 @@ function load() {\n+const a = 1;\n");
     await userEvent.click(screen.getByText("a.ts"));

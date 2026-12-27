@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Button } from "./components/Button";
+import { Icon } from "./components/Icon";
 import { createXtermRenderer } from "./lib/terminalRenderer/xtermRenderer";
 import type { TerminalRenderer } from "./lib/terminalRenderer/types";
 import { invoke } from "@tauri-apps/api/core";
@@ -438,12 +440,12 @@ export function TerminalPane({
   return (
     <div className="terminal-pane-wrap">
       {!runtime && connectionError && <div className="runtime-status" role="alert">
-        {connectionError} <button onClick={() => setReconnect((n) => n + 1)}>Retry</button>
+        {connectionError} <Button onClick={() => setReconnect((n) => n + 1)}>Retry</Button>
       </div>}
       {runtime && <div className="runtime-status" role="status">
         Herdr core · {runtime.session}
         {(runtime.attachOnly || runtime.target) && <> · {locationLabel} · closing detaches</>}
-        {connectionError && <> — {connectionError} <button onClick={() => setReconnect((n) => n + 1)}>Reconnect</button></>}
+        {connectionError && <> — {connectionError} <Button onClick={() => setReconnect((n) => n + 1)}>Reconnect</Button></>}
       </div>}
       {searchOpen && (
         <div className="term-search" onPointerDown={(e) => e.stopPropagation()}>
@@ -462,14 +464,14 @@ export function TerminalPane({
               if (e.key === "Escape") closeSearch();
             }}
           />
-          <button className="term-search-btn" title="Previous (Shift+Enter)" onClick={() => runSearch(query, true)}>
-            ↑
+          <button className="term-search-btn" aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => runSearch(query, true)}>
+            <Icon name="up" />
           </button>
-          <button className="term-search-btn" title="Next (Enter)" onClick={() => runSearch(query)}>
-            ↓
+          <button className="term-search-btn" aria-label="Next match" title="Next match (Enter)" onClick={() => runSearch(query)}>
+            <Icon name="down" />
           </button>
-          <button className="term-search-btn" title="Close (Esc)" onClick={closeSearch}>
-            ✕
+          <button className="term-search-btn" aria-label="Close find" title="Close find (Esc)" onClick={closeSearch}>
+            <Icon name="close" />
           </button>
         </div>
       )}

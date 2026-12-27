@@ -60,7 +60,7 @@ If a session has several terminals, the row shows the one that needs you most.
 
 **Repositories** lists each repository with its worktrees. **primary** marks the repository's own
 folder. ↑ and ↓ count commits ahead of and behind upstream, ● counts changed files, and #
-is the pull request, colored by its checks. **No status** there means Git's status could not be
+is the pull request, colored by its checks. **Unavailable** means Git's status could not be
 read; point at it for the reason. A narrow sidebar hides ↑ and ↓ first. Point at a row to see
 its full name and those counts, or drag the sidebar's edge to widen it.
 

@@ -5,6 +5,7 @@ const PATHS = {
   close: "M4.5 4.5l7 7M11.5 4.5l-7 7",
   code: "M5.5 5L2.5 8l3 3M10.5 5l3 3-3 3",
   collapse: "M5 3l3 2.5L11 3M5 13l3-2.5 3 2.5M3 8h10",
+  down: "M4 6l4 4 4-4",
   expand: "M5 5.5L8 3l3 2.5M5 10.5L8 13l3-2.5M3 8h10",
   folder: "M2.5 4h4L8 5.5h5.5v7h-11z",
   help: "M6 6.2c0-2.7 4.2-2.5 4.2.1 0 1.7-2.2 1.7-2.2 3.2M8 12v.1",
@@ -16,6 +17,7 @@ const PATHS = {
   settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
   sort: "M4.5 3.5v9M2.5 10.5l2 2 2-2M9 4.5h5M9 8h3.5M9 11.5h2",
   split: "M2.5 3.5h11v9h-11zM8 3.5v9",
+  up: "M4 10l4-4 4 4",
 } as const;
 
 export type IconName = keyof typeof PATHS;

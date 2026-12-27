@@ -1213,6 +1213,11 @@ kbd {
   scroll-padding-inline: 24px;
   isolation: isolate;
 }
+/* For WebKit without scrollbar-width, as on macOS 11. */
+.tabs-scroll::-webkit-scrollbar,
+.agent-launchers::-webkit-scrollbar {
+  display: none;
+}
 /* A fade over a cut-off edge (useStrip in TabBar.tsx). It takes no room. */
 :is(.tabs-scroll, .agent-launchers)::before,
 :is(.tabs-scroll, .agent-launchers)::after {
@@ -1565,12 +1570,17 @@ kbd {
   border-color: var(--accent);
 }
 .term-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctl-row);
+  height: var(--ctl-row);
+  padding: 0;
   background: none;
   border: none;
+  border-radius: var(--r-sm);
   color: var(--fg-muted);
   cursor: pointer;
-  font-size: var(--t-sm);
-  padding: 0 3px;
 }
 .term-search-btn:hover {
   color: var(--fg-strong);
@@ -1735,6 +1745,7 @@ kbd {
 }
 /* The diff is code; what people and the app say about it is not. */
 .diff-view > p,
+.diff-hunk-header,
 .diff-file-comment,
 .diff-comment,
 .diff-comment-editor,
@@ -1852,4 +1863,9 @@ kbd {
   font-size: var(--t-sm);
   overflow-wrap: anywhere;
   flex-shrink: 0;
+}
+.runtime-status .btn {
+  height: var(--ctl-row);
+  margin-left: 4px;
+  padding: 0 8px;
 }

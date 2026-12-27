@@ -24,6 +24,7 @@ beforeEach(() => {
     },
     expanded: { "shop-api": true },
     statuses: { "shop-api/feat/x": { branch: "feat/x", dirty: 3, ahead: 2, behind: 1, lastCommit: "abc fix search" } },
+    worktreeErrors: {},
     prs: {},
     terminals: [],
     activeTabId: null,
@@ -47,6 +48,15 @@ describe("worktree rows", () => {
       "title",
       "feat/x\n/shop-api/feat/x\nabc fix search\n2 ahead of upstream, 1 behind upstream",
     );
+  });
+
+  it("says Unavailable when Git's status can't be read, with the reason in a tooltip", () => {
+    useStore.setState({ worktreeErrors: { "shop-api/main": "machine offline" } });
+    render(<Sidebar />);
+    expect(button(/^main primary Unavailable$/)).toBeInTheDocument();
+    expect(screen.getByText("Unavailable")).toHaveAttribute("title", "Status unavailable: machine offline");
+    expect(screen.queryByText("No status")).toBeNull();
+    expect(screen.getByRole("img", { name: "What the symbols mean" })).toHaveAttribute("title", expect.stringContaining("\nUnavailable: "));
   });
 
   it("removes the worktree its button and tooltip name", async () => {

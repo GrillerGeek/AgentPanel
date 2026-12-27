@@ -49,6 +49,17 @@ it("loads remote diffs and patches through repository-scoped APIs only", async (
   expect(invoke).not.toHaveBeenCalledWith("worktree_file_patch", expect.anything());
 });
 
+it("fetches the remote diff again on request, and says how to inspect an untracked file", async () => {
+  vi.mocked(invoke).mockResolvedValue([{ path: "new.txt", added: 0, removed: 0, binary: false, status: "untracked" }]);
+  render(<DiffPanel />);
+  expect(await screen.findByText("Untracked · open to inspect")).toBeInTheDocument();
+  vi.mocked(invoke).mockClear();
+  const refresh = screen.getByRole("button", { name: "Refresh remote diff" });
+  expect(refresh).toHaveClass("btn");
+  fireEvent.click(refresh);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("remote_worktree_diff", { repoId: "remote:one", path: "/same/path" }));
+});
+
 it("reports unavailable remote data instead of a clean worktree, and refuses missing identity fallback", async () => {
   vi.mocked(invoke).mockRejectedValue(Error("machine replaced"));
   const view = render(<DiffPanel />);

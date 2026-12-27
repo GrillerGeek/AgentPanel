@@ -388,7 +388,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             <span>Auto-title agent tabs</span>
           </label>
           <small>
-            Tabs launched with an agent button (▶ claude / codex) take their name from the running
+            Tabs launched with an agent button (claude / codex) take their name from the running
             session. Renaming a tab pins your name.
           </small>
         </div>

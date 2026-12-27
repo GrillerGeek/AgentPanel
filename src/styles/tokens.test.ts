@@ -1,12 +1,13 @@
 import { it, expect } from "vitest";
 // Vitest empties CSS imports, `?raw` included, so read the files from disk.
-// @ts-expect-error the app has no Node types
+// The app has no Node types. Not @ts-expect-error, which would fail once they are added.
+// @ts-ignore
 import { readFileSync } from "node:fs";
 
-const read = (path: string): string => readFileSync(path, "utf8");
-const css = read("src/App.css");
-const tokens = read("src/styles/tokens.css");
-const base = read("src/styles/base.css");
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+const css = read("../App.css");
+const tokens = read("./tokens.css");
+const base = read("./base.css");
 
 it("reads the stylesheets, so the checks below are not vacuous", () => {
   expect(css).toContain(".palette-input");
@@ -46,6 +47,16 @@ it("aligns pull request rows with column widths that do not depend on the row, s
 
 it("keeps 12 characters of the branch in the toolbar", () => {
   expect(css).toMatch(/\n\.ctx-branch \{[^}]*flex:[^;]*, 12ch\);/);
+});
+
+it("hides the scrollbars in the tab bar, also where WebKit ignores scrollbar-width", () => {
+  // README promises macOS 11, whose WebKit ignores it.
+  expect(css).toMatch(/\n\.tabs-scroll::-webkit-scrollbar,\n\.agent-launchers::-webkit-scrollbar \{\s*display:\s*none;/);
+});
+
+it("sets hunk headings in the interface font, inside a view set in the code font", () => {
+  const ui = css.match(/\n([^{}]*)\{\s*font-family: var\(--ui\);\s*line-height: 1\.45;/)?.[1];
+  expect(ui).toContain(".diff-hunk-header");
 });
 
 it("takes every font from a token", () => {

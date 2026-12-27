@@ -6,6 +6,9 @@ import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { HerdrExecutableField } from "./HerdrExecutableField";
 
+/** A state from Herdr in sentence case: "needs_login" reads "Needs login". */
+const machineStateText = (state: string) => (state.charAt(0).toUpperCase() + state.slice(1)).replace(/_/g, " ");
+
 export function MachineBrowser({ onClose }: { onClose: () => void }) {
   const [endpoint, setEndpoint] = useState<HerdrEndpoint>(() => {
     const s = useStore.getState().settings;
@@ -83,7 +86,7 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
           const terminals = inventory!.terminals.filter((t) => machine.prefix
             ? t.address.startsWith(machine.prefix) : !t.address.includes("/"));
           return <section className="machine-group" key={machine.prefix} aria-label={`${machine.name} terminals`}>
-            <h3>{machine.name} <span>{machine.state === "needs_login" ? "needs login" : machine.state}</span></h3>
+            <h3>{machine.name} <span>{machineStateText(machine.state)}</span></h3>
             <p>{machine.host || "Host not reported"} · session {machine.session ?? "default"}</p>
             {machine.why && <p role="status">{machine.why}</p>}
             {machine.prefix && <Button disabled={busy || stale || adding || machine.state !== "connected" || !machine.coreId}

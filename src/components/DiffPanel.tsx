@@ -150,7 +150,7 @@ export function DiffPanel() {
       <header className="panel-head">
         <span className="panel-title">Review</span>
         <div className="diff-panel-actions">
-          {remoteRepoId && <button className="icon-btn" onClick={() => { setRefreshNonce((n) => n + 1); void refresh(); }}>Refresh remote diff</button>}
+          {remoteRepoId && <Button variant="quiet" onClick={() => { setRefreshNonce((n) => n + 1); void refresh(); }}>Refresh remote diff</Button>}
           <Button
             variant={commentCount ? "primary" : "standard"}
             disabled={commentCount === 0}
@@ -197,8 +197,8 @@ export function DiffPanel() {
                     {status.mark}
                   </span>
                   <span className="diff-file-path">{f.path}</span>
-                  {remoteRepoId && f.status === "untracked" ? <span className="diff-binary">untracked · open to inspect</span> : f.binary ? (
-                    <span className="diff-binary">bin</span>
+                  {remoteRepoId && f.status === "untracked" ? <span className="diff-binary">Untracked · open to inspect</span> : f.binary ? (
+                    <span className="diff-binary">Binary</span>
                   ) : (
                     <LineCounts added={f.added} removed={f.removed} />
                   )}
