@@ -60,7 +60,7 @@ export function repoRemovalRequest({
   ].filter(Boolean);
   const detail = [
     lost.length && `This ${lost.join(" and ")}.`,
-    attachedTerminals && "Remote programs keep running.",
+    attachedTerminals && "Remote and imported programs keep running.",
     unconnectedTerminals && `${plural(unconnectedTerminals, "terminal")} that ${unconnectedTerminals === 1 ? "is" : "are"} not connected may keep running in Herdr.`,
     "Your folder, code and git history are not changed.",
   ].filter(Boolean).join(" ");
