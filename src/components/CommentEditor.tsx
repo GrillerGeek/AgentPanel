@@ -58,7 +58,9 @@ export function CommentEditor({
         placeholder={`${label}…`}
         onChange={(e) => change(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+          // WebKit can send the Enter that ends a composition after compositionend,
+          // marked only by keyCode 229.
+          if (e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (!e.ctrlKey && !(IS_MAC && e.metaKey)) return;
           e.preventDefault();
           save();

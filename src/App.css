@@ -1494,10 +1494,8 @@ kbd {
 .diff-view {
   font-family: "Cascadia Code", Consolas, monospace;
 }
-.diff-hunk {
-  margin-bottom: 4px;
-}
 .diff-hunk-header {
+  margin-top: 4px;
   padding: 2px 8px;
   color: var(--fg-dim);
   background: var(--bg);

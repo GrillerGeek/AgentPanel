@@ -218,6 +218,9 @@ terminal; press Enter there to send them.
 - **✕** deletes one comment. **Clear** deletes every saved comment for the worktree, with any
   unfinished edits to them, and always asks first. It keeps drafts of new comments.
 
+A diff stays on screen while it refreshes. If a refresh fails, the last one stays, with a
+message, and an open comment is not interrupted.
+
 Removing a worktree or its repository deletes its comments and drafts.
 
 ## Review remote Git changes

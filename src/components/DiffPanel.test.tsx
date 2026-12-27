@@ -6,7 +6,8 @@ import { DiffPanel } from "./DiffPanel";
 import { draftKey } from "../lib/diffDrafts";
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
-import type { DiffFile } from "../types";
+import { listen } from "@tauri-apps/api/event";
+import type { DiffFile, RemoteTarget } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
@@ -157,6 +158,40 @@ describe("DiffPanel", () => {
     render(<DiffPanel />);
     expect(await screen.findByText(/no changes/i)).toBeTruthy();
     expect(invoke).not.toHaveBeenCalledWith("worktree_diff", expect.anything());
+  });
+});
+
+describe("a failed refresh", () => {
+  it.each([false, true])("keeps the files and an open comment box (remote: %s)", async (isRemote) => {
+    const remote: RemoteTarget = {
+      endpoint: { executable: "hc", session: "work" }, coreId: "c", machine: "devbox", machineId: "m", session: null,
+    };
+    let refresh = () => {};
+    vi.mocked(listen).mockImplementation(async (_, handler) => {
+      refresh = () => handler({} as never);
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd) =>
+      (cmd.endsWith("file_patch") ? "@@ -1,1 +1,1 @@\n const a = 1;\n" : FILES) as never);
+    activateWorktree();
+    useStore.setState({ diffDrafts: {} });
+    if (isRemote) {
+      useStore.setState({
+        worktrees: { r1: [{ id: "/wt1", repoId: "r1", path: "/wt1", name: "b", branch: "b", isPrimary: false, remote }] },
+      });
+    }
+    render(<DiffPanel />);
+    await userEvent.click(await screen.findByText("src/a.ts"));
+    await userEvent.click(await screen.findByTestId("diff-line-1"));
+    await userEvent.type(screen.getByRole("textbox"), "Half");
+    const box = screen.getByRole("textbox");
+
+    vi.mocked(invoke).mockRejectedValue("offline");
+    act(() => refresh());
+    expect(await screen.findByText("Couldn't refresh the changed files, so this list may be out of date: offline")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBe(box);
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("Half");
   });
 });
 

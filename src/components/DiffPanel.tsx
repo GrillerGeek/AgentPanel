@@ -21,9 +21,10 @@ const STATUS_MARK: Record<string, string> = {
  * so every session-switch path drives it for free, and renders nothing when
  * closed or when no worktree is active.
  *
- * Every failure path lands on the same empty state rather than a toast: an
- * unreadable diff is a normal condition (plain folder, no commits yet), and the
- * panel refreshes on every file-watcher event, so a toast here would spam.
+ * No failure shows a toast: an unreadable diff is a normal condition (plain
+ * folder, no commits yet), and the panel refreshes on every file-watcher event,
+ * so a toast here would spam. A first load that fails lands on the empty state;
+ * a refresh that fails keeps the list, and any open comment, and says so.
  */
 export function DiffPanel() {
   const diffOpen = useStore((s) => s.diffOpen);
@@ -73,7 +74,7 @@ export function DiffPanel() {
         remoteRepoId ? { repoId: remoteRepoId, path: worktreePath } : { path: worktreePath });
       if (seq === reqRef.current) { setFiles(next); setError(null); }
     } catch (err) {
-      if (seq === reqRef.current) { setFiles([]); setError(remoteRepoId ? String(err) : null); }
+      if (seq === reqRef.current) { setError(String(err)); }
     }
   }, [worktreePath, remoteRepoId, remoteActive]);
 
@@ -152,8 +153,13 @@ export function DiffPanel() {
         </div>
       </header>
 
-      {error ? <p role="alert">Remote diff unavailable: {error}</p> : files.length === 0 ? (
-        <p className="diff-empty">No changes in this worktree.</p>
+      {error && files.length > 0 && (
+        <p role="alert">Couldn't refresh the changed files, so this list may be out of date: {error}</p>
+      )}
+      {files.length === 0 ? (
+        error && remoteActive
+          ? <p role="alert">Remote diff unavailable: {error}</p>
+          : <p className="diff-empty">No changes in this worktree.</p>
       ) : (
         <ul className="diff-file-list">
           {files.map((f) => (

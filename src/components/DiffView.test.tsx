@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DiffView } from "./DiffView";
 import { useStore } from "../state/store";
@@ -210,6 +210,101 @@ describe("review drafts", () => {
   });
 });
 
+describe("refreshing an open diff", () => {
+  // A line was added above, so every header and position in the patch changes.
+  const SHIFTED = `--- a/src/a.ts
++++ b/src/a.ts
+@@ -2,1 +2,2 @@
+ const top = 0;
++const added = 0;
+@@ -9,3 +10,4 @@
+-const gone = 1;
+ const a = 1;
++const b = 3;
+`;
+  const view = (nonce: number, props: Partial<{ worktreeId: string; path: string; file: string; remoteRepoId: string }> = {}) => (
+    <DiffView worktreeId={WORKTREE_ID} path={PATH} file="src/a.ts" refreshNonce={nonce} {...props} />
+  );
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
+  /** The next patch request, answered by the test. */
+  const nextPatch = () => {
+    let resolve!: (patch: string) => void;
+    let reject!: (error: string) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise<string>((res, rej) => { resolve = res; reject = rej; }));
+    return { resolve: (p: string) => act(async () => resolve(p)), reject: (e: string) => act(async () => reject(e)) };
+  };
+
+  it("keeps the same comment box, its focus, text and caret", async () => {
+    const { rerender } = render(view(0));
+    await userEvent.click(await screen.findByTestId("diff-line-11"));
+    await userEvent.type(box(), "Half");
+    const before = box();
+    before.setSelectionRange(2, 2);
+    const patch = nextPatch();
+    rerender(view(1));
+    await userEvent.keyboard("x");
+    await patch.resolve(SHIFTED);
+    expect(screen.getByText("const b = 3;")).toBeInTheDocument();
+    expect(box()).toBe(before);
+    expect(before).toHaveFocus();
+    expect(before).toHaveValue("Haxlf");
+    expect(before.selectionStart).toBe(3);
+  });
+
+  it("does not take focus from elsewhere, or refill an emptied edit", async () => {
+    useStore.setState({
+      diffComments: { [WORKTREE_ID]: [{ id: "c1", file: "src/a.ts", line: 10, code: "const a = 1;", body: "Original" }] },
+    });
+    const page = (nonce: number) => <><button>Terminal</button>{view(nonce)}</>;
+    const { rerender } = render(page(0));
+    await userEvent.click(await screen.findByRole("button", { name: "Edit comment" }));
+    await userEvent.clear(box());
+    await userEvent.click(screen.getByRole("button", { name: "Terminal" }));
+    const patch = nextPatch();
+    rerender(page(1));
+    await patch.resolve(SHIFTED);
+    expect(screen.getByText("const b = 3;")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Terminal" })).toHaveFocus();
+    expect(box()).toHaveValue("");
+  });
+
+  it.each([undefined, "r1"])("keeps the diff and the comment box when a refresh fails (remote: %s)", async (remoteRepoId) => {
+    const { rerender } = render(view(0, { remoteRepoId }));
+    await userEvent.click(await screen.findByTestId("diff-line-10"));
+    await userEvent.type(box(), "Half");
+    const before = box();
+    const failing = nextPatch();
+    rerender(view(1, { remoteRepoId }));
+    await failing.reject("offline");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't refresh this diff, so it may be out of date: offline");
+    expect(box()).toBe(before);
+    expect(before).toHaveFocus();
+    rerender(view(2, { remoteRepoId }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(box()).toBe(before);
+  });
+
+  it("ignores an older response that arrives after a newer one", async () => {
+    const older = nextPatch();
+    const { rerender } = render(view(0));
+    const newer = nextPatch();
+    rerender(view(1));
+    await newer.resolve(SHIFTED);
+    await older.resolve(PATCH);
+    expect(screen.getByText("const b = 3;")).toBeInTheDocument();
+    expect(screen.queryByText("const b = 2;")).toBeNull();
+  });
+
+  it.each([{ worktreeId: "wtid2" }, { path: "/real/wt2" }, { file: "src/b.ts" }])("clears the old diff at once for %o", async (changed) => {
+    const { rerender } = render(view(0));
+    await screen.findByText("const a = 1;");
+    nextPatch();
+    rerender(view(0, changed));
+    expect(screen.queryByText("const a = 1;")).toBeNull();
+    expect(screen.getByText("Loading diff…")).toBeInTheDocument();
+  });
+});
+
 describe("editing a saved comment", () => {
   const box = () => screen.getByRole("textbox");
   const saved = () => useStore.getState().diffComments[WORKTREE_ID];
@@ -296,6 +391,8 @@ describe("saving with the keyboard", () => {
     ["Win+Enter elsewhere", false, { metaKey: true }, 0],
     ["Enter alone", false, {}, 0],
     ["Ctrl+Enter while composing", false, { ctrlKey: true, isComposing: true }, 0],
+    // WebKit sends the Enter that ends a composition after compositionend.
+    ["Ctrl+Enter that ends a composition in WebKit", false, { ctrlKey: true, keyCode: 229 }, 0],
   ])("%s", async (_, mac, keys, saved) => {
     platform.mac = mac;
     fireEvent.keyDown(await open(), { key: "Enter", ...keys });
