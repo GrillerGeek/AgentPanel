@@ -16,6 +16,7 @@
   --accent: #7aa2f7;
   --accent2: #bb9af7;
   --accent-fg: #0b0c14;
+  --danger-fg: #0b0c14;
   --selection: #292e42;
   --selection-fg: #cbd0e8;
   --green: #9ece6a;
@@ -46,6 +47,12 @@ body,
   border-radius: 12px;
   display: block;
   margin-bottom: 10px;
+}
+
+/* The browser's own placeholder grey ignores the theme. */
+::placeholder {
+  color: var(--fg-dim);
+  opacity: 1;
 }
 
 /* ---- Command palette ---- */
@@ -176,7 +183,7 @@ body,
   cursor: pointer;
 }
 .add-btn:hover {
-  background: color-mix(in srgb, var(--accent), white 15%);
+  background: color-mix(in srgb, var(--accent), var(--fg-strong) 15%);
 }
 
 .repo-list {
@@ -278,7 +285,7 @@ body,
 
 /* Repo being dragged to a new position in the list. */
 .repo.dragging {
-  opacity: 0.6;
+  outline: 1px dashed var(--accent);
 }
 
 .repo.dragging .repo-header {
@@ -626,7 +633,7 @@ kbd {
 }
 .danger-btn {
   background: var(--red);
-  color: var(--accent-fg);
+  color: var(--danger-fg);
   border: none;
   border-radius: 4px;
   padding: 3px 10px;
@@ -634,7 +641,7 @@ kbd {
   cursor: pointer;
 }
 .danger-btn:hover {
-  background: color-mix(in srgb, var(--red), white 12%);
+  background: color-mix(in srgb, var(--red), var(--fg-strong) 12%);
 }
 
 /* ---- Agent quick-launch buttons ---- */
@@ -1468,7 +1475,6 @@ kbd {
 .diff-status {
   width: 1em;
   text-align: center;
-  opacity: 0.8;
 }
 .diff-status-added {
   color: var(--green);
@@ -1515,6 +1521,16 @@ kbd {
 }
 .diff-row-del {
   background: color-mix(in srgb, var(--red) 14%, transparent);
+}
+/* Dim and yellow text fall below 4.5:1 on the tints, so line numbers brighten
+ * and the draft mark gets a plain backing. */
+.diff-row-add .diff-lineno,
+.diff-row-del .diff-lineno {
+  color: var(--fg);
+}
+.diff-row .diff-draft-mark {
+  padding: 0 4px;
+  background: var(--bg);
 }
 .diff-row-meta {
   color: var(--fg-dim);
