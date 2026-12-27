@@ -317,6 +317,8 @@ function App() {
       if (!mode) return;
       e.preventDefault();
       e.stopPropagation();
+      // A question is always on top, so the palette would open behind it.
+      if (useStore.getState().confirmState) return;
       setPaletteMode((cur) => (cur === mode ? null : mode));
     };
     window.addEventListener("keydown", onKey, { capture: true });
@@ -396,10 +398,6 @@ function App() {
 
   return (
     <div className="app">
-      <Toasts />
-      <UpdateBanner />
-      <TelemetryBanner />
-      <ConfirmDialog />
       {machinesOpen && <Suspense fallback={null}><MachineBrowser onClose={() => setMachinesOpen(false)} /></Suspense>}
       {paletteMode && (
         <Suspense fallback={null}>
@@ -427,6 +425,8 @@ function App() {
           <PrDashboard onClose={() => setPrDashOpen(false)} />
         </Suspense>
       )}
+      {/* After the other dialogs, so that a question shows above them. */}
+      <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
         <Sidebar onBrowseMachines={() => setMachinesOpen(true)} />
         <SidebarDivider onCommit={(px) => updateSettings({ sidebarWidth: px })} />
@@ -518,7 +518,11 @@ function App() {
             </>
           )}
         </main>
+        <Toasts />
       </div>
+      {/* In the page flow: the terminals above give up the height. */}
+      <UpdateBanner />
+      <TelemetryBanner />
     </div>
   );
 }

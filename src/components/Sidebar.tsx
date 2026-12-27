@@ -9,8 +9,10 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { sortWorktrees, aggregateAgentState, type AgentState } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
+import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { normalizeBranchName } from "../lib/branchName";
+import { prStateLabel } from "../lib/prState";
 import { IS_WINDOWS } from "../lib/platform";
 import { repoRemovalCounts, repoRemovalRequest } from "../lib/repoRemoval";
 import logoIcon from "../../resources/AgentPanelIcon-NoText.png";
@@ -153,12 +155,12 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
       </div>
       {repo.remote && <p className="wt-explainer">Creates a new branch on {repo.remote.machine}. Existing branches and destination directories are refused. Remote Git checkout filters may run; use repositories you trust. Removal requires exiting all programs in this machine's selected Herdr session.</p>}
       <div className="new-worktree-actions">
-        <button className="add-btn" disabled={busy} onClick={() => void submit()}>
-          {busy ? "…" : "Create"}
-        </button>
-        <button className="icon-btn" disabled={busy} onClick={close}>
+        <Button disabled={busy} onClick={close}>
           Cancel
-        </button>
+        </Button>
+        <Button variant="primary" disabled={busy} onClick={() => void submit()}>
+          {busy ? "…" : "Create"}
+        </Button>
       </div>
       {error && (
         <>
@@ -170,9 +172,9 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
             </details>
           )}
           {error.canOpenExisting && (
-            <button className="add-btn" disabled={busy} onClick={() => void submit(true)}>
+            <Button disabled={busy} onClick={() => void submit(true)}>
               Open existing branch
-            </button>
+            </Button>
           )}
         </>
       )}
@@ -307,7 +309,7 @@ function RepoRow({
                 {prs[wt.id] && (
                   <span
                     className={`pr pr-${prs[wt.id]!.checks}`}
-                    title={`PR #${prs[wt.id]!.number} · ${prs[wt.id]!.state} · checks: ${prs[wt.id]!.checks}\n${prs[wt.id]!.title}`}
+                    title={`PR #${prs[wt.id]!.number} · ${prStateLabel(prs[wt.id]!.state)} · checks: ${prs[wt.id]!.checks}\n${prs[wt.id]!.title}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       void openUrl(prs[wt.id]!.url).catch(() => {});
@@ -319,8 +321,8 @@ function RepoRow({
                 {!wt.isPrimary && (
                   <button
                     className="icon-btn row-action"
-                    aria-label={`Delete worktree ${wt.name}`}
-                    title="Delete this worktree's folder (the branch is kept)"
+                    aria-label={`Remove worktree ${wt.name} in ${repoLabel}`}
+                    title={`Remove worktree ${wt.name} in ${repoLabel} (deletes its folder, keeps the branch)`}
                     onClick={() => void deleteWorktree(repo.id, wt.path)}
                   >
                     <Icon name="close" />
@@ -445,10 +447,10 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
           >
             <Icon name="help" />
           </span>
-          <button className="add-btn" title="Add a repository or folder" onClick={() => addRepository()}>
+          <Button title="Add a repository or folder" onClick={() => addRepository()}>
             <Icon name="plus" />
             Add
-          </button>
+          </Button>
         </span>
       </div>
       {repositories.length > 0 && (
@@ -491,10 +493,10 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
                 Start an agent with the <strong>claude</strong> or <strong>codex</strong> button above the terminal.
               </li>
             </ol>
-            <button className="add-btn" onClick={() => addRepository()}>
+            <Button variant="primary" onClick={() => addRepository()}>
               <Icon name="plus" />
               Add your first repository
-            </button>
+            </Button>
           </div>
         )}
         {repositories.map((repo) => (

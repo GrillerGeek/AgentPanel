@@ -35,10 +35,10 @@ afterEach(cleanup);
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
 describe("worktree rows", () => {
-  it("marks the repository's own checkout as primary, and offers no delete for it", () => {
+  it("marks the repository's own checkout as primary, and offers no removal for it", () => {
     render(<Sidebar />);
     expect(button(/^main primary$/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Delete worktree main" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Remove worktree main/ })).toBeNull();
   });
 
   it("keeps everything a narrow row may hide in its tooltip", () => {
@@ -49,9 +49,11 @@ describe("worktree rows", () => {
     );
   });
 
-  it("deletes the worktree its button names", async () => {
+  it("removes the worktree its button and tooltip name", async () => {
     render(<Sidebar />);
-    await userEvent.click(button("Delete worktree feat/x"));
+    const remove = button("Remove worktree feat/x in shop-api");
+    expect(remove).toHaveAttribute("title", expect.stringContaining("Remove worktree feat/x in shop-api"));
+    await userEvent.click(remove);
     expect(deleteWorktree).toHaveBeenCalledExactlyOnceWith("shop-api", "/shop-api/feat/x");
   });
 });

@@ -23,6 +23,19 @@ it("never removes the focus ring without a replacement", () => {
   expect(css.match(/outline(-style|-width)?:\s*(none|0)\b/g) ?? []).toEqual([]);
 });
 
+it("shows row actions on hover, on keyboard focus and where nothing can hover", () => {
+  const rowAction = css.match(/\n\.row-action \{[^}]*\}/)?.[0];
+  expect(rowAction).toMatch(/opacity:\s*0;/);
+  const reveal = css.match(/\n([^\n{}]*) > \.row-action \{\s*opacity:\s*1;/)?.[1];
+  for (const part of [".session-row", ".worktree-row", ".repo-header", ":hover", ":focus-within"]) expect(reveal).toContain(part);
+  expect(css).toMatch(/@media \(hover: none\) \{\s*\.row-action \{\s*opacity:\s*1;/);
+});
+
+it("keeps the banners in the page flow, so they cover nothing", () => {
+  expect(css).toMatch(/\n\.banner \{/);
+  expect(css).not.toMatch(/\n\.banner \{[^}]*position:/);
+});
+
 it("takes every font from a token", () => {
   const families = [...css.matchAll(/font-family:([^;}]*)/g)].map((m) => m[1].trim());
   expect(families.filter((v) => !/^var\(--(ui|mono)\)$/.test(v))).toEqual([]);

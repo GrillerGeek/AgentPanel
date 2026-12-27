@@ -4,6 +4,7 @@ import { useStore } from "../state/store";
 import { parseUnifiedDiff } from "../lib/diffParse";
 import { draftKey } from "../lib/diffDrafts";
 import type { DiffComment } from "../types";
+import { Button } from "./Button";
 import { CommentEditor } from "./CommentEditor";
 import { SavedComment } from "./SavedComment";
 
@@ -109,9 +110,7 @@ export function DiffView({
     <div className="diff-view">
       {staleNotice}
       <div className="diff-file-comment">
-        <button className="diff-file-comment-add" onClick={() => toggleEditor(fileKey)}>
-          Comment on this file
-        </button>
+        <Button onClick={() => toggleEditor(fileKey)}>Comment on this file</Button>
         {drafts[fileKey] !== undefined && <span className="diff-draft-mark">Draft</span>}
 
         {wholeFileComments.map(savedComment)}

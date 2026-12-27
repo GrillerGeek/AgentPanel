@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../state/store";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
 import type { HerdrEndpoint, HerdrInventory } from "../types";
+import { Button } from "./Button";
+import { Dialog } from "./Dialog";
 import { HerdrExecutableField } from "./HerdrExecutableField";
 
 export function MachineBrowser({ onClose }: { onClose: () => void }) {
@@ -14,18 +15,18 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
-  const dialog = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const dialog = () => root.current?.querySelector<HTMLElement>("[role='dialog']");
   const attach = useStore((s) => s.attachHerdrTerminal);
   const addRemoteRepository = useStore((s) => s.addRemoteRepository);
   const [projectMachine, setProjectMachine] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState("");
   const [projectError, setProjectError] = useState("");
   const [adding, setAdding] = useState(false);
-  useEscapeToClose(onClose);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.focus();
+    dialog()?.focus();
     return () => { generation.current++; previous?.focus(); };
   }, []);
 
@@ -54,26 +55,23 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
     ...inventory.machines.map((m) => ({ ...m, prefix: `${m.name}/` })),
   ] : [];
 
-  return <div className="palette-backdrop" onClick={onClose}>
-    <div className="settings machine-browser" role="dialog" aria-modal="true" aria-labelledby="machines-title"
-      ref={dialog} tabIndex={-1} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => {
-        if (e.key !== "Tab") return;
-        const items = dialog.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input, [tabindex='0']");
-        if (!items?.length) return;
-        const first = items[0], last = items[items.length - 1];
-        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) {
-          e.preventDefault(); last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-      }}>
-      <div className="machine-browser-heading"><h2 id="machines-title">Machines &amp; terminals</h2>
-        <button onClick={onClose} aria-label="Close machine browser">✕</button></div>
+  return <div className="machine-browser" ref={root} onKeyDown={(e) => {
+    if (e.key !== "Tab") return;
+    const items = dialog()?.querySelectorAll<HTMLElement>(":is(button:not(:disabled), input, [tabindex='0'])");
+    if (!items?.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog())) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }}>
+    <Dialog title="Machines & terminals" onClose={onClose} width={780} footer={<Button onClick={onClose}>Close</Button>}>
       <p>Attach to a running terminal in a Herdr core session. Closing an attached tab leaves its program running.</p>
       <form onSubmit={(e) => { e.preventDefault(); void refresh(); }} className="machine-endpoint">
         <HerdrExecutableField label="Herdr executable" value={endpoint.executable}
           onChange={(executable) => setEndpoint((current) => ({ ...current, executable }))} />
         <label>Local core session<input className="settings-input" value={endpoint.session}
           onChange={(e) => setEndpoint({ ...endpoint, session: e.target.value })} /></label>
-        <button className="add-btn" type="submit" disabled={busy || adding}>{busy ? "Loading…" : "Refresh terminals"}</button>
+        <Button variant="primary" type="submit" disabled={busy || adding}>{busy ? "Loading…" : "Refresh terminals"}</Button>
       </form>
       <p className="machine-help">Configure machines and sign in through Herdr/OpenSSH, then refresh here. Remote files, worktrees, and editor actions are unavailable for attachments.</p>
       {error && <p role="alert">Could not refresh: {error}. Any inventory below is stale.</p>}
@@ -88,8 +86,8 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
             <h3>{machine.name} <span>{machine.state === "needs_login" ? "needs login" : machine.state}</span></h3>
             <p>{machine.host || "Host not reported"} · session {machine.session ?? "default"}</p>
             {machine.why && <p role="status">{machine.why}</p>}
-            {machine.prefix && <button disabled={busy || stale || adding || machine.state !== "connected" || !machine.coreId}
-              onClick={() => { setProjectMachine(machine.name); setProjectPath(""); setProjectError(""); }}>Add repository on {machine.name}</button>}
+            {machine.prefix && <Button disabled={busy || stale || adding || machine.state !== "connected" || !machine.coreId}
+              onClick={() => { setProjectMachine(machine.name); setProjectPath(""); setProjectError(""); }}>Add repository on {machine.name}</Button>}
             {projectMachine === machine.name && <form className="machine-endpoint" onSubmit={(e) => {
               e.preventDefault();
               if (busy || stale || adding || machine.state !== "connected") return;
@@ -103,8 +101,8 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
             }}>
               <label>Remote Git repository path<input className="settings-input" value={projectPath} placeholder="/home/dev/project"
                 onChange={(e) => setProjectPath(e.target.value)} /></label>
-              <button disabled={adding || busy || stale || machine.state !== "connected" || !projectPath} type="submit">{adding ? "Adding…" : "Add remote repository"}</button>
-              <button type="button" onClick={() => setProjectMachine(null)}>Cancel</button>
+              <Button variant="quiet" onClick={() => setProjectMachine(null)}>Cancel</Button>
+              <Button disabled={adding || busy || stale || machine.state !== "connected" || !projectPath} type="submit">{adding ? "Adding…" : "Add remote repository"}</Button>
               {projectError && <p role="alert">{projectError}</p>}
             </form>}
             {terminals.length === 0 && <p>{machine.state === "connected" ? "No running terminals." : "Terminal inventory unavailable while disconnected."}</p>}
@@ -114,14 +112,14 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
                 <small>{stale || machine.state !== "connected"
                   ? `Last observed ${terminal.state} · current status unavailable`
                   : `${terminal.state} · ${terminal.status ?? "status not reported"}`}</small></div>
-              <button disabled={busy || stale || machine.state !== "connected" || terminal.state !== "live" || !terminal.cwd || !machine.coreId}
+              <Button disabled={busy || stale || machine.state !== "connected" || terminal.state !== "live" || !terminal.cwd || !machine.coreId}
                 aria-label={`Attach ${terminal.address}`} onClick={() => {
                   attach(snapshot!.endpoint, inventory!, terminal); onClose();
-                }}>Attach</button>
+                }}>Attach</Button>
             </div>)}
           </section>;
         })}
       </div>
-    </div>
+    </Dialog>
   </div>;
 }

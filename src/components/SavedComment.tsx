@@ -1,7 +1,9 @@
 import { useStore } from "../state/store";
 import { draftKey } from "../lib/diffDrafts";
 import type { DiffComment } from "../types";
+import { Button } from "./Button";
 import { CommentEditor } from "./CommentEditor";
+import { Icon } from "./Icon";
 
 /** One saved review comment, replaced by an editor while it is being edited. */
 export function SavedComment({
@@ -38,16 +40,17 @@ export function SavedComment({
     <div className="diff-comment">
       <span className="diff-comment-body">{comment.body}</span>
       {hasUnsavedEdit && <span className="diff-draft-mark">Unsaved edit</span>}
-      <button className="diff-comment-edit" aria-label="Edit comment" onClick={() => setOpenEditor(key)}>
+      <Button variant="quiet" aria-label="Edit comment" onClick={() => setOpenEditor(key)}>
         Edit
-      </button>
-      <button
-        className="diff-comment-delete"
+      </Button>
+      <Button
+        variant="quiet"
         aria-label="Delete comment"
+        title="Delete comment"
         onClick={() => removeDiffComment(worktreeId, comment.id)}
       >
-        ✕
-      </button>
+        <Icon name="close" />
+      </Button>
     </div>
   );
 }

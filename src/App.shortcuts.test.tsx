@@ -38,6 +38,29 @@ afterEach(() => {
   useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], repositories: [], worktrees: {} });
 });
 
+describe("window layout", () => {
+  it("puts banners below the terminals and toasts above the banners", () => {
+    act(() => useStore.setState({ updateStatus: "ready", updateVersion: "9.9.9", toasts: [{ id: 1, kind: "info", message: "Saved" }] }));
+    const body = document.querySelector(".body")!;
+    expect(body).toContainElement(screen.getByText("Saved"));
+    expect(body.nextElementSibling).toContainElement(screen.getByRole("button", { name: "Restart now" }));
+    act(() => useStore.setState({ updateStatus: "idle", updateVersion: null, toasts: [] }));
+  });
+
+  it("shows a question over an open dialog, and opens nothing over the question", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Machines & terminals" }));
+    await screen.findByRole("dialog", { name: "Machines & terminals" });
+    act(() => void s().requestConfirm({ message: "Remove?" }));
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    const dialogs = screen.getAllByRole("dialog");
+    expect(dialogs[dialogs.length - 1]).toHaveAccessibleName("Remove?");
+    await userEvent.keyboard("{Escape}");
+    expect(s().confirmState).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Machines & terminals" })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/run a command/)).toBeNull();
+  });
+});
+
 describe("closing from the window", () => {
   it("asks on Ctrl+W when an agent is working", () => {
     fireEvent.keyDown(window, { key: "w", ctrlKey: true });

@@ -39,6 +39,11 @@ async function submitBranch(name: string, target?: Repository) {
   await userEvent.click(screen.getByRole("button", { name: "Create" }));
 }
 
+it("puts Cancel before Create", async () => {
+  await openForm();
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Create"]);
+});
+
 describe("branch names", () => {
   it("shows the converted name and its folder while typing, then creates it", async () => {
     await openForm();

@@ -15,7 +15,7 @@ describe.each(SCHEMES.map((s) => [s.slug, s] as const))("%s", (_slug, s) => {
   it("button text is readable, also on hover", () => {
     for (const [fg, fill] of [["--accent-fg", "--accent"], ["--danger-fg", "--red"]]) {
       expect(contrast(t[fg], t[fill])).toBeGreaterThanOrEqual(4.5);
-      // .add-btn:hover and .danger-btn:hover in App.css
+      // .btn-primary:hover and .btn-danger:hover in App.css
       expect(contrast(t[fg], mix(t[fill], t["--fg-strong"], 0.15))).toBeGreaterThanOrEqual(4.5);
     }
   });

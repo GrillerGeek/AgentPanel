@@ -17,4 +17,9 @@ describe("SettingsModal check for updates", () => {
     fireEvent.click(screen.getByRole("button", { name: /check for updates/i }));
     expect(runUpdateCheck).toHaveBeenCalledWith({ manual: true });
   });
+
+  it("ends with Cancel, then Save", () => {
+    render(<SettingsModal onClose={vi.fn()} />);
+    expect(screen.getAllByRole("button").slice(-2).map((b) => b.textContent)).toEqual(["Cancel", "Save"]);
+  });
 });

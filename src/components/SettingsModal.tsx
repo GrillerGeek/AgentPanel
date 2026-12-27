@@ -446,11 +446,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="settings-actions">
-          <button className="add-btn" onClick={save}>
-            Save
-          </button>
           <button className="icon-btn" onClick={onClose}>
             Cancel
+          </button>
+          <button className="add-btn" onClick={save}>
+            Save
           </button>
         </div>
       </div>
