@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
+import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import {
   aggregateAgentState,
   agentStateLabel,
@@ -60,11 +60,11 @@ export function ActiveSessions() {
       <div className="session-list">
         {sortedOrder.map((worktreeId) => {
           const remoteTab = terminals.find((t) => t.worktreeId === worktreeId && t.remote);
-          const label = labels[worktreeId] ?? (remoteTab ? { repo: `${repositories.find((r) => r.id === remoteTab.repoId)?.name ?? "remote project"} · ${remoteTab.remote!.machine}`, branch: remoteTab.title } : undefined);
           const imported = terminals.find((t) => t.worktreeId === worktreeId && t.attachment);
           const detaches = !!(imported || remoteTab);
-          const branch = imported?.title ?? label?.branch ?? "terminal";
-          const repo = imported?.attachment!.machine ?? label?.repo;
+          const branch = sessionName(worktreeId, terminals, labels);
+          const repo = imported?.attachment!.machine ?? labels[worktreeId]?.repo
+            ?? (remoteTab && `${repositories.find((r) => r.id === remoteTab.repoId)?.name ?? "remote project"} · ${remoteTab.remote!.machine}`);
           const count = counts.get(worktreeId)!;
           const terminalCount = count > 1 ? `${count} terminals` : "";
           const state = stateByWorktree[worktreeId] ?? null;
@@ -75,7 +75,7 @@ export function ActiveSessions() {
                 className="session"
                 onClick={() => setActiveWorktree(worktreeId)}
                 title={
-                  (imported ? `${imported.title}\n${imported.attachment!.machine} / ${imported.attachment!.session} / ${imported.cwd}` : label ? `${label.repo} / ${label.branch}` : worktreeId) +
+                  (imported ? `${imported.title}\n${imported.attachment!.machine} / ${imported.attachment!.session} / ${imported.cwd}` : repo ? `${repo} / ${branch}` : worktreeId) +
                   (terminalCount && `, ${terminalCount}`) +
                   (state ? ` — ${agentStateLabel(state)}` : "")
                 }

@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 import { NotesPanel } from "./NotesPanel";
-import { useStore } from "../state/store";
+import { useStore, worktreeLabels } from "../state/store";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../state/store", async (importOriginal) => {
+  const store = await importOriginal<typeof import("../state/store")>();
+  return { ...store, worktreeLabels: vi.fn(store.worktreeLabels) };
+});
 afterEach(cleanup);
 
 function seed(open: boolean, notes: Record<string, string> = {}) {
@@ -59,6 +63,20 @@ describe("NotesPanel", () => {
     });
     render(<NotesPanel />);
     expect(screen.getByText("build box")).toBeInTheDocument();
+  });
+
+  it("works out names only while open, and not again on unrelated updates", () => {
+    seed(false);
+    vi.mocked(worktreeLabels).mockClear();
+    render(<NotesPanel />);
+    act(() => useStore.setState({ worktrees: { ...useStore.getState().worktrees } }));
+    expect(worktreeLabels).not.toHaveBeenCalled();
+    act(() => useStore.setState({ notesOpen: true }));
+    expect(screen.getByText("alpha")).toBeInTheDocument();
+    const calls = vi.mocked(worktreeLabels).mock.calls.length;
+    act(() => useStore.getState().setNote("wtA", "typing"));
+    expect(screen.getByRole("textbox")).toHaveValue("typing");
+    expect(worktreeLabels).toHaveBeenCalledTimes(calls);
   });
 
   it("renders nothing when there is no active worktree", () => {
