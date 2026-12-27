@@ -4,7 +4,7 @@ import { SCHEMES } from "./schemes";
 import { applyTheme, chromeTokens } from "./apply";
 import { contrast, mix } from "./color";
 
-const TEXT = ["--fg-dim", "--fg-muted", "--fg", "--fg-strong", "--selection-fg", "--accent", "--accent2", "--green", "--yellow", "--red"];
+const TEXT = ["--fg-dim", "--fg-muted", "--fg", "--fg-strong", "--selection-fg", "--accent", "--green", "--yellow", "--red"];
 const SURFACES = ["--bg", "--bg-alt", "--bg-hover", "--bg-elevated", "--selection"];
 
 describe.each(SCHEMES.map((s) => [s.slug, s] as const))("%s", (_slug, s) => {

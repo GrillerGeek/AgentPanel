@@ -74,9 +74,6 @@ export function chromeTokens(s: Scheme): Record<string, string> {
     "--white": b[6],
     "--accent": accent,
     "--accent-fg": on(accent),
-    // A second, distinct accent (base0E — purple/magenta) for repo names, so they
-    // read as a different hue from the branch's blue accent.
-    "--accent2": text(b[14]),
     "--selection": selection,
     "--selection-fg": strong,
     "--green": text(semantic.success),

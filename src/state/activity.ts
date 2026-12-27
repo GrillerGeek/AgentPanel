@@ -89,6 +89,20 @@ export function aggregateAgentState(states: AgentState[]): AgentState | null {
   return best;
 }
 
+/** What a session row says about its agent. */
+export function sessionStatusText(state: AgentState | null): string {
+  switch (state) {
+    case "awaiting": return "Needs your input";
+    case "running": return "Working";
+    case "idle": return "Idle";
+    case "exited": return "Exited";
+    case "failed": return "Failed";
+    case "disconnected": return "Disconnected";
+    case "unknown":
+    case null: return "No status";
+  }
+}
+
 /** Short human label for tooltips. */
 export function agentStateLabel(state: AgentState): string {
   switch (state) {
@@ -107,7 +121,7 @@ export function agentStateLabel(state: AgentState): string {
 }
 
 /**
- * Attention rank for the "Active terminals" list. Deliberately collapses
+ * Attention rank for the "Sessions" list. Deliberately collapses
  * running/idle into one bucket: an agent's output naturally comes in bursts, so
  * running↔idle flaps every few seconds and must never reorder rows (issue #14).
  * Only stable, meaningful states float a session up.
@@ -121,7 +135,7 @@ const SESSION_ATTENTION_RANK: Record<AgentState, number> = {
 };
 
 /**
- * Order the "Active terminals" list: sessions awaiting input first, then exited
+ * Order the "Sessions" list: sessions awaiting input first, then exited
  * (finished work to review), then everything else by most-recently-used, falling
  * back to first-appearance order so rows without an MRU stamp don't move.
  */

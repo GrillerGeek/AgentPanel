@@ -35,7 +35,7 @@ afterEach(cleanup);
 async function openForm(defaultBranch: string | null) {
   seed(defaultBranch);
   render(<NewWorktreeForm repo={{ ...repo, defaultBranch }} />);
-  fireEvent.click(screen.getByText(/new worktree/));
+  fireEvent.click(screen.getByRole("button", { name: "New worktree" }));
   const select = (await screen.findByLabelText("Base branch")) as HTMLSelectElement;
   await waitFor(() => expect(select.options.length).toBe(3));
   return select;

@@ -51,8 +51,8 @@ samp {
     color: HighlightText !important;
   }
 
-  /* Count and PR badges carry their own fill. */
-  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file.selected) :is(.session-count, .badge, .pr) {
+  /* Badges carry their own fill. */
+  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file.selected) :is(.badge, .pr) {
     background: Highlight !important;
   }
 

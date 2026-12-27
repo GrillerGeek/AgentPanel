@@ -469,6 +469,8 @@ function App() {
                       {t.panes.map((pane, paneIndex) => {
                         const ratio = t.splitRatio ?? 0.5;
                         const split = t.panes.length === 2;
+                        const detaches = !!(t.attachment || t.remote);
+                        const closeLabel = `${detaches ? "Detach" : "Close"} ${paneIndex === 0 ? "left" : "right"} pane`;
                         return (
                           <Fragment key={pane.id}>
                             {paneIndex === 1 && (
@@ -481,10 +483,11 @@ function App() {
                               {t.panes.length > 1 && (
                                 <button
                                   className="pane-close"
-                                  title="Close pane"
+                                  aria-label={closeLabel}
+                                  title={closeLabel + (detaches ? " (leave program running)" : "")}
                                   onClick={() => void requestClosePane(t.id, pane.id)}
                                 >
-                                  ✕
+                                  <Icon name="close" />
                                 </button>
                               )}
                               <PaneErrorBoundary>

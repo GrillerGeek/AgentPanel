@@ -29,13 +29,13 @@ beforeEach(async () => {
     activeTabId: "t1",
     agentStatus: { p1: "running", p2: "running" },
   });
-  await screen.findAllByTitle("Close pane");
+  await screen.findByRole("button", { name: "Close left pane" });
 });
 
 afterEach(() => {
   if (s().confirmState) s().resolveConfirm(false);
   cleanup();
-  useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], worktrees: {} });
+  useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], repositories: [], worktrees: {} });
 });
 
 describe("closing from the window", () => {
@@ -67,10 +67,16 @@ describe("closing from the window", () => {
     expect(hold()).toBe(false);
   });
 
-  it("asks on the pane ✕ when its agent is working", () => {
-    fireEvent.click(screen.getAllByTitle("Close pane")[0]);
+  it("asks on a pane's close button when its agent is working", () => {
+    fireEvent.click(screen.getByRole("button", { name: "Close left pane" }));
     expect(s().confirmState?.dontAskKey).toBe("close-running-tab");
     expect(s().terminals[0].panes).toHaveLength(2);
+  });
+
+  it("closes the pane its button names", async () => {
+    useStore.setState({ agentStatus: {} });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Close right pane" })); });
+    expect(s().terminals[0].panes.map((p) => p.id)).toEqual(["p1"]);
   });
 
   it("asks from the palette when an agent is working", async () => {
@@ -80,7 +86,11 @@ describe("closing from the window", () => {
   });
 
   it("asks before closing the session from the palette or the session list", async () => {
-    fireEvent.click(screen.getByTitle("Close all terminals in this worktree"));
+    act(() => useStore.setState({
+      repositories: [{ id: "r", path: "/r", name: "shop-api", isGit: true, defaultBranch: null }],
+      worktrees: { r: [{ id: "/wt1", repoId: "r", path: "/wt1", name: "feature", branch: "feature", isPrimary: true }] },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Close feature in shop-api" }));
     expect(s().confirmState?.message).toMatch(/^Close all terminals in/);
     s().resolveConfirm(false);
     fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });

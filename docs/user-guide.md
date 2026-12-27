@@ -14,14 +14,14 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
 
 1. Install AgentPanel using the [platform instructions](../README.md#install). Install Git and
    any agent CLIs you want to use separately.
-2. Click **+ Add** in the sidebar and choose a local folder. Git repositories show their
+2. Click **Add** in the sidebar and choose a local folder. Git repositories show their
    worktrees; ordinary folders can also have terminals. Adding a folder that is already in
    your list expands it in the sidebar and tells you so.
 3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
    buttons run their configured command in a new terminal for the active worktree.
-4. For a separate task, expand the repository and choose **＋ new worktree**. Enter a branch
+4. For a separate task, expand the repository and choose **New worktree**. Enter a branch
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with
    slashes in the branch name replaced by hyphens. See
@@ -39,6 +39,33 @@ If saved text cannot be restored, the pane shows an error and **Retry**. Its sav
 stays untouched, and the shell does not start. Resolve the reported problem and retry, or
 turn off **Remember terminal scrollback between launches** in Settings, then retry to start
 without restoring that text.
+
+### Read the sidebar
+
+**Sessions** lists every worktree that has a terminal open. The second line of each row shows its
+repository, how many terminals it has if there are two or more, and what its agent is doing:
+
+| Status | Meaning |
+| --- | --- |
+| **Needs your input** (yellow) | The agent is waiting for an answer |
+| **Working** (green) | The terminal is producing output |
+| **Idle** | Nothing new is happening |
+| **Exited** | The program has ended |
+| **Failed** (red) | The agent reported an error |
+| **Disconnected** | The connection is lost; reconnect to see the program |
+| **No status** | Nothing is known yet, or the program does not report it |
+
+If a session has several terminals, the row shows the one that needs you most.
+
+**Repositories** lists each repository with its worktrees. **primary** marks the repository's own
+folder. ↑ and ↓ count commits ahead of and behind upstream, ● counts changed files, and #
+is the pull request, colored by its checks. **No status** there means Git's status could not be
+read; point at it for the reason. A narrow sidebar hides ↑ and ↓ first. Point at a row to see
+its full name and those counts, or drag the sidebar's edge to widen it.
+
+Point at a row, or move to it with Tab, to show the button at its end. It closes or detaches a
+session, removes a repository from AgentPanel, or deletes a worktree; point at the button to see
+which. **Machines & terminals** is always at the bottom of the sidebar.
 
 ### Branch names and existing branches
 
@@ -105,8 +132,8 @@ program. A terminal can therefore keep running after its tab disappears.
 
 Close the current terminal with **Ctrl+W** on Windows and Linux, or **Cmd+W** on macOS, where
 Ctrl+W goes to the shell and deletes a word. AgentPanel asks first when closing would end an
-agent that is running or waiting for input, whether you use the ✕ on a tab or pane, the
-keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
+agent that is running or waiting for input, whether you use the close button on a tab or pane,
+the keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
 terminal in a worktree at once asks too. If agents there are still active, it says how many and
 always asks; if none are, **Don't ask again** turns off the question. Questions about closing or
 deleting start on **Cancel**, so a key meant for the terminal does not confirm them. Holding the
@@ -125,8 +152,8 @@ to a shell, that shell is still a live program: run `exit` when you are done wit
 Closing its tab is not a stop command. Use **Machines & terminals** to attach again if you
 previously detached. AgentPanel currently has no remote stop/kill button.
 
-Removing a repository with its sidebar **✕** does not change your folder, code or git history.
-It does close that repository's terminals in AgentPanel and delete its notes and review
+To remove a repository, point at it in the sidebar and click the button at the end of its row.
+This does not change your folder, code or git history. It does close that repository's terminals in AgentPanel and delete its notes and review
 comments, including drafts. Local terminals are stopped; remote and imported programs keep
 running. A Herdr terminal that is not connected may also keep running, so reconnect it first
 if you want to stop it. When terminals will stop, notes or comments will be deleted, or a terminal is not
@@ -248,7 +275,7 @@ unavailable data rather than claiming that the checkout is clean.
 
 ## Create a remote worktree
 
-1. Expand the remote repository and click **＋ new worktree**.
+1. Expand the remote repository and click **New worktree**.
 2. Enter a **new** branch name, such as `feature/search`, and choose **based on** from the
    branches already present on that remote repository.
 3. Check the displayed destination and machine, then click **Create**. For `/srv/myapp`, this
@@ -275,7 +302,8 @@ retry or roll back a potentially completed operation automatically.
    Use the machine browser to find and reattach detached programs. Programs on a different
    machine do not block removal.
 3. Stop other editors/tools using the checkout, including other core sessions or app instances.
-4. Click the **✕** beside the linked worktree, not the repository's **✕**.
+4. Point at the linked worktree in the sidebar and click the button at the end of its row, not
+   the one on the repository's row.
 5. Review the machine, the full path, and any notes and review comments that will be deleted.
    Choose **Cancel** to keep everything, or **Remove remote worktree** to remove the clean
    checkout. Its branch is retained.

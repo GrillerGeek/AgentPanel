@@ -29,7 +29,7 @@ const offer = () => screen.queryByRole("button", { name: "Open existing branch" 
 
 async function openForm(target: Repository = repo) {
   render(<NewWorktreeForm repo={target} />);
-  await userEvent.click(screen.getByRole("button", { name: /new worktree/ }));
+  await userEvent.click(screen.getByRole("button", { name: "New worktree" }));
   await screen.findByRole("option", { name: "main" });
 }
 
@@ -93,7 +93,7 @@ describe("existing branches", () => {
     createWorktree.mockRejectedValueOnce("branch-exists");
     await submitBranch("feat");
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await userEvent.click(screen.getByRole("button", { name: /new worktree/ }));
+    await userEvent.click(screen.getByRole("button", { name: "New worktree" }));
     expect(offer()).toBeNull();
   });
 });
@@ -121,7 +121,7 @@ describe("other failures", () => {
   it("does not blame worktree creation when the branch list fails to load", async () => {
     listBranches.mockRejectedValue("not a git repository");
     render(<NewWorktreeForm repo={repo} />);
-    await userEvent.click(screen.getByRole("button", { name: /new worktree/ }));
+    await userEvent.click(screen.getByRole("button", { name: "New worktree" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the list of branches.");
     expect(screen.getByText("Details").closest("details")).toHaveTextContent("not a git repository");
   });
