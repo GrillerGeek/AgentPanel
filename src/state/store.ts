@@ -1275,66 +1275,38 @@ useStore.subscribe((s) => {
   }, 300);
 });
 
-// Persist review comments, debounced like notes (typing a comment body fires a
-// store write per keystroke).
-let lastDiffCommentsSnapshot = JSON.stringify(useStore.getState().diffComments);
-let diffCommentsWriteTimer: ReturnType<typeof setTimeout> | undefined;
-useStore.subscribe((s) => {
-  const snapshot = JSON.stringify(s.diffComments);
-  if (snapshot === lastDiffCommentsSnapshot) return;
-  lastDiffCommentsSnapshot = snapshot;
-  if (diffCommentsWriteTimer) clearTimeout(diffCommentsWriteTimer);
-  diffCommentsWriteTimer = setTimeout(() => {
-    diffCommentsWriteTimer = undefined;
+/**
+ * Save one part of the state to localStorage, debounced so a burst of
+ * keystrokes collapses into one write. Returns a function that writes a pending
+ * change at once, for when the window is hidden or closing.
+ */
+function persistDebounced(key: string, select: (s: AppState) => unknown, label: string): () => void {
+  let lastSnapshot = JSON.stringify(select(useStore.getState()));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const write = (action: "persist" | "flush") => {
+    timer = undefined;
     try {
-      localStorage.setItem(DIFF_COMMENTS_KEY, snapshot);
+      localStorage.setItem(key, lastSnapshot);
     } catch (err) {
-      console.error("diff comments persist failed", err);
+      console.error(`${label} ${action} failed`, err);
     }
-  }, 300);
-});
-
-/** Flush a pending comment write on hide/unload, like flushNotes. */
-function flushDiffComments() {
-  if (diffCommentsWriteTimer === undefined) return;
-  clearTimeout(diffCommentsWriteTimer);
-  diffCommentsWriteTimer = undefined;
-  try {
-    localStorage.setItem(DIFF_COMMENTS_KEY, lastDiffCommentsSnapshot);
-  } catch (err) {
-    console.error("diff comments flush failed", err);
-  }
+  };
+  useStore.subscribe((s) => {
+    const snapshot = JSON.stringify(select(s));
+    if (snapshot === lastSnapshot) return;
+    lastSnapshot = snapshot;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => write("persist"), 300);
+  });
+  return () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    write("flush");
+  };
 }
 
-// Persist unsaved review text the same way: it changes on every keystroke.
-let lastDiffDraftsSnapshot = JSON.stringify(useStore.getState().diffDrafts);
-let diffDraftsWriteTimer: ReturnType<typeof setTimeout> | undefined;
-useStore.subscribe((s) => {
-  const snapshot = JSON.stringify(s.diffDrafts);
-  if (snapshot === lastDiffDraftsSnapshot) return;
-  lastDiffDraftsSnapshot = snapshot;
-  if (diffDraftsWriteTimer) clearTimeout(diffDraftsWriteTimer);
-  diffDraftsWriteTimer = setTimeout(() => {
-    diffDraftsWriteTimer = undefined;
-    try {
-      localStorage.setItem(DIFF_DRAFTS_KEY, snapshot);
-    } catch (err) {
-      console.error("diff drafts persist failed", err);
-    }
-  }, 300);
-});
-
-/** Flush a pending draft write on hide/unload, like flushDiffComments. */
-function flushDiffDrafts() {
-  if (diffDraftsWriteTimer === undefined) return;
-  clearTimeout(diffDraftsWriteTimer);
-  diffDraftsWriteTimer = undefined;
-  try {
-    localStorage.setItem(DIFF_DRAFTS_KEY, lastDiffDraftsSnapshot);
-  } catch (err) {
-    console.error("diff drafts flush failed", err);
-  }
-}
+const flushDiffComments = persistDebounced(DIFF_COMMENTS_KEY, (s) => s.diffComments, "diff comments");
+const flushDiffDrafts = persistDebounced(DIFF_DRAFTS_KEY, (s) => s.diffDrafts, "diff drafts");
 
 // Flush a pending (debounced) notes write synchronously when the window is
 // hidden or closing, so the last keystrokes aren't lost if the app quits

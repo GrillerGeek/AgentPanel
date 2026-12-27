@@ -146,11 +146,13 @@ describe("review drafts", () => {
       document.dispatchEvent(new Event("visibilitychange"));
       spy.mockRestore();
     }],
-  ])("flushes a pending write when %s", (_, leave) => {
+  ])("flushes pending comment and draft writes when %s", (_, leave) => {
     const key = draftKey("wtA", "a.ts", 3);
+    useStore.getState().addDiffComment("wtA", { file: "a.ts", line: 1, code: "a", body: "saved" });
     useStore.getState().setDiffDraft(key, "last words");
     leave();
     expect(saved()).toEqual({ [key]: "last words" });
+    expect(JSON.parse(localStorage.getItem("agentpanel.diffComments")!).wtA[0].body).toBe("saved");
   });
 
   it.each([["missing", null], ["not JSON", "{oops"], ["null", "null"], ["a list", '["x"]'], ["a string", '"x"']])(
