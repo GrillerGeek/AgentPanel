@@ -39,7 +39,7 @@ it("has one focus ring, respects reduced motion and supports high contrast", () 
   expect(base).toMatch(/prefers-reduced-motion:\s*reduce[^@]*animation:\s*none/);
   const forced = base.split("forced-colors: active")[1] ?? "";
   expect(forced).toMatch(/:focus-visible\s*\{[^}]*Highlight/);
-  for (const row of [".palette-item.active", ".session-row.active", ".worktree-row.selected", ".tab.active", ".diff-file.selected"]) {
+  for (const row of [".palette-item.active", ".session-row.active", ".worktree-row.selected", ".tab.active", ".diff-file.selected", ".filter-chip.active", ".gear.active"]) {
     expect(forced).toContain(row);
   }
 });

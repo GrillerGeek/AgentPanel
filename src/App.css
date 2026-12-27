@@ -41,6 +41,11 @@ body,
   color: var(--fg);
 }
 
+.icon {
+  flex: 0 0 auto;
+  display: block;
+}
+
 .first-run-logo {
   width: 56px;
   height: 56px;
@@ -475,38 +480,6 @@ body,
   white-space: nowrap;
 }
 
-/* ---- Settings gear (lives in the tab bar; branding stays in the native
-        title bar — issue #15) ---- */
-.gear {
-  /* Right-align when the agent launchers aren't rendered… */
-  margin-left: auto;
-  margin-right: 6px;
-  background: none;
-  border: none;
-  color: var(--fg-muted);
-  cursor: pointer;
-  font-size: var(--t-md);
-  padding: 0 2px;
-}
-.gear:hover {
-  color: var(--fg-strong);
-}
-.notes-toggle.active {
-  color: var(--accent);
-  background: var(--bg-hover);
-}
-/* …but sit flush against them when they are (two auto margins would split the
-   free space and strand the launchers mid-bar). */
-.agent-launchers + .gear {
-  margin-left: 0;
-}
-/* The notes toggle reuses .gear, so its margin-left:auto pushes the icon group
-   right; the settings gear that follows must reset, or a second auto margin
-   opens a gap between the two icons. */
-.notes-toggle + .gear {
-  margin-left: 0;
-}
-
 .settings {
   width: 480px;
   max-width: 90vw;
@@ -652,29 +625,6 @@ kbd {
 }
 .danger-btn:hover {
   background: color-mix(in srgb, var(--red), var(--fg-strong) 12%);
-}
-
-/* ---- Agent quick-launch buttons ---- */
-.agent-launchers {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 6px;
-}
-.agent-btn {
-  background: var(--bg-tab);
-  border: 1px solid var(--bg-elevated);
-  border-radius: var(--r-sm);
-  color: var(--green);
-  font-size: var(--t-xs);
-  padding: 2px 8px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.agent-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--accent);
 }
 
 .icon-btn {
@@ -934,6 +884,9 @@ kbd {
 }
 
 .placeholder-settings {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: none;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
@@ -987,36 +940,196 @@ kbd {
   background: var(--bg-hover);
 }
 
-/* ---- Tab bar ---- */
+/* ---- Tab bar ----
+   A size container, for the @container rule and cqi units below. Keep
+   position:fixed elements out of it (see TabBar.tsx). */
 .tabbar {
-  flex: 0 0 auto;
+  container-type: inline-size;
+  flex: 0 0 40px;
+  box-sizing: border-box;
   display: flex;
-  align-items: stretch;
+  align-items: center;
   background: var(--bg-alt);
   border-bottom: 1px solid var(--border);
-  overflow-x: auto;
 }
 
-/* Which repo/branch the visible tabs belong to. */
+/* Which repo/branch the visible tabs belong to. It and the agent buttons give
+   way before the tabs do, down to a minimum that shrinks with the window. */
 .tabbar-context {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
-  flex: 0 0 auto;
-  padding: 0 12px;
-  font-size: var(--t-sm);
-  border-right: 1px solid var(--border);
+  flex: 0 10000 auto;
+  min-width: clamp(0px, 25cqi - 75px, 140px);
+  overflow: hidden;
+  font-size: var(--t-md);
   white-space: nowrap;
 }
-.ctx-repo {
-  color: var(--accent2);
+.tabbar-context > :first-child {
+  margin-left: 14px;
 }
+.tabbar-context > :last-child {
+  margin-right: 6px;
+}
+.ctx-repo,
+.ctx-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctx-repo,
 .ctx-sep {
   color: var(--fg-dim);
 }
 .ctx-branch {
-  color: var(--accent);
+  color: var(--fg-strong);
   font-weight: 600;
+}
+
+.editor-btn,
+.tab-new,
+.gear {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--ctl);
+  min-width: var(--ctl);
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--r-md);
+  color: var(--fg-muted);
+  font-size: var(--t-sm);
+  cursor: pointer;
+}
+.editor-btn {
+  margin-right: 8px;
+}
+:is(.editor-btn, .tab-new, .gear):hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+.gear:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.gear.active {
+  background: var(--selection);
+  color: var(--fg-strong);
+}
+
+/* Always in full view, whatever else is in the bar. */
+.toolbar-end {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 0 8px;
+}
+.agent-launchers + .toolbar-end {
+  margin-left: 0;
+}
+.gear:has(.gear-label) {
+  position: relative;
+  padding: 0 9px 0 6px;
+}
+@container (max-width: 859.98px) {
+  .gear:has(.gear-label) {
+    padding: 0;
+  }
+  /* Hidden from view only: it is still the button's name. */
+  .gear-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* ---- Sideways scrollers in the tab bar ---- */
+.tabs-scroll,
+.agent-launchers {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* Leaves part of the next item showing beside the one scrolled to. */
+  scroll-padding-inline: 24px;
+  isolation: isolate;
+}
+/* A fade over a cut-off edge (useClippedEdges in TabBar.tsx). It takes no room. */
+:is(.tabs-scroll, .agent-launchers)::before,
+:is(.tabs-scroll, .agent-launchers)::after {
+  content: "";
+  position: sticky;
+  z-index: 1;
+  flex: 0 0 auto;
+  /* Not flex-basis: WebKit leaves that out of the scroller's natural width. */
+  width: 20px;
+  align-self: stretch;
+  visibility: hidden;
+  pointer-events: none;
+}
+:is(.tabs-scroll, .agent-launchers)::before {
+  left: 0;
+  margin-right: -20px;
+  background: linear-gradient(to right, var(--bg-alt), transparent);
+}
+:is(.tabs-scroll, .agent-launchers)::after {
+  right: 0;
+  margin-left: -20px;
+  background: linear-gradient(to left, var(--bg-alt), transparent);
+}
+:is(.tabs-scroll, .agent-launchers)[data-clip-start]::before,
+:is(.tabs-scroll, .agent-launchers)[data-clip-end]::after {
+  visibility: visible;
+}
+
+.tabs-scroll {
+  flex: 0 1 auto;
+  align-self: stretch;
+  align-items: stretch;
+  min-width: min(96px, 18cqi);
+}
+
+/* ---- Agent quick-launch buttons ---- */
+.agent-launchers {
+  flex: 0 10000 auto;
+  align-self: stretch;
+  min-width: clamp(0px, 45cqi - 170px, 260px);
+  margin-left: auto;
+  padding-left: 6px;
+}
+.agent-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--ctl);
+  margin-right: 6px;
+  padding: 0 10px 0 6px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--fg);
+  font-size: var(--t-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.agent-btn:first-of-type {
+  margin-left: auto;
+}
+.agent-btn .icon {
+  color: var(--fg-muted);
+}
+.agent-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
 }
 
 /* ---- Agent state dots (running / idle / awaiting / exited) ---- */
@@ -1061,54 +1174,65 @@ kbd {
 }
 
 .tab {
+  position: relative;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  max-width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  font-size: var(--t-sm);
+  gap: 7px;
+  padding: 0 6px 0 12px;
+  font-size: var(--t-md);
   color: var(--fg-muted);
   background: var(--bg-tab);
-  border-right: 1px solid var(--bg);
   cursor: pointer;
   white-space: nowrap;
+}
+/* Fits between the scroll padding, so its name is never cut off at the start. */
+.tab:not(:only-child) {
+  max-width: calc(100% - 24px);
 }
 .tab:hover {
   background: var(--bg-hover);
 }
+/* Above the edge fades, which must not cover its name. */
 .tab.active {
-  background: var(--bg);
+  z-index: 2;
+  background: var(--bg-tab);
   color: var(--fg-strong);
+}
+.tab.active::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  height: 2px;
+  background: var(--accent);
 }
 
 .tab-title {
+  min-width: 0;
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .tab-close {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
   background: none;
   border: none;
+  border-radius: var(--r-sm);
   color: var(--fg-dim);
   cursor: pointer;
-  font-size: var(--t-xs);
-  padding: 0 2px;
-  line-height: 1;
 }
 .tab-close:hover {
+  background: var(--bg-hover);
   color: var(--red);
-}
-
-.tab-new {
-  background: none;
-  border: none;
-  color: var(--fg-muted);
-  cursor: pointer;
-  font-size: var(--t-lg);
-  padding: 0 12px;
-}
-.tab-new:hover {
-  color: var(--fg-strong);
 }
 
 /* ---- Tab right-click menu (rename + color) ---- */

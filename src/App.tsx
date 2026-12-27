@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Sidebar } from "./components/Sidebar";
 import { TabBar } from "./components/TabBar";
+import { Icon } from "./components/Icon";
 import { Toasts } from "./components/Toasts";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
@@ -433,14 +434,15 @@ function App() {
           {terminals.length === 0 ? (
             <div className="placeholder">
               <span>Select a worktree to open a terminal.</span>
-              {/* The tab bar (and its gear) isn't rendered without terminals, so
+              {/* The tab bar (and its Settings button) isn't rendered without terminals, so
                   settings needs a home on the empty screen too. */}
               <button
                 className="placeholder-settings"
                 title="Settings — command palette: Ctrl+Shift+P"
                 onClick={() => setSettingsOpen(true)}
               >
-                ⚙ Settings
+                <Icon name="settings" />
+                Settings
               </button>
             </div>
           ) : (

@@ -218,7 +218,7 @@ export function CommandPalette({
           {mode === "files" ? (
             <>
               {shownFiles.length === 0 && <div className="palette-empty">{activeWorktree?.remote || remoteActive
-                ? "Remote file opening is unavailable. Use Diff review or the remote terminal." : "No matches"}</div>}
+                ? "Remote file opening is unavailable. Use Review or the remote terminal." : "No matches"}</div>}
               {shownFiles.map((file, i) => (
                 <div
                   key={file}

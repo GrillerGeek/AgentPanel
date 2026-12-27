@@ -64,8 +64,8 @@ it("reports unavailable remote data instead of a clean worktree, and refuses mis
 
 it("keeps local editor and Quick Open routes unavailable for remote projects", async () => {
   const view = render(<TabBar onOpenSettings={vi.fn()} />);
-  expect(screen.queryByTitle(/Open in/)).toBeNull();
-  expect(screen.getByTitle("Detach terminal (leave program running)")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open in editor" })).toBeNull();
+  expect(screen.getByRole("button", { name: /^Detach / })).toBeTruthy();
   view.unmount();
   render(<CommandPalette mode="files" onClose={vi.fn()} onOpenSettings={vi.fn()} onOpenPrDashboard={vi.fn()} />);
   expect(await screen.findByText(/Remote file opening is unavailable/)).toBeTruthy();

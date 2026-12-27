@@ -18,15 +18,18 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    worktrees; ordinary folders can also have terminals. Adding a folder that is already in
    your list expands it in the sidebar and tells you so.
 3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
-   split button for a second pane. Agent quick-launch buttons run their configured command
-   in a new terminal for the active worktree.
+   split button for a second pane. If the tabs do not all fit, scroll them
+   sideways; a faded edge shows there are more. Agent quick-launch buttons run their
+   configured command in a new terminal for the active worktree.
 4. For a separate task, expand the repository and choose **＋ new worktree**. Enter a branch
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with
    slashes in the branch name replaced by hyphens. See
    [Branch names and existing branches](#branch-names-and-existing-branches).
-5. Use **Diff review** to inspect changes and leave comments, **Notes** for task notes, and
-   **Open in editor** for a local checkout. GitHub PR/CI information requires the `gh` CLI.
+5. Use **Review** to inspect changes and leave comments, **Notes** for task notes, and
+   **Open in editor** for a local checkout. Review, Notes and Settings stay at the right end of
+   the tab bar; in a narrow window Review and Notes show only their icons. GitHub PR/CI
+   information requires the `gh` CLI.
 
 The default **Local PTY** runtime starts a shell owned by AgentPanel. Closing the app stops
 those shells. Session restore can reopen tabs and restore saved terminal text, but that text
@@ -209,7 +212,7 @@ Use the remote terminal for file operations; use Git review for the supported di
 
 ## Comment on changes
 
-Open **Diff review**, select a changed file, then click a line, or **Comment on this file**, to
+Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
 write a comment. **Send to agent** puts every saved comment for the worktree into the agent's
 terminal; press Enter there to send them.
 
@@ -230,7 +233,7 @@ Removing a worktree or its repository deletes its comments and drafts. The quest
 
 ## Review remote Git changes
 
-1. Select a terminal belonging to an added remote project and open **Diff review**.
+1. Select a terminal belonging to an added remote project and open **Review**.
 2. Select a changed file to inspect its patch. Review includes committed branch changes
    relative to the review base, plus working changes and untracked files.
 3. Click **Refresh remote diff** after changes. Use **Refresh remote project** in the sidebar
