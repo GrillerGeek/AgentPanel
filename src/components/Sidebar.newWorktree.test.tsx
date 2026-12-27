@@ -73,6 +73,7 @@ describe("existing branches", () => {
     createWorktree.mockRejectedValueOnce("branch-exists");
     await submitBranch("my fix");
     expect(screen.getByRole("alert")).toHaveTextContent('"my-fix" already exists. Opening it keeps its own history, so "based on" won\'t apply.');
+    expect(screen.queryByText(/Will be created as/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open existing branch" }));
     expect(createWorktree).toHaveBeenLastCalledWith("r1", "my-fix", undefined, true);
     expect(screen.queryByRole("textbox", { name: "New branch name" })).toBeNull();
@@ -82,7 +83,8 @@ describe("existing branches", () => {
     createWorktree.mockRejectedValueOnce("branch-exists");
     await submitBranch("feat");
     expect(offer()).toBeInTheDocument();
-    await userEvent.type(nameField(), "2");
+    await userEvent.type(nameField(), " 2");
+    expect(screen.getByText("Will be created as feat-2")).toBeInTheDocument();
     expect(offer()).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });

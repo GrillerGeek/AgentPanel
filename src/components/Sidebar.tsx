@@ -128,7 +128,7 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
           if (e.key === "Escape") close();
         }}
       />
-      {changed && !nameError && <div className="wt-name-hint">Will be created as {name}</div>}
+      {changed && !nameError && !error?.canOpenExisting && <div className="wt-name-hint">Will be created as {name}</div>}
       <label className="wt-base" title="The new branch starts from this branch. Choose a local branch to start from.">
         <span>based on</span>
         <select
