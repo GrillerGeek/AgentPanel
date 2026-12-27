@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../state/store";
 import { parseUnifiedDiff, type DiffHunk } from "../lib/diffParse";
+import { draftKey } from "../lib/diffDrafts";
 import type { DiffComment } from "../types";
+import { CommentEditor } from "./CommentEditor";
+import { SavedComment } from "./SavedComment";
 
 // Stable reference for "no comments yet": a fresh `[]` on every selector call
 // would make zustand's useSyncExternalStore see a "changed" value on every
@@ -42,14 +45,12 @@ export function DiffView({
   const [hunks, setHunks] = useState<DiffHunk[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [binary, setBinary] = useState(false);
-  // `openLine` uses the sentinel "file" (rather than reusing `null`, which is
-  // also a valid anchor) so a line-comment editor and the file-comment editor
-  // can never both read as "open" at once.
-  const [openLine, setOpenLine] = useState<number | "file" | null>(null);
-  const [draft, setDraft] = useState("");
+  // The draft key of the one open editor. A key names a line, the whole file or
+  // a saved comment being edited, so no two editors can both read as open.
+  const [openEditor, setOpenEditor] = useState<string | null>(null);
   const comments = useStore((s) => s.diffComments[worktreeId] ?? EMPTY_COMMENTS);
   const addDiffComment = useStore((s) => s.addDiffComment);
-  const removeDiffComment = useStore((s) => s.removeDiffComment);
+  const drafts = useStore((s) => s.diffDrafts);
 
   useEffect(() => {
     let cancelled = false;
@@ -70,13 +71,18 @@ export function DiffView({
   const fileComments = comments.filter((c) => c.file === file);
   const wholeFileComments = fileComments.filter((c) => c.line === null);
 
-  const submit = (line: number | null, code: string) => {
-    const body = draft.trim();
-    if (!body) return;
-    addDiffComment(worktreeId, { file, line, code, body });
-    setDraft("");
-    setOpenLine(null);
-  };
+  const fileKey = draftKey(worktreeId, file, null);
+  const toggleEditor = (key: string) => setOpenEditor(openEditor === key ? null : key);
+
+  const savedComment = (c: DiffComment) => (
+    <SavedComment
+      key={c.id}
+      worktreeId={worktreeId}
+      comment={c}
+      openEditor={openEditor}
+      setOpenEditor={setOpenEditor}
+    />
+  );
 
   if (error) return <p role="alert">Remote patch unavailable: {error}</p>;
   if (binary) return <p className="diff-empty">Binary file — no text diff.</p>;
@@ -86,40 +92,22 @@ export function DiffView({
   return (
     <div className="diff-view">
       <div className="diff-file-comment">
-        <button
-          className="diff-file-comment-add"
-          onClick={() => {
-            setDraft("");
-            setOpenLine(openLine === "file" ? null : "file");
-          }}
-        >
+        <button className="diff-file-comment-add" onClick={() => toggleEditor(fileKey)}>
           Comment on this file
         </button>
+        {drafts[fileKey] !== undefined && <span className="diff-draft-mark">Draft</span>}
 
-        {wholeFileComments.map((c) => (
-          <div className="diff-comment" key={c.id}>
-            <span className="diff-comment-body">{c.body}</span>
-            <button
-              className="diff-comment-delete"
-              aria-label="Delete comment"
-              onClick={() => removeDiffComment(worktreeId, c.id)}
-            >
-              ✕
-            </button>
-          </div>
-        ))}
+        {wholeFileComments.map(savedComment)}
 
-        {openLine === "file" && (
-          <div className="diff-comment-editor">
-            <textarea
-              autoFocus
-              value={draft}
-              placeholder="Comment on this file…"
-              onChange={(e) => setDraft(e.target.value)}
-            />
-            <button onClick={() => submit(null, "")}>Add comment</button>
-            <button onClick={() => setOpenLine(null)}>Cancel</button>
-          </div>
+        {openEditor === fileKey && (
+          <CommentEditor
+            key={fileKey}
+            draftKey={fileKey}
+            label="Comment on this file"
+            saveLabel="Add comment"
+            onSave={(body) => addDiffComment(worktreeId, { file, line: null, code: "", body })}
+            onClose={() => setOpenEditor(null)}
+          />
         )}
       </div>
 
@@ -128,6 +116,7 @@ export function DiffView({
           <div className="diff-hunk-header">{hunk.header}</div>
           {hunk.lines.map((line, li) => {
             const anchored = line.newNo;
+            const lineKey = anchored === null ? null : draftKey(worktreeId, file, anchored);
             const lineComments = fileComments.filter((c) => c.line === anchored && anchored !== null);
             return (
               <div key={`${hi}-${li}`}>
@@ -135,40 +124,26 @@ export function DiffView({
                   className={`diff-row diff-row-${line.kind}`}
                   data-testid={anchored === null ? undefined : `diff-line-${anchored}`}
                   onClick={() => {
-                    if (anchored === null) return;
-                    setDraft("");
-                    setOpenLine(openLine === anchored ? null : anchored);
+                    if (lineKey !== null) toggleEditor(lineKey);
                   }}
                 >
                   <span className="diff-lineno diff-lineno-old">{line.oldNo ?? ""}</span>
                   <span className="diff-lineno diff-lineno-new">{line.newNo ?? ""}</span>
+                  {lineKey !== null && drafts[lineKey] !== undefined && <span className="diff-draft-mark">Draft</span>}
                   <code className="diff-text">{line.text}</code>
                 </div>
 
-                {lineComments.map((c) => (
-                  <div className="diff-comment" key={c.id}>
-                    <span className="diff-comment-body">{c.body}</span>
-                    <button
-                      className="diff-comment-delete"
-                      aria-label="Delete comment"
-                      onClick={() => removeDiffComment(worktreeId, c.id)}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
+                {lineComments.map(savedComment)}
 
-                {openLine !== null && openLine === anchored && (
-                  <div className="diff-comment-editor">
-                    <textarea
-                      autoFocus
-                      value={draft}
-                      placeholder="Comment on this line…"
-                      onChange={(e) => setDraft(e.target.value)}
-                    />
-                    <button onClick={() => submit(anchored, line.text)}>Add comment</button>
-                    <button onClick={() => setOpenLine(null)}>Cancel</button>
-                  </div>
+                {lineKey !== null && openEditor === lineKey && (
+                  <CommentEditor
+                    key={lineKey}
+                    draftKey={lineKey}
+                    label="Comment on this line"
+                    saveLabel="Add comment"
+                    onSave={(body) => addDiffComment(worktreeId, { file, line: anchored, code: line.text, body })}
+                    onClose={() => setOpenEditor(null)}
+                  />
                 )}
               </div>
             );

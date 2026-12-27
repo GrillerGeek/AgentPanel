@@ -25,6 +25,7 @@ import { pasteToPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import { displayLabels } from "../lib/tabLabels";
 import { repoWorktreeIds } from "../lib/repoRemoval";
+import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
 export interface ClosedTab {
@@ -133,6 +134,23 @@ function readDiffComments(): Record<string, DiffComment[]> {
   }
 }
 
+const DIFF_DRAFTS_KEY = "agentpanel.diffDrafts";
+
+function readDiffDrafts(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(DIFF_DRAFTS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        ([key, text]) => typeof text === "string" && text.trim() !== "" && parseDraftKey(key) !== null,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
 let commentSeq = 0;
 const nextCommentId = () => `c${Date.now().toString(36)}${++commentSeq}`;
 
@@ -171,6 +189,8 @@ interface AppState {
   notesOpen: boolean;
   /** review comments keyed by worktree id, mirroring `notes` */
   diffComments: Record<string, DiffComment[]>;
+  /** unsaved review text (new comments and edits), keyed by `draftKey` */
+  diffDrafts: Record<string, string>;
   /** whether the diff review side panel is open (mutually exclusive with notes) */
   diffOpen: boolean;
   /** the diff file currently being read, or null for "none selected" */
@@ -246,6 +266,10 @@ interface AppState {
   toggleNotes: () => void;
   /** attach a review comment to a line (or to a whole file when line is null) */
   addDiffComment: (worktreeId: string, draft: Omit<DiffComment, "id">) => void;
+  /** replace a saved comment's text; blank text changes nothing */
+  updateDiffComment: (worktreeId: string, id: string, body: string) => void;
+  /** keep unsaved review text under a `draftKey`; blank text deletes it */
+  setDiffDraft: (key: string, text: string) => void;
   removeDiffComment: (worktreeId: string, id: string) => void;
   clearDiffComments: (worktreeId: string) => void;
   /** open/close the diff review panel */
@@ -300,6 +324,12 @@ function recordClosed(closed: ClosedTab[], tabs: TerminalTab[]): ClosedTab[] {
   ].slice(-CLOSED_TABS_LIMIT);
 }
 
+function withoutKey(drafts: Record<string, string>, key: string): Record<string, string> {
+  const rest = { ...drafts };
+  delete rest[key];
+  return rest;
+}
+
 const isWorking = (state: AgentState | undefined) => state === "running" || state === "awaiting";
 
 /** Build a fresh single-pane tab for a worktree. */
@@ -347,6 +377,7 @@ export const useStore = create<AppState>((set, get) => ({
   notes: readNotes(),
   notesOpen: readNotesOpen(),
   diffComments: readDiffComments(),
+  diffDrafts: readDiffDrafts(),
   diffOpen: false,
   selectedDiffFile: null,
   updateStatus: "idle",
@@ -438,6 +469,7 @@ export const useStore = create<AppState>((set, get) => ({
       for (const wtId of wtIds) delete notes[wtId];
       const diffComments = { ...s.diffComments };
       for (const wtId of wtIds) delete diffComments[wtId];
+      const diffDrafts = withoutDrafts(s.diffDrafts, (d) => wtIds.has(d.worktreeId));
       const activeTabId =
         s.activeTabId && terminals.some((t) => t.id === s.activeTabId)
           ? s.activeTabId
@@ -449,6 +481,7 @@ export const useStore = create<AppState>((set, get) => ({
         paneSessions,
         notes,
         diffComments,
+        diffDrafts,
         activeTabId,
       };
     });
@@ -652,7 +685,8 @@ export const useStore = create<AppState>((set, get) => ({
         for (const wtId of removedIds) delete notes[wtId];
         const diffComments = { ...s.diffComments };
         for (const wtId of removedIds) delete diffComments[wtId];
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments };
+        const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
+        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts };
       });
     } catch (err) {
       get().pushToast(`Couldn't remove worktree: ${err}`);
@@ -853,6 +887,24 @@ export const useStore = create<AppState>((set, get) => ({
         ...s.diffComments,
         [worktreeId]: [...(s.diffComments[worktreeId] ?? []), { ...draft, id: nextCommentId() }],
       },
+      diffDrafts: withoutKey(s.diffDrafts, draftKey(worktreeId, draft.file, draft.line)),
+    })),
+
+  updateDiffComment: (worktreeId, id, body) => {
+    const text = body.trim();
+    if (!text) return;
+    set((s) => ({
+      diffComments: {
+        ...s.diffComments,
+        [worktreeId]: (s.diffComments[worktreeId] ?? []).map((c) => (c.id === id ? { ...c, body: text } : c)),
+      },
+      diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId === id),
+    }));
+  },
+
+  setDiffDraft: (key, text) =>
+    set((s) => ({
+      diffDrafts: text.trim() ? { ...s.diffDrafts, [key]: text } : withoutKey(s.diffDrafts, key),
     })),
 
   removeDiffComment: (worktreeId, id) =>
@@ -861,10 +913,15 @@ export const useStore = create<AppState>((set, get) => ({
         ...s.diffComments,
         [worktreeId]: (s.diffComments[worktreeId] ?? []).filter((c) => c.id !== id),
       },
+      diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId === id),
     })),
 
   clearDiffComments: (worktreeId) =>
-    set((s) => ({ diffComments: { ...s.diffComments, [worktreeId]: [] } })),
+    set((s) => ({
+      diffComments: { ...s.diffComments, [worktreeId]: [] },
+      // Unfinished edits go with their comments; drafts of new comments stay.
+      diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId !== undefined),
+    })),
 
   // Only one side panel at a time, so the terminal never loses two panels'
   // width (spec D8).
@@ -1249,6 +1306,36 @@ function flushDiffComments() {
   }
 }
 
+// Persist unsaved review text the same way: it changes on every keystroke.
+let lastDiffDraftsSnapshot = JSON.stringify(useStore.getState().diffDrafts);
+let diffDraftsWriteTimer: ReturnType<typeof setTimeout> | undefined;
+useStore.subscribe((s) => {
+  const snapshot = JSON.stringify(s.diffDrafts);
+  if (snapshot === lastDiffDraftsSnapshot) return;
+  lastDiffDraftsSnapshot = snapshot;
+  if (diffDraftsWriteTimer) clearTimeout(diffDraftsWriteTimer);
+  diffDraftsWriteTimer = setTimeout(() => {
+    diffDraftsWriteTimer = undefined;
+    try {
+      localStorage.setItem(DIFF_DRAFTS_KEY, snapshot);
+    } catch (err) {
+      console.error("diff drafts persist failed", err);
+    }
+  }, 300);
+});
+
+/** Flush a pending draft write on hide/unload, like flushDiffComments. */
+function flushDiffDrafts() {
+  if (diffDraftsWriteTimer === undefined) return;
+  clearTimeout(diffDraftsWriteTimer);
+  diffDraftsWriteTimer = undefined;
+  try {
+    localStorage.setItem(DIFF_DRAFTS_KEY, lastDiffDraftsSnapshot);
+  } catch (err) {
+    console.error("diff drafts flush failed", err);
+  }
+}
+
 // Flush a pending (debounced) notes write synchronously when the window is
 // hidden or closing, so the last keystrokes aren't lost if the app quits
 // within the debounce window.
@@ -1286,6 +1373,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
     flushNotes();
     flushDiffComments();
+    flushDiffDrafts();
     flushSession();
     flushScrollback();
   });
@@ -1293,6 +1381,7 @@ if (typeof window !== "undefined") {
     if (document.visibilityState === "hidden") {
       flushNotes();
       flushDiffComments();
+      flushDiffDrafts();
       flushSession();
       flushScrollback();
     }

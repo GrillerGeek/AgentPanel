@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, cleanup, act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { DiffPanel } from "./DiffPanel";
+import { draftKey } from "../lib/diffDrafts";
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
 import type { DiffFile } from "../types";
@@ -155,5 +157,41 @@ describe("DiffPanel", () => {
     render(<DiffPanel />);
     expect(await screen.findByText(/no changes/i)).toBeTruthy();
     expect(invoke).not.toHaveBeenCalledWith("worktree_diff", expect.anything());
+  });
+});
+
+describe("Clear", () => {
+  const comment = (id: string) => ({ id, file: "src/a.ts", line: 1, code: "a", body: id });
+  const newDraft = draftKey("/wt1", "src/a.ts", 5);
+  const clickClear = async (count: number) => {
+    vi.mocked(invoke).mockResolvedValue(FILES);
+    activateWorktree();
+    useStore.setState({
+      diffComments: { "/wt1": ["c1", "c2"].slice(0, count).map(comment) },
+      diffDrafts: { [newDraft]: "keep me", [draftKey("/wt1", "src/a.ts", 1, "c1")]: "half an edit" },
+      confirmState: null,
+    });
+    render(<DiffPanel />);
+    await screen.findByText("src/a.ts");
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+  };
+
+  it("asks before clearing, and keeps everything when declined", async () => {
+    await clickClear(2);
+    const request = useStore.getState().confirmState;
+    expect(request).toMatchObject({ message: "Delete 2 review comments?", confirmLabel: "Delete comments", danger: true });
+    expect(request?.dontAskKey).toBeUndefined();
+    expect(useStore.getState().diffComments["/wt1"]).toHaveLength(2);
+    await act(async () => useStore.getState().resolveConfirm(false));
+    expect(useStore.getState().diffComments["/wt1"]).toHaveLength(2);
+    expect(Object.keys(useStore.getState().diffDrafts)).toHaveLength(2);
+  });
+
+  it("deletes the comments and their unfinished edits when accepted, but not new drafts", async () => {
+    await clickClear(1);
+    expect(useStore.getState().confirmState?.message).toBe("Delete 1 review comment?");
+    await act(async () => useStore.getState().resolveConfirm(true));
+    expect(useStore.getState().diffComments["/wt1"]).toEqual([]);
+    expect(useStore.getState().diffDrafts).toEqual({ [newDraft]: "keep me" });
   });
 });

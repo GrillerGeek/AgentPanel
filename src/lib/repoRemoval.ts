@@ -1,5 +1,6 @@
 import type { ConfirmRequest, DiffComment, TerminalTab, Worktree } from "../types";
 import type { AgentState } from "../state/activity";
+import { parseDraftKey } from "./diffDrafts";
 
 interface RepoRemovalCounts {
   localTerminals: number;
@@ -7,6 +8,7 @@ interface RepoRemovalCounts {
   /** Herdr terminals AgentPanel started but cannot currently reach to stop. */
   unconnectedTerminals?: number;
   notes: number;
+  /** Saved review comments, and drafts of new ones. */
   comments: number;
 }
 
@@ -17,6 +19,7 @@ interface RepoState {
   agentStatus: Record<string, AgentState>;
   notes: Record<string, string>;
   diffComments: Record<string, DiffComment[]>;
+  diffDrafts: Record<string, string>;
 }
 
 /** Every worktree id whose terminals, notes and comments go with the repository. */
@@ -33,6 +36,11 @@ export function repoRemovalCounts(state: RepoState, repoId: string): Required<Re
   for (const id of ids) {
     if (state.notes[id]?.trim()) counts.notes++;
     counts.comments += state.diffComments[id]?.length ?? 0;
+  }
+  for (const key of Object.keys(state.diffDrafts)) {
+    const draft = parseDraftKey(key);
+    // An unfinished edit belongs to a saved comment, which is already counted.
+    if (draft && draft.commentId === undefined && ids.includes(draft.worktreeId)) counts.comments++;
   }
   for (const tab of state.terminals) {
     if (!ids.includes(tab.worktreeId)) continue;

@@ -1546,6 +1546,15 @@ kbd {
   flex: 1;
   white-space: pre-wrap;
 }
+.diff-draft-mark {
+  flex-shrink: 0;
+  color: var(--yellow);
+  font-size: 11px;
+}
+.diff-file-comment-add + .diff-draft-mark {
+  margin-left: 8px;
+}
+.diff-comment-edit,
 .diff-comment-delete {
   background: none;
   border: none;
@@ -1553,6 +1562,9 @@ kbd {
   cursor: pointer;
   padding: 0 4px;
   font-size: 11px;
+}
+.diff-comment-edit:hover {
+  color: var(--fg);
 }
 .diff-comment-delete:hover {
   color: var(--red);

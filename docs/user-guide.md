@@ -121,9 +121,9 @@ previously detached. AgentPanel currently has no remote stop/kill button.
 
 Removing a repository with its sidebar **✕** does not change your folder, code or git history.
 It does close that repository's terminals in AgentPanel and delete its notes and review
-comments. Local terminals are stopped; remote and imported programs keep running. A Herdr
-terminal that is not connected may also keep running, so reconnect it first if you want to
-stop it. When terminals will stop, notes or comments will be deleted, or a terminal is not
+comments, including drafts. Local terminals are stopped; remote and imported programs keep
+running. A Herdr terminal that is not connected may also keep running, so reconnect it first
+if you want to stop it. When terminals will stop, notes or comments will be deleted, or a terminal is not
 connected, AgentPanel always asks and says how many. Otherwise **Don't ask again** turns off
 the question. Removing a worktree is a separate action that deletes a
 checkout directory after safety checks. For local worktrees, removal stops connected
@@ -201,6 +201,24 @@ agent CLI and authenticate it on the remote machine before quick-launching it th
 
 Remote Quick Open, local editor launch, and remote GitHub PR lookup are currently unavailable.
 Use the remote terminal for file operations; use Git review for the supported diff workflow.
+
+## Comment on changes
+
+Open **Diff review**, select a changed file, then click a line, or **Comment on this file**, to
+write a comment. **Send to agent** puts every saved comment for the worktree into the agent's
+terminal; press Enter there to send them.
+
+- Save with **Add comment** or Ctrl+Enter (Cmd+Enter also works on macOS).
+- Text you have not saved is kept as a draft for that line or file. It is still there after you
+  click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
+  open that place again to continue. **Cancel** deletes the draft. Drafts are not sent.
+- **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
+  until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
+  comment.
+- **✕** deletes one comment. **Clear** deletes every saved comment for the worktree, with any
+  unfinished edits to them, and always asks first. It keeps drafts of new comments.
+
+Removing a worktree or its repository deletes its comments and drafts.
 
 ## Review remote Git changes
 

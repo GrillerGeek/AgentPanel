@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { repoRemovalCounts, repoRemovalRequest, repoWorktreeIds } from "./repoRemoval";
+import { draftKey } from "./diffDrafts";
 import type { TerminalTab, Worktree } from "../types";
 
 const FOLDER = "Your folder, code and git history are not changed.";
@@ -66,6 +67,7 @@ describe("repoRemovalCounts", () => {
     agentStatus: { lost: "disconnected" as const },
     notes: { w1: "todo", gone: "  \n", w2: "keep" },
     diffComments: { w1: [comment], gone: [comment], w2: [comment] },
+    diffDrafts: {},
   };
 
   it("finds worktrees from the list and from tabs carrying the repository id", () => {
@@ -76,5 +78,15 @@ describe("repoRemovalCounts", () => {
     expect(repoRemovalCounts(state, "r1")).toEqual({
       localTerminals: 2, attachedTerminals: 2, unconnectedTerminals: 2, notes: 1, comments: 2,
     });
+  });
+
+  it("counts drafts of new comments, but not unfinished edits of saved ones", () => {
+    const diffDrafts = {
+      [draftKey("w1", "a", 1)]: "new",
+      [draftKey("gone", "a", null)]: "new, whole file",
+      [draftKey("w1", "a", 1, "c")]: "edit",
+      [draftKey("w2", "a", 1)]: "another repository",
+    };
+    expect(repoRemovalCounts({ ...state, diffDrafts }, "r1").comments).toBe(4);
   });
 });

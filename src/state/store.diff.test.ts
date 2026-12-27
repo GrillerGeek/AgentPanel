@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useStore } from "./store";
 import { invoke } from "@tauri-apps/api/core";
+import { draftKey } from "../lib/diffDrafts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
 
@@ -10,6 +11,7 @@ beforeEach(() => {
   localStorage.clear();
   useStore.setState({
     diffComments: {},
+    diffDrafts: {},
     diffOpen: false,
     notesOpen: false,
     selectedDiffFile: null,
@@ -116,5 +118,96 @@ describe("diff review comments", () => {
     await removal;
     expect(useStore.getState().diffComments["/wt1"]).toBeUndefined();
     expect(useStore.getState().diffComments.wt2).toHaveLength(1);
+  });
+});
+
+describe("review drafts", () => {
+  const KEY = "agentpanel.diffDrafts";
+  const drafts = () => useStore.getState().diffDrafts;
+  const saved = () => JSON.parse(localStorage.getItem(KEY) ?? "null");
+  const restart = async () => {
+    vi.resetModules();
+    return (await import("./store")).useStore.getState();
+  };
+
+  it("persists after the 300ms debounce and loads again", async () => {
+    const key = draftKey("wtA", "a.ts", 3);
+    useStore.getState().setDiffDraft(key, "half");
+    expect(saved()).toBeNull();
+    vi.advanceTimersByTime(300);
+    expect(saved()).toEqual({ [key]: "half" });
+    expect((await restart()).diffDrafts).toEqual({ [key]: "half" });
+  });
+
+  it.each([
+    ["the window closes", () => window.dispatchEvent(new Event("beforeunload"))],
+    ["the window is hidden", () => {
+      const spy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      spy.mockRestore();
+    }],
+  ])("flushes a pending write when %s", (_, leave) => {
+    const key = draftKey("wtA", "a.ts", 3);
+    useStore.getState().setDiffDraft(key, "last words");
+    leave();
+    expect(saved()).toEqual({ [key]: "last words" });
+  });
+
+  it.each([["missing", null], ["not JSON", "{oops"], ["null", "null"], ["a list", '["x"]'], ["a string", '"x"']])(
+    "starts with no drafts when saved data is %s", async (_, raw) => {
+      if (raw !== null) localStorage.setItem(KEY, raw);
+      expect((await restart()).diffDrafts).toEqual({});
+    });
+
+  it("keeps the valid drafts beside malformed ones", async () => {
+    const good = draftKey("wtA", "a.ts", null);
+    localStorage.setItem(KEY, JSON.stringify({
+      [good]: "ok", [draftKey("wtA", "b.ts", 1)]: 5, [draftKey("wtA", "c.ts", 1)]: " ", nonsense: "x", "[1,2]": "x",
+    }));
+    expect((await restart()).diffDrafts).toEqual({ [good]: "ok" });
+  });
+
+  it("does not keep blank text", () => {
+    const key = draftKey("wtA", "a.ts", 1);
+    useStore.getState().setDiffDraft(key, "x");
+    useStore.getState().setDiffDraft(key, " \n");
+    expect(drafts()).toEqual({});
+  });
+
+  it("updateDiffComment changes the body and drops only that comment's edit draft", () => {
+    useStore.getState().addDiffComment("wtA", { file: "a.ts", line: 1, code: "a", body: "old" });
+    const { id } = useStore.getState().diffComments.wtA[0];
+    const fresh = draftKey("wtA", "a.ts", 1);
+    useStore.setState({ diffDrafts: { [fresh]: "new comment", [draftKey("wtA", "a.ts", 1, id)]: "edit" } });
+    useStore.getState().updateDiffComment("wtA", id, "  ");
+    expect(useStore.getState().diffComments.wtA[0].body).toBe("old");
+    useStore.getState().updateDiffComment("wtA", id, " new ");
+    expect(useStore.getState().diffComments.wtA[0].body).toBe("new");
+    expect(drafts()).toEqual({ [fresh]: "new comment" });
+  });
+
+  const mine = { [draftKey("/wt1", "a.ts", 1)]: "gone", [draftKey("/wt1", "a.ts", 1, "c1")]: "gone too" };
+  // Its file name contains the other worktree's id, and its own id extends it.
+  const others = { [draftKey("/wt1-b", "/wt1", 1)]: "stays" };
+  const wt = { id: "/wt1", repoId: "r1", path: "/wt1", name: "b", branch: "b", isPrimary: false };
+
+  it("removeRepository drops the drafts of its worktrees only", async () => {
+    useStore.setState({
+      repositories: [{ id: "r1", path: "/r1", name: "r1", isGit: true, defaultBranch: null }],
+      worktrees: { r1: [wt] }, diffDrafts: { ...mine, ...others },
+    });
+    await useStore.getState().removeRepository("r1");
+    expect(drafts()).toEqual(others);
+  });
+
+  it("deleteWorktree drops the removed worktree's drafts only", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === "delete_worktree" ? [] : undefined));
+    useStore.setState({ worktrees: { r1: [wt] }, diffDrafts: { ...mine, ...others } });
+    const removal = useStore.getState().deleteWorktree("r1", "/wt1");
+    await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
+    expect(Object.keys(drafts())).toHaveLength(3);
+    useStore.getState().resolveConfirm(true);
+    await removal;
+    expect(drafts()).toEqual(others);
   });
 });

@@ -1,0 +1,78 @@
+import { useEffect, useRef, useState } from "react";
+import { useStore } from "../state/store";
+import { IS_MAC } from "../lib/platform";
+
+/**
+ * The text box for a new review comment, or for editing a saved one.
+ *
+ * Every change is kept as a draft in the store, so closing or unmounting the
+ * editor loses nothing. Only Cancel and saving delete the draft.
+ */
+export function CommentEditor({
+  draftKey,
+  savedBody = "",
+  label,
+  saveLabel,
+  onSave,
+  onClose,
+}: {
+  draftKey: string;
+  /** the text of the comment being edited; empty for a new one */
+  savedBody?: string;
+  label: string;
+  saveLabel: string;
+  /** receives trimmed, non-empty text; the store action it calls deletes the draft */
+  onSave: (body: string) => void;
+  onClose: () => void;
+}) {
+  const setDiffDraft = useStore((s) => s.setDiffDraft);
+  // Held here as well as in the store, which does not keep blank text.
+  const [text, setText] = useState(() => useStore.getState().diffDrafts[draftKey] ?? savedBody);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+
+  // Continue at the end of the existing text rather than in front of it.
+  useEffect(() => {
+    const box = boxRef.current;
+    box?.setSelectionRange(box.value.length, box.value.length);
+  }, []);
+
+  const change = (next: string) => {
+    setText(next);
+    setDiffDraft(draftKey, next.trim() === savedBody.trim() ? "" : next);
+  };
+
+  const save = () => {
+    const body = text.trim();
+    if (!body) return;
+    onSave(body);
+    onClose();
+  };
+
+  return (
+    <div className="diff-comment-editor">
+      <textarea
+        ref={boxRef}
+        autoFocus
+        value={text}
+        aria-label={label}
+        placeholder={`${label}…`}
+        onChange={(e) => change(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+          if (!e.ctrlKey && !(IS_MAC && e.metaKey)) return;
+          e.preventDefault();
+          save();
+        }}
+      />
+      <button title={IS_MAC ? "Cmd+Enter" : "Ctrl+Enter"} onClick={save}>{saveLabel}</button>
+      <button
+        onClick={() => {
+          setDiffDraft(draftKey, "");
+          onClose();
+        }}
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}

@@ -49,6 +49,7 @@ export function DiffPanel() {
   );
   const sendReviewToAgent = useStore((s) => s.sendReviewToAgent);
   const clearDiffComments = useStore((s) => s.clearDiffComments);
+  const requestConfirm = useStore((s) => s.requestConfirm);
   const [files, setFiles] = useState<DiffFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   // Bumped alongside every refresh triggered by a worktrees-changed event, and
@@ -116,6 +117,16 @@ export function DiffPanel() {
 
   if (!diffOpen || !activeWorktreeId) return null;
 
+  const clearComments = async () => {
+    const confirmed = await requestConfirm({
+      message: `Delete ${commentCount} review comment${commentCount === 1 ? "" : "s"}?`,
+      detail: "This can't be undone. Unsaved edits to saved comments are deleted too. Drafts of new comments are kept.",
+      confirmLabel: "Delete comments",
+      danger: true,
+    });
+    if (confirmed) clearDiffComments(activeWorktreeId);
+  };
+
   return (
     <aside className="diff-panel">
       <header className="diff-panel-head">
@@ -133,8 +144,8 @@ export function DiffPanel() {
           <button
             className="diff-clear"
             disabled={commentCount === 0}
-            title="Delete every comment for this worktree"
-            onClick={() => clearDiffComments(activeWorktreeId)}
+            title="Delete every saved comment for this worktree"
+            onClick={() => void clearComments()}
           >
             Clear
           </button>
