@@ -14,10 +14,10 @@ export function Dialog({ title, onClose, footer, width = 480, describedBy, child
   children: ReactNode;
 }) {
   const titleId = useId();
-  useEscapeToClose(onClose);
+  const backdropRef = useEscapeToClose<HTMLDivElement>(onClose);
   return (
     // App.tsx finds an open dialog by the backdrop's class.
-    <div className="palette-backdrop" onClick={onClose}>
+    <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
       <div
         className="dialog"
         role="dialog"

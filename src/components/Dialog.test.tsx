@@ -42,8 +42,8 @@ describe("Dialog", () => {
 
   it("closes only the question on Escape when one opens over a dialog", async () => {
     const onClose = vi.fn();
-    // The question comes first here: what counts is which opened last.
-    render(<><ConfirmDialog /><Dialog title="Machines" onClose={onClose}>Body</Dialog></>);
+    // As in App.tsx: the question comes last, so it is painted on top.
+    render(<><Dialog title="Machines" onClose={onClose}>Body</Dialog><ConfirmDialog /></>);
     let answer!: Promise<boolean>;
     act(() => { answer = useStore.getState().requestConfirm({ message: "Remove?" }); });
     await userEvent.keyboard("{Escape}");

@@ -274,6 +274,61 @@ describe("TabBar scrolling", () => {
       expect(scrolled).not.toHaveBeenCalled();
     });
 
+    const size = (strip: Element, clientWidth: number, scrollWidth: number) =>
+      Object.defineProperties(strip, {
+        clientWidth: { configurable: true, value: clientWidth },
+        scrollWidth: { configurable: true, value: scrollWidth },
+      });
+
+    it.each([
+      ["the strip", 240, 900],
+      ["its content", 200, 860],
+    ])("keeps it in view when a new width of %s moves the scroll position", (_, clientWidth, scrollWidth) => {
+      const { strip, tab } = setup();
+      size(strip, 200, 900);
+      userScrolls(strip, 700); // t1 is still in view
+      scrolled.mockClear();
+      size(strip, clientWidth, scrollWidth);
+      place(tab, -20, 80);
+      strip.scrollLeft = 660; // the browser's doing: the old position no longer exists
+      fireEvent.scroll(strip);
+      expect(lastScrolledTab()).toBe("t1");
+    });
+
+    it("does not pull the user back when a new width moves the scroll position", () => {
+      const { strip, tab } = setup();
+      size(strip, 200, 900);
+      resized(strip);
+      place(tab, -300, -200);
+      userScrolls(strip, 700);
+      size(strip, 240, 900);
+      place(tab, 0, 100); // moved into view, but not by the user
+      userScrolls(strip, 660);
+      place(tab, -20, 80);
+      resized(strip);
+      act(() => useStore.setState({ agentStatus: { p2: "running" } }));
+      expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it("still notices the user scrolling right after a resize", () => {
+      const { strip, tab } = setup();
+      size(strip, 240, 900);
+      resized(strip);
+      place(tab, -300, -200);
+      userScrolls(strip, 400);
+      resized(strip);
+      expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it("does not pull the user back when a render comes before the scroll event", () => {
+      const { strip, tab } = setup();
+      place(tab, -300, -200);
+      strip.scrollLeft = 400;
+      act(() => useStore.setState({ agentStatus: { p2: "running" } }));
+      fireEvent.scroll(strip);
+      expect(scrolled).not.toHaveBeenCalled();
+    });
+
     it("does not rebuild its observers on every render", () => {
       setup();
       const before = observers.length;

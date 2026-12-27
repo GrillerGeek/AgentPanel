@@ -4,7 +4,8 @@ import { it, expect } from "vitest";
 // @ts-ignore
 import { readFileSync } from "node:fs";
 
-const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+// Git on Windows may check them out with CRLF; the patterns below expect \n.
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const css = read("../App.css");
 const tokens = read("./tokens.css");
 const base = read("./base.css");

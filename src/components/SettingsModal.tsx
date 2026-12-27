@@ -46,7 +46,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [crashReports, setCrashReports] = useState(false);
 
   // Escape = close without saving (same as Cancel / clicking the backdrop).
-  useEscapeToClose(onClose);
+  const backdropRef = useEscapeToClose<HTMLDivElement>(onClose);
 
   // Detect installed shells + fonts once when Settings opens.
   useEffect(() => {
@@ -163,7 +163,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const setTheme = (slug: string) => updateSettings({ theme: slug });
 
   return (
-    <div className="palette-backdrop" onClick={onClose}>
+    <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
       <div className="settings" onClick={(e) => e.stopPropagation()}>
         <h2>Settings</h2>
 

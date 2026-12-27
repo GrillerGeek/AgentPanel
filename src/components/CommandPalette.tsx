@@ -23,7 +23,7 @@ export function CommandPalette({
   onOpenSettings: () => void;
   onOpenPrDashboard: () => void;
 }) {
-  useEscapeToClose(onClose);
+  const backdropRef = useEscapeToClose<HTMLDivElement>(onClose);
   const repositories = useStore((s) => s.repositories);
   const worktrees = useStore((s) => s.worktrees);
   const terminals = useStore((s) => s.terminals);
@@ -191,7 +191,7 @@ export function CommandPalette({
   };
 
   return (
-    <div className="palette-backdrop" onClick={onClose}>
+    <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
       <div className="palette" onClick={(e) => e.stopPropagation()}>
         <input
           autoFocus

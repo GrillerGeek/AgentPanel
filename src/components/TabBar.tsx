@@ -30,7 +30,7 @@ const isInside = (el: Element, strip: Element) => {
 function useStrip(active: HTMLElement | null = null) {
   const [strip, setStrip] = useState<HTMLElement | null>(null);
   const activeInView = useRef(false);
-  const lastLeft = useRef(0);
+  const last = useRef({ left: 0, clientWidth: 0, scrollWidth: 0 });
 
   const markEdges = useCallback(() => {
     if (!strip) return;
@@ -43,25 +43,35 @@ function useStrip(active: HTMLElement | null = null) {
     if (!strip || !active) return;
     active.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     activeInView.current = true;
-    lastLeft.current = strip.scrollLeft;
+    last.current.left = strip.scrollLeft; // our own scrolling, not the user's
     markEdges();
   }, [strip, active, markEdges]);
 
-  const onLayout = useCallback(() => {
-    if (strip && active && activeInView.current && !isInside(active, strip)) showActive();
+  /** After any scroll or layout change, in whichever order they are reported. */
+  const sync = useCallback(() => {
+    if (!strip) return;
+    const { scrollLeft: left, clientWidth, scrollWidth } = strip;
+    const prev = last.current;
+    last.current = { left, clientWidth, scrollWidth };
+    const inside = !!active && isInside(active, strip);
+    // The browser also moves the position when a width changes and the old
+    // position no longer exists. Only the user moves it while both stay.
+    const resized = clientWidth !== prev.clientWidth || scrollWidth !== prev.scrollWidth;
+    if (left !== prev.left && !resized) activeInView.current = inside;
+    if (activeInView.current && !inside) showActive();
     else markEdges();
   }, [strip, active, showActive, markEdges]);
 
   // After every render: any tab's name or dot can move the others.
-  useLayoutEffect(onLayout);
+  useLayoutEffect(sync);
 
   useEffect(() => {
     if (!strip || !("ResizeObserver" in window)) return; // jsdom has none
-    const observer = new ResizeObserver(onLayout);
+    const observer = new ResizeObserver(sync);
     observer.observe(strip);
     if (active) observer.observe(active);
     return () => observer.disconnect();
-  }, [strip, active, onLayout]);
+  }, [strip, active, sync]);
 
   // A plain mouse wheel has no other way to scroll it. Not onWheel: React's
   // listener is passive, so it could not stop the default.
@@ -77,16 +87,7 @@ function useStrip(active: HTMLElement | null = null) {
     return () => strip.removeEventListener("wheel", onWheel);
   }, [strip]);
 
-  const onScroll = () => {
-    if (!strip) return;
-    markEdges();
-    // Our own scrolling reports late, perhaps after a resize: not the user.
-    if (strip.scrollLeft === lastLeft.current) return;
-    lastLeft.current = strip.scrollLeft;
-    activeInView.current = !!active && isInside(active, strip);
-  };
-
-  return { ref: setStrip, onScroll, showActive };
+  return { ref: setStrip, onScroll: sync, showActive };
 }
 
 export function TabBar({
