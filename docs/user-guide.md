@@ -15,14 +15,16 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
 1. Install AgentPanel using the [platform instructions](../README.md#install). Install Git and
    any agent CLIs you want to use separately.
 2. Click **+ Add** in the sidebar and choose a local folder. Git repositories show their
-   worktrees; ordinary folders can also have terminals.
+   worktrees; ordinary folders can also have terminals. Adding a folder that is already in
+   your list expands it in the sidebar and tells you so.
 3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
    split button for a second pane. Agent quick-launch buttons run their configured command
    in a new terminal for the active worktree.
 4. For a separate task, expand the repository and choose **＋ new worktree**. Enter a branch
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with
-   slashes in the branch name replaced by hyphens.
+   slashes in the branch name replaced by hyphens. See
+   [Branch names and existing branches](#branch-names-and-existing-branches).
 5. Use **Diff review** to inspect changes and leave comments, **Notes** for task notes, and
    **Open in editor** for a local checkout. GitHub PR/CI information requires the `gh` CLI.
 
@@ -34,6 +36,19 @@ If saved text cannot be restored, the pane shows an error and **Retry**. Its sav
 stays untouched, and the shell does not start. Resolve the reported problem and retry, or
 turn off **Remember terminal scrollback between launches** in Settings, then retry to start
 without restoring that text.
+
+### Branch names and existing branches
+
+Spaces in a branch name become hyphens. As you type, the form shows the name it will use:
+`fix login page` is created as `fix-login-page`. Nothing else is changed for you; if Git
+does not allow the name, the form says why.
+
+If the branch already exists in a local repository, AgentPanel does not open it without
+asking. Choose **Open existing branch** to check it out in a new worktree with its own
+history. **based on** does not apply, and your remembered base branch stays the same. To
+start a new branch instead, edit the name. If Git cannot create the worktree for another
+reason, for example because the branch is already open in another worktree, Git's message is
+under **Details**.
 
 ## Set up persistent local terminals
 
@@ -175,7 +190,8 @@ program is on this computer.
    **Add remote repository**. Use an absolute Unix path, not `~`, an SSH URL, or a local path.
    The repository must already exist; this action does not clone it.
 4. The sidebar shows the repository with its machine name and discovers its existing linked
-   worktrees. Identical paths on different machines remain separate projects.
+   worktrees. Identical paths on different machines remain separate projects. Adding a
+   repository that is already in your list expands it and tells you so.
 5. Select a worktree to create a remote terminal. **+**, split, and agent quick-launch actions
    create programs on that same machine even if your default local runtime is Local PTY.
 
@@ -209,7 +225,8 @@ unavailable data rather than claiming that the checkout is clean.
 3. Check the displayed destination and machine, then click **Create**. For `/srv/myapp`, this
    example creates `/srv/myapp-worktrees/feature-search` and opens a remote terminal there.
 
-Existing branches and existing destination directories, including empty ones, are refused.
+Spaces in the name become hyphens, as for local repositories. Existing branches and existing
+destination directories, including empty ones, are refused; the reason is under **Details**.
 Names that flatten to the same directory also collide: `feature/search` and `feature-search`
 cannot use the same destination. Remote base selections are not remembered for next time.
 Use trusted repositories: Git hooks are disabled for these checkout operations, but configured

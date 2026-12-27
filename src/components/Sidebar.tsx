@@ -9,9 +9,19 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { sortWorktrees, aggregateAgentState, type AgentState } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
+import { normalizeBranchName } from "../lib/branchName";
+import { IS_WINDOWS } from "../lib/platform";
 import { repoRemovalCounts, repoRemovalRequest } from "../lib/repoRemoval";
 import logoIcon from "../../resources/AgentPanelIcon-NoText.png";
 import type { Repository, Worktree } from "../types";
+
+interface WorktreeFormError {
+  message: string;
+  /** raw git output, shown on request */
+  details?: string;
+  /** the name is taken by a branch that can be opened instead */
+  canOpenExisting?: boolean;
+}
 
 export function NewWorktreeForm({ repo }: { repo: Repository }) {
   const createWorktree = useStore((s) => s.createWorktree);
@@ -24,7 +34,7 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
   const [branches, setBranches] = useState<string[]>([]);
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<WorktreeFormError | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -35,7 +45,7 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
         if (!cancelled) setBranches(list);
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError({ message: "Couldn't load the list of branches.", details: String(e) });
       });
     return () => {
       cancelled = true;
@@ -54,22 +64,38 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
     );
   }
 
-  const safeBranch = branch.trim().replace(/[/\\:]/g, "-");
+  const { name, changed, error: nameError } = normalizeBranchName(branch);
+  const safeBranch = name.replace(/[/\\:]/g, "-");
   // Mirrors the Rust placement: a sibling "<repo>-worktrees/<branch>" directory.
   const pathPreview = repo.remote ? `${repo.path}-worktrees/${safeBranch || "<branch>"} · ${repo.remote.machine}`
-    : `${repo.name}-worktrees\\${safeBranch || "<branch>"}`;
+    : `${repo.name}-worktrees${IS_WINDOWS ? "\\" : "/"}${safeBranch || "<branch>"}`;
 
-  const submit = async () => {
-    const name = branch.trim();
-    if (!name) return;
+  const close = () => {
+    setOpen(false);
+    setError(null);
+  };
+
+  const submit = async (useExisting = false) => {
+    if (nameError) {
+      setError({ message: nameError });
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await createWorktree(repo.id, name, base || undefined);
+      if (useExisting) await createWorktree(repo.id, name, undefined, true);
+      else await createWorktree(repo.id, name, base || undefined);
       setBranch("");
-      setOpen(false);
+      close();
     } catch (e) {
-      setError(String(e));
+      setError(
+        e === "branch-exists"
+          ? {
+              message: `"${name}" already exists. Opening it keeps its own history, so "based on" won't apply.`,
+              canOpenExisting: true,
+            }
+          : { message: "Git couldn't create this worktree.", details: String(e) },
+      );
     } finally {
       setBusy(false);
     }
@@ -89,12 +115,16 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
         placeholder="new branch name"
         value={branch}
         disabled={busy}
-        onChange={(e) => setBranch(e.currentTarget.value)}
+        onChange={(e) => {
+          setBranch(e.currentTarget.value);
+          setError(null);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter") void submit();
-          if (e.key === "Escape") setOpen(false);
+          if (e.key === "Escape") close();
         }}
       />
+      {changed && !nameError && <div className="wt-name-hint">Will be created as {name}</div>}
       <label className="wt-base" title="The new branch starts from this branch. Choose a local branch to start from.">
         <span>based on</span>
         <select
@@ -120,11 +150,26 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
         <button className="add-btn" disabled={busy} onClick={() => void submit()}>
           {busy ? "…" : "Create"}
         </button>
-        <button className="icon-btn" disabled={busy} onClick={() => setOpen(false)}>
+        <button className="icon-btn" disabled={busy} onClick={close}>
           Cancel
         </button>
       </div>
-      {error && <div className="wt-error">{error}</div>}
+      {error && (
+        <>
+          <div className="wt-error" role="alert">{error.message}</div>
+          {error.details && (
+            <details className="wt-error-details">
+              <summary>Details</summary>
+              <pre>{error.details}</pre>
+            </details>
+          )}
+          {error.canOpenExisting && (
+            <button className="add-btn" disabled={busy} onClick={() => void submit(true)}>
+              Open existing branch
+            </button>
+          )}
+        </>
+      )}
     </div>
   );
 }

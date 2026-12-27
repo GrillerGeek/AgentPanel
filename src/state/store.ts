@@ -205,8 +205,10 @@ interface AppState {
   restoreSession: () => void;
   /** Create a worktree on new branch `branch`, started from `base` (a local
    *  branch). Passing `base` also saves it as the repo's default for next time;
-   *  omitting it uses the saved default (or HEAD when none is saved). */
-  createWorktree: (repoId: string, branch: string, base?: string) => Promise<void>;
+   *  omitting it uses the saved default (or HEAD when none is saved). In a local
+   *  repo, rejects with "branch-exists" if there is one, unless `useExisting` is
+   *  set: that opens the branch as it is and ignores `base`. */
+  createWorktree: (repoId: string, branch: string, base?: string, useExisting?: boolean) => Promise<void>;
   /** Local branch names of a repo, for the "based on" picker. */
   listBranches: (repoId: string) => Promise<string[]>;
   deleteWorktree: (repoId: string, worktreePath: string) => Promise<void>;
@@ -315,6 +317,18 @@ function newTab(worktreeId: string, cwd: string, title: string, initialCommand?:
   return { id: nextTabId(), worktreeId, cwd, title, panes: [newPane(initialCommand, remote)], agent, remote, ...(remote ? { repoId } : {}) };
 }
 
+/** List an added repository, expanded. The backend returns one it already had
+ *  without saying so, so say it here. */
+function showRepository(repo: Repository) {
+  const { repositories, expanded, pushToast } = useStore.getState();
+  const listed = repositories.find((r) => r.id === repo.id);
+  useStore.setState({
+    repositories: listed ? repositories : [...repositories, repo],
+    expanded: { ...expanded, [repo.id]: true },
+  });
+  if (listed) pushToast(`${listed.name} is already in your list.`, "info");
+}
+
 export const useStore = create<AppState>((set, get) => ({
   repositories: [],
   worktrees: {},
@@ -363,18 +377,13 @@ export const useStore = create<AppState>((set, get) => ({
       get().pushToast(`Couldn't add repository: ${err}`);
       return;
     }
-    set((s) =>
-      s.repositories.some((r) => r.id === repo.id)
-        ? s
-        : { repositories: [...s.repositories, repo], expanded: { ...s.expanded, [repo.id]: true } },
-    );
+    showRepository(repo);
     await get().loadWorktrees(repo.id);
   },
 
   addRemoteRepository: async (remote, path) => {
     const repo = await invoke<Repository>("add_remote_repository", { remote, path });
-    set((s) => ({ repositories: s.repositories.some((r) => r.id === repo.id) ? s.repositories : [...s.repositories, repo],
-      expanded: { ...s.expanded, [repo.id]: true } }));
+    showRepository(repo);
     await get().loadWorktrees(repo.id);
     await get().refreshStatuses();
   },
@@ -598,13 +607,15 @@ export const useStore = create<AppState>((set, get) => ({
     hydrated = true;
   },
 
-  createWorktree: async (repoId, branch, base) => {
+  createWorktree: async (repoId, branch, base, useExisting) => {
     const remote = !!get().repositories.find((r) => r.id === repoId)?.remote;
-    const list = await invoke<Worktree[]>(remote ? "remote_create_worktree" : "create_worktree", { repoId, branch, base });
+    const list = await (remote
+      ? invoke<Worktree[]>("remote_create_worktree", { repoId, branch, base })
+      : invoke<Worktree[]>("create_worktree", { repoId, branch, base, useExisting }));
     set((s) => ({
       worktrees: { ...s.worktrees, [repoId]: list },
       expanded: { ...s.expanded, [repoId]: true },
-      repositories: base && !remote
+      repositories: base && !remote && !useExisting
         ? s.repositories.map((r) => (r.id === repoId ? { ...r, defaultBranch: base } : r))
         : s.repositories,
     }));

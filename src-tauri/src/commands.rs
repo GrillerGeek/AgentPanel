@@ -223,19 +223,26 @@ pub fn list_branches(store: State<'_, AppStore>, repo_id: String) -> Result<Vec<
 /// remembered as the repo's default for next time. The worktree is placed in
 /// a sibling `<repo>-worktrees/<branch>` directory so it stays out of the
 /// main tree. Returns the refreshed worktree list.
+///
+/// An existing branch is refused with `git::BRANCH_EXISTS` unless `use_existing`
+/// is set, which opens it as it is and leaves the saved default branch alone.
+///
+/// Like `worktree_status`, this stays off the main thread: a checkout can be slow.
 #[tauri::command]
-pub fn create_worktree(
+pub async fn create_worktree(
     app: AppHandle,
     store: State<'_, AppStore>,
     repo_id: String,
     branch: String,
     base: Option<String>,
+    use_existing: Option<bool>,
 ) -> Result<Vec<Worktree>, String> {
+    let use_existing = use_existing.unwrap_or(false);
     let (repo_path, id, is_git) = repo_handle(&store, &repo_id)?;
     if !is_git {
         return Err("not a git repository".into());
     }
-    let branch = branch.trim();
+    let branch = branch.trim().to_string();
     if branch.is_empty() {
         return Err("branch name is required".into());
     }
@@ -254,16 +261,22 @@ pub fn create_worktree(
     let safe_branch = branch.replace(['/', '\\', ':'], "-");
     let wt_dir = parent.join(format!("{repo_name}-worktrees")).join(&safe_branch);
 
-    git::add_worktree(&repo_path, &wt_dir.to_string_lossy(), branch, base.as_deref())?;
+    let (start, repo_id) = (base.clone(), id.clone());
+    let worktrees = tauri::async_runtime::spawn_blocking(move || {
+        git::add_worktree(&repo_path, &wt_dir.to_string_lossy(), &branch, start.as_deref(), use_existing)?;
+        git::list_worktrees(&repo_path, &repo_id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
-    if base != saved {
+    if !use_existing && base != saved {
         let mut repos = store.repos.lock().map_err(|e| e.to_string())?;
         if let Some(repo) = repos.iter_mut().find(|r| r.id == id) {
             repo.default_branch = base;
         }
         store::save(&app, &repos)?;
     }
-    git::list_worktrees(&repo_path, &id)
+    Ok(worktrees)
 }
 
 /// Live status for a worktree path (branch/dirty/ahead/behind/last-commit),

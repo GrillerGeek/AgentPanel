@@ -5,7 +5,7 @@
 //! git versions — more reliable here than libgit2's partial worktree API.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use crate::model::{Worktree, WorktreeStatus};
 
@@ -19,14 +19,17 @@ fn configure_no_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn configure_no_window(_cmd: &mut Command) {}
 
-/// Run `git -C <repo> <args...>` and return stdout, or stderr as the error.
-fn run_git(repo: &str, args: &[&str]) -> Result<String, String> {
+/// Run `git -C <repo> <args...>` to completion, whatever its exit status.
+fn git_output(repo: &str, args: &[&str]) -> Result<Output, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(repo).args(args);
     configure_no_window(&mut cmd);
-    let output = cmd
-        .output()
-        .map_err(|e| format!("failed to run git (is it on PATH?): {e}"))?;
+    cmd.output().map_err(|e| format!("failed to run git (is it on PATH?): {e}"))
+}
+
+/// Run `git -C <repo> <args...>` and return stdout, or stderr as the error.
+fn run_git(repo: &str, args: &[&str]) -> Result<String, String> {
+    let output = git_output(repo, args)?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
@@ -96,27 +99,44 @@ pub fn list_worktrees(repo_path: &str, repo_id: &str) -> Result<Vec<Worktree>, S
     Ok(worktrees)
 }
 
-/// Create a new worktree on a new branch `branch` at `new_path`, started from
+/// Whether `branch` is a local branch. An error means git couldn't tell.
+fn branch_exists(repo_path: &str, branch: &str) -> Result<bool, String> {
+    let reference = format!("refs/heads/{branch}");
+    let output = git_output(repo_path, &["show-ref", "--verify", "--quiet", &reference])?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(String::from_utf8_lossy(&output.stderr).trim().to_string()),
+    }
+}
+
+/// `add_worktree`'s error when the branch exists and that wasn't asked for. The
+/// new-worktree form matches this exact text to offer opening the branch.
+pub const BRANCH_EXISTS: &str = "branch-exists";
+
+/// Create a new worktree at `new_path` on a new branch `branch`, started from
 /// `base` (a local branch name) or, when `None`, from the primary checkout's
-/// HEAD. If the branch already exists, check it out into the new worktree
-/// instead (its history is what it is; `base` is ignored).
+/// HEAD. With `use_existing`, check out the existing `branch` instead (its
+/// history is what it is; `base` is ignored).
 pub fn add_worktree(
     repo_path: &str,
     new_path: &str,
     branch: &str,
     base: Option<&str>,
+    use_existing: bool,
 ) -> Result<(), String> {
-    let mut args = vec!["worktree", "add", "-b", branch, new_path];
-    if let Some(b) = base {
-        args.push(b);
-    }
-    match run_git(repo_path, &args) {
-        Ok(_) => Ok(()),
-        Err(e) if e.contains("already exists") => {
-            run_git(repo_path, &["worktree", "add", new_path, branch]).map(|_| ())
+    let mut args = vec!["worktree", "add"];
+    match (branch_exists(repo_path, branch)?, use_existing) {
+        (true, false) => return Err(BRANCH_EXISTS.into()),
+        // Git would otherwise create it from a remote branch of the same name.
+        (false, true) => return Err(format!("There is no local branch named \"{branch}\".")),
+        (true, true) => args.extend(["--", new_path, branch]),
+        (false, false) => {
+            args.extend(["-b", branch, "--", new_path]);
+            args.extend(base);
         }
-        Err(e) => Err(e),
     }
+    run_git(repo_path, &args).map(|_| ())
 }
 
 /// Local branch names, sorted. Used to pick a base branch for new worktrees.
@@ -331,7 +351,7 @@ mod tests {
             let repo = base.join("repo");
             init_repo(&repo);
             let wt = base.join("wt");
-            add_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), "feature", None).unwrap();
+            add_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), "feature", None, false).unwrap();
             let file = if kind == "modified" || kind == "staged" { "README.md" } else { "precious.txt" };
             if kind == "ignored" {
                 fs::write(repo.join(".git/info/exclude"), "precious.txt\n").unwrap();
@@ -366,7 +386,7 @@ mod tests {
         let repo = base.join("repo");
         init_repo(&repo);
         let wt = base.join("wt");
-        add_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), "feature", None).unwrap();
+        add_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), "feature", None, false).unwrap();
         run_raw(&repo, &["worktree", "lock", &wt.to_string_lossy()]);
         assert!(remove_worktree(&repo.to_string_lossy(), &wt.to_string_lossy()).is_err());
         assert!(wt.join("README.md").exists());
@@ -387,7 +407,7 @@ mod tests {
 
         let wt_path = base.join("wt-feature");
         let wt_str = wt_path.to_string_lossy().to_string();
-        add_worktree(&repo_str, &wt_str, "feature", None).unwrap();
+        add_worktree(&repo_str, &wt_str, "feature", None, false).unwrap();
 
         let wts = list_worktrees(&repo_str, &repo_str).unwrap();
         assert_eq!(wts.len(), 2, "added worktree should appear");
@@ -446,7 +466,7 @@ mod base_branch_tests {
         assert_ne!(main_sha, other_sha);
 
         let wt = base.join("wt-feature");
-        add_worktree(&repo_str, &wt.to_string_lossy(), "feature", Some("main")).unwrap();
+        add_worktree(&repo_str, &wt.to_string_lossy(), "feature", Some("main"), false).unwrap();
 
         assert_eq!(git(&wt, &["rev-parse", "HEAD"]), main_sha, "must branch from main, not HEAD (other)");
         let _ = fs::remove_dir_all(&base);
@@ -459,9 +479,75 @@ mod base_branch_tests {
         let other_sha = git(&repo, &["rev-parse", "other"]);
 
         let wt = base.join("wt-feature");
-        add_worktree(&repo_str, &wt.to_string_lossy(), "feature", None).unwrap();
+        add_worktree(&repo_str, &wt.to_string_lossy(), "feature", None, false).unwrap();
 
         assert_eq!(git(&wt, &["rev-parse", "HEAD"]), other_sha);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn existing_branch_is_refused_unless_requested() {
+        let (base, repo) = repo_on_other("wtexisting");
+        let repo_str = repo.to_string_lossy().to_string();
+        let main_sha = git(&repo, &["rev-parse", "main"]);
+        let wt = base.join("wt-main");
+        let wt_str = wt.to_string_lossy().to_string();
+
+        assert_eq!(add_worktree(&repo_str, &wt_str, "main", Some("other"), false).unwrap_err(), "branch-exists");
+        assert!(!wt.exists());
+
+        // The base is ignored: the branch keeps its own history.
+        add_worktree(&repo_str, &wt_str, "main", Some("other"), true).unwrap();
+        assert_eq!(git(&wt, &["rev-parse", "HEAD"]), main_sha);
+        assert_eq!(git(&wt, &["symbolic-ref", "--short", "HEAD"]), "main");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_an_existing_branch_is_reported_as_one() {
+        let (base, repo) = repo_on_other("wtnotbranch");
+        let repo_str = repo.to_string_lossy().to_string();
+
+        // A folder in the way: git also says "already exists" here.
+        let taken = base.join("taken");
+        fs::create_dir_all(&taken).unwrap();
+        fs::write(taken.join("keep.txt"), "x").unwrap();
+        let err = add_worktree(&repo_str, &taken.to_string_lossy(), "feature", None, false).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+
+        // A tag of the same name is not a branch.
+        git(&repo, &["tag", "v1"]);
+        add_worktree(&repo_str, &base.join("wt-v1").to_string_lossy(), "v1", None, false).unwrap();
+
+        // Not a repository: the check itself fails, and says why.
+        let err = add_worktree(&taken.to_string_lossy(), &base.join("x").to_string_lossy(), "feature", None, false).unwrap_err();
+        assert!(err.contains("not a git repository"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn opening_a_missing_branch_does_not_create_one() {
+        let (base, repo) = repo_on_other("wtmissing");
+        let wt = base.join("wt");
+        // Without the check, git would create "gone" from the remote's branch.
+        git(&repo, &["remote", "add", "origin", "."]);
+        git(&repo, &["update-ref", "refs/remotes/origin/gone", "main"]);
+        add_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), "gone", None, true).unwrap_err();
+        assert!(!wt.exists());
+        assert_eq!(list_branches(&repo.to_string_lossy()).unwrap(), vec!["main", "other"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn branch_name_is_never_read_as_an_option() {
+        let (base, repo) = repo_on_other("wtdash");
+        let wt = base.join("wt");
+        for branch in ["--detach", "-f", "-"] {
+            for use_existing in [false, true] {
+                assert!(add_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), branch, None, use_existing).is_err());
+                assert!(!wt.exists(), "{branch}");
+            }
+        }
         let _ = fs::remove_dir_all(&base);
     }
 

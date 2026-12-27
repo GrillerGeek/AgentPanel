@@ -42,6 +42,15 @@ describe("createWorktree with a base branch", () => {
     expect(useStore.getState().repositories[0].defaultBranch).toBe("main");
   });
 
+  it("opens an existing branch without changing the saved default", async () => {
+    useStore.setState({ repositories: [{ ...repo, defaultBranch: "main" }] });
+    vi.mocked(invoke).mockResolvedValue([wt("feat")]);
+    await useStore.getState().createWorktree(repo.id, "feat", "develop", true);
+    expect(invoke).toHaveBeenCalledWith("create_worktree", { repoId: repo.id, branch: "feat", base: "develop", useExisting: true });
+    expect(useStore.getState().repositories[0].defaultBranch).toBe("main");
+    expect(useStore.getState().terminals.map((t) => t.worktreeId)).toEqual([wt("feat").id]);
+  });
+
   it("does not change the default when creation fails", async () => {
     vi.mocked(invoke).mockRejectedValue("boom");
     await expect(useStore.getState().createWorktree(repo.id, "feat", "develop")).rejects.toBe("boom");
