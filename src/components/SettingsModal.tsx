@@ -9,6 +9,7 @@ import { getTelemetryConsent, setTelemetryConsent } from "../lib/telemetry";
 import { SCHEMES } from "../themes/schemes";
 import type { ShellInfo } from "../types";
 import { HerdrExecutableField } from "./HerdrExecutableField";
+import { NumberField } from "./NumberField";
 
 const CUSTOM = "__custom__";
 /** Empty shell = let the backend pick the platform default (PowerShell on
@@ -317,21 +318,14 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           </small>
         </label>
 
-        <label className="settings-field">
-          <span>Font size</span>
-          <input
-            className="settings-input"
-            type="number"
-            min={8}
-            max={32}
-            value={settings.fontSize}
-            onChange={(e) => {
-              const n = Number(e.currentTarget.value);
-              if (Number.isFinite(n) && n >= 8 && n <= 32) updateSettings({ fontSize: n });
-            }}
-          />
-          <small>Terminal text size, 8–32 px. Applies instantly.</small>
-        </label>
+        <NumberField
+          label="Font size"
+          value={settings.fontSize}
+          min={8}
+          max={32}
+          hint="Terminal text size, 8–32 px. Applies instantly."
+          onCommit={(fontSize) => updateSettings({ fontSize })}
+        />
 
         <label className="settings-field">
           <span>Agent commands</span>
