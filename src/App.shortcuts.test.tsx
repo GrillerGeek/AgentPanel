@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { useStore } from "./state/store";
-import { forgetPane, noteRuntimeState } from "./state/agentRuntime";
+import { forgetPane, noteProgramReport, noteRuntimeState } from "./state/agentRuntime";
 
 // Pin the platform so the shortcuts are the same on every machine that runs this.
 vi.mock("./lib/platform", () => ({ IS_MAC: false }));
@@ -50,6 +50,15 @@ it("marks what finished in the active tab as seen when the window gets focus", (
   act(() => useStore.setState({ unseenFinished: { p1: true, p2: true } }));
   fireEvent.focus(window);
   expect(s().unseenFinished).toEqual({});
+});
+
+it("knows at once when the window loses focus", () => {
+  useStore.setState({ unseenFinished: {}, settings: { ...s().settings, notifications: false } });
+  fireEvent.focus(window);
+  fireEvent.blur(window);
+  noteProgramReport("p1", { state: "done" });
+  fireEvent.blur(window);
+  expect(s().unseenFinished).toEqual({ p1: true });
 });
 
 describe("window layout", () => {

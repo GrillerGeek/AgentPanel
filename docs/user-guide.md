@@ -62,7 +62,8 @@ shows the same for that tab; point at it for the words. A ring means **Finished*
 tab, or returning to the window while the tab is open, clears it, and so does new work there.
 
 AgentPanel also shows an alert when an agent finishes, needs your input or exits, unless you are
-looking at its tab in a window that has focus. Each alert names the agent and where it runs, and
+looking at its tab in a window that has focus. Nor do you get one for a finish you just watched
+before leaving. Each alert names the agent and where it runs, and
 also comes from your system if you allow that. Click the one in AgentPanel to go to the terminal.
 **Agent notifications** in Settings turns alerts off; **Finished** still shows.
 
@@ -70,14 +71,15 @@ Some agents, such as Claude Code, tell the terminal what they are doing. In a Lo
 AgentPanel shows what they report, however you started them, until they quit. If an agent reports
 that it is working but prints nothing for a minute, AgentPanel stops relying on that report.
 
-For other agents AgentPanel goes by what they print. One counts as finished when it has printed
-for about 2 seconds after you pressed Enter and then stays silent for about 4, so a long silent
-step can look finished, and an answer shorter than that can be missed. It knows one is there
-when you start it with its button or type one of the agent commands from Settings, but not when
-you use shell history, Tab completion or an alias. If you quit such an agent but keep its shell
-open, the terminal still counts as an agent's until the shell ends. The same is true of any
-agent that is killed instead of quitting; one killed while it waits for you keeps showing
-**Needs your input**. Other programs, such as a build, show **Idle** even while they print.
+For other agents AgentPanel goes by what they print. One counts as finished when, after you
+pressed Enter or answered a question, it has printed for about 2 seconds without a break and
+then stays silent for about 4, so a long silent step can look finished, and an answer shorter
+than that can be missed. It knows one is there when you start it with its button or type one of
+the agent commands from Settings, but not when you use shell history, Tab completion or an
+alias. If you quit such an agent but keep its shell open, the terminal still counts as an
+agent's until the shell ends. The same is true of any agent that is killed instead of quitting;
+one killed while it waits for you keeps showing **Needs your input**. Other programs, such as a
+build, show **Idle** even while they print.
 
 **Repositories** lists each repository with its worktrees. **primary** marks the repository's own
 folder. ↑ and ↓ count commits ahead of and behind upstream, ● counts changed files, and #

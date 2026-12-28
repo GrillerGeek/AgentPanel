@@ -143,7 +143,7 @@ describe("TerminalPane renderer boundary", () => {
     render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
     const { status } = mocks.open.mock.calls[0][0];
     status("working"); expect(snapshotStates(Date.now()).pane).toBe("running");
-    status("done"); expect(snapshotStates(Date.now()).pane).toBe("idle"); expect(takeReportedDone("pane")).toBe(true);
+    status("done"); expect(snapshotStates(Date.now()).pane).toBe("idle"); expect(takeReportedDone("pane")).toBeDefined();
   });
   it("forgets the agent when a local terminal starts a new shell", async () => {
     const view = render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
@@ -175,7 +175,7 @@ describe("TerminalPane renderer boundary", () => {
     expect(snapshotStates(Date.now()).pane).toBe("awaiting"); expect(agentName("pane")).toBe("demo");
     mocks.report("state=working:id=t1"); mocks.report("state=nonsense");
     expect(snapshotStates(Date.now()).pane).toBe("awaiting");
-    mocks.report("state=done"); expect(takeReportedDone("pane")).toBe(true);
+    mocks.report("state=done"); expect(takeReportedDone("pane")).toBeDefined();
     mocks.report("state=clear"); expect(isAgentPane("pane")).toBe(false);
     expect(session.write).not.toHaveBeenCalled();
   });

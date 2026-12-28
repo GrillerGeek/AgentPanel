@@ -1,5 +1,5 @@
 import type { ProgramReport } from "../lib/programStatus";
-import { detectAgentState, reportIsStale, type AgentState, type PaneRuntime } from "./activity";
+import { detectAgentState, questionOnScreen, reportIsStale, type AgentState, type Finish, type PaneRuntime } from "./activity";
 
 /**
  * Per-pane PTY runtime (last-output time + recent output tail + exit), kept in a
@@ -9,6 +9,9 @@ import { detectAgentState, reportIsStale, type AgentState, type PaneRuntime } fr
  * re-renders happen at most once per second.
  */
 const runtime = new Map<string, PaneRuntime>();
+
+/** The panes the user can see (see `setPanesInView`). */
+let inView: ReadonlySet<string> = new Set();
 
 const TAIL_MAX = 2048;
 const LINE_MAX = 200;
@@ -66,26 +69,56 @@ export function exitedAgent(paneId: string): { name?: string } | undefined {
   return runtime.get(paneId)?.exitedAgent;
 }
 
-/** When something was last typed, pasted or clicked in the pane. */
-export function lastInputAt(paneId: string): number | undefined {
-  return runtime.get(paneId)?.inputAt;
-}
-
-/** Whether the pane's latest output only answers a key or the mouse. What follows
- *  an Enter is the agent's own work. */
-export function isTypingEcho(paneId: string): boolean {
+/** Whether the state shown is what the agent, or Herdr for it, says now. */
+export function stateIsReported(paneId: string, now: number): boolean {
   const r = runtime.get(paneId);
-  if (r?.inputAt === undefined || r.inputAt === r.submittedAt) return false;
-  const delay = r.lastOutputAt - r.inputAt;
-  return delay >= 0 && delay < ECHO_MS;
+  return !!(r?.externalState || (r?.reported && !reportIsStale(r, now)));
 }
 
-/** When Enter was last pressed in the pane's agent. */
+/** When Enter was last pressed or a question was last answered in the pane. */
+export function sentAt(paneId: string): number | undefined {
+  return runtime.get(paneId)?.sentAt;
+}
+
+/** What the pane's latest output merely reacts to, if anything: a key or the
+ *  mouse, or a change of focus. What follows an Enter or an answer is the agent's
+ *  own work. */
+export function echoOf(paneId: string): "typing" | "focus" | undefined {
+  const r = runtime.get(paneId);
+  if (!r) return undefined;
+  const follows = (at?: number) => at !== undefined && r.lastOutputAt >= at && r.lastOutputAt - at < ECHO_MS;
+  if (r.inputAt !== r.sentAt && follows(r.inputAt)) return "typing";
+  return follows(r.focusAt) ? "focus" : undefined;
+}
+
+/** Say which panes the user can see from now on. Call it as soon as that changes,
+ *  so that a finish is known to be seen by whoever leaves right after it. */
+export function setPanesInView(paneIds: ReadonlySet<string>): void {
+  inView = paneIds;
+  for (const paneId of paneIds) {
+    const r = runtime.get(paneId);
+    if (!r) continue;
+    r.outputSeen = true;
+    if (r.reportedDone) r.reportedDone.seen = true;
+  }
+}
+
+/** Whether the user has seen the latest output of the pane's agent. */
+export function outputSeen(paneId: string): boolean {
+  return runtime.get(paneId)?.outputSeen ?? false;
+}
+
+/** When a prompt, or an answer after the first prompt, was last sent to the pane's
+ *  agent. */
 export function submittedAt(paneId: string): number | undefined {
   return runtime.get(paneId)?.submittedAt;
 }
 
-const FOCUS_REPORT = /^\x1b\[[IO]$/;
+const FOCUS_REPORT = /\x1b\[[IO]/;
+// What xterm sends without the user doing anything: focus, cursor position, device
+// attributes and status, window size, modes, keyboard flags, colours and version.
+const AUTOMATIC =
+  /\x1b\[(?:[IO]|[?>]?[\d;]*[Rcnt]|\?[\d;]*u|\??[\d;]*\$y)|\x1b[\]P][\s\S]*?(?:\x07|\x1b\\)/g;
 const PASTE = /\x1b\[200~([\s\S]*?)\x1b\[201~/g;
 
 // Everything else xterm sends that starts with Escape: mouse reports in the old
@@ -97,10 +130,21 @@ const ESCAPES =
 /** The first word of a command line, without its folder. */
 const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/).pop() ?? "";
 
+// All that is typed to answer a question, as opposed to a prompt.
+const SHORT_ANSWER = /^\s*(y(es)?|no?|\d+)?\s*$/i;
+
+/** Whether a key answers the question in `text` by itself, without Enter. */
+const answersAtOnce = (key: string, text: string) =>
+  /\d/.test(key) || (/[yn]/i.test(key) && /\d\.\s/.test(text)) || (key >= " " && /press\s+any\s+key/i.test(text));
+
 /**
  * Follow what is typed into a pane, to notice an agent being started by name and
  * to record when something is sent to a running one. `data` is what xterm sends,
  * which includes its own replies to the program; those are ignored.
+ *
+ * Answering an agent's question drops the output so far, so that the question is
+ * not found again. It counts as sending something, except before the first prompt:
+ * what follows a question at startup is no work.
  *
  * Known limits: only typed and pasted text is seen. A command recalled from
  * history with the arrow keys, completed with Tab, or run through an alias does
@@ -112,7 +156,8 @@ const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/)
 export function noteInput(paneId: string, data: string, agentCommands: string[], now: number): void {
   const r = entry(paneId);
   if (r.exited) return;
-  if (!FOCUS_REPORT.test(data)) r.inputAt = now;
+  if (FOCUS_REPORT.test(data)) r.focusAt = now;
+  if (data.replace(AUTOMATIC, "")) r.inputAt = now;
   // A line break inside a bracketed paste is text; it doesn't submit the line.
   // Alt+Backspace deletes a word, as Ctrl+W does.
   const typed = data
@@ -120,9 +165,24 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
     .replace(/\x1b[\x7f\b]/g, "\x17")
     .replace(ESCAPES, "");
   let line = r.line ?? "";
+  let question = r.agent ? questionOnScreen(r.tail) : null;
+  const send = (prompt: boolean) => {
+    if (prompt || r.submittedAt !== undefined) r.submittedAt = now;
+    r.sentAt = now;
+    r.composing = false;
+    if (question !== null) r.tail = "";
+    question = null;
+  };
+  if (question !== null && (data === "\x1b" || data === "\x03")) r.composing = true;
   for (const ch of typed) {
+    if (question !== null && !r.composing && data.length === 1 && answersAtOnce(ch, question)) {
+      send(false);
+      r.answered = true;
+      line = "";
+      continue;
+    }
     if (ch === "\r") {
-      if (r.agent) r.submittedAt = now;
+      if (r.agent) send(!((question !== null || r.answered) && SHORT_ANSWER.test(line)));
       else {
         const name = programName(line);
         const command = name && agentCommands.find((c) => programName(c) === name);
@@ -133,6 +193,8 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
     else if (ch === "\x17") line = line.replace(/\S+\s*$/, ""); // Ctrl+W
     else if (ch === "\x7f" || ch === "\b") line = line.slice(0, -1);
     else if (ch >= " " && line.length < LINE_MAX) line += ch;
+    if (question !== null && ch >= " ") r.composing = true;
+    r.answered = false;
   }
   r.line = line;
 }
@@ -152,17 +214,20 @@ export function reportedState(state: string | null): AgentState {
   }
 }
 
+const finishNow = (paneId: string): Finish => ({ name: agentName(paneId), seen: inView.has(paneId) });
+
 /** Follow what Herdr says about a pane's agent. Each change to "done" is a finish;
  *  the state at the first attachment is not a change. */
 export function noteHerdrState(paneId: string, state: string | null): void {
   const r = entry(paneId);
-  if (state === "done") r.reportedDone ||= r.herdrState !== undefined && r.herdrState !== "done";
-  else if (state !== "idle") r.reportedDone = false;
+  if (state === "done") {
+    if (r.herdrState !== undefined && r.herdrState !== "done") r.reportedDone = finishNow(paneId);
+  } else if (state !== "idle") r.reportedDone = undefined;
   r.herdrState = state;
   r.externalState = reportedState(state);
 }
 
-/** Whatever agent the pane had is gone. */
+/** Whatever agent the pane had is gone, but not a finish it just reported. */
 function forgetAgent(r: PaneRuntime): void {
   r.agent = false;
   r.command = undefined;
@@ -171,7 +236,6 @@ function forgetAgent(r: PaneRuntime): void {
   r.line = undefined;
   r.reports = undefined;
   r.reported = undefined;
-  r.reportedDone = undefined;
 }
 
 /**
@@ -189,20 +253,21 @@ export function noteProgramReport(paneId: string, { state, app }: ProgramReport)
   }
   const done = state === "done";
   // Sending "done" again is not another finish, and going idle does not undo one.
-  if (done) r.reportedDone ||= !r.reported?.done;
-  else if (state !== "idle") r.reportedDone = false;
+  const again = r.reported?.done;
   r.reported = { state: reportedState(state), done };
   r.reports = true;
   r.agent = true;
   if (app) r.reportedName = app;
+  if (done && !again) r.reportedDone = finishNow(paneId);
+  else if (!done && state !== "idle") r.reportedDone = undefined;
 }
 
-/** Whether the pane's agent has reported being done since this was last asked. */
-export function takeReportedDone(paneId: string): boolean {
+/** The finish that the pane's agent has reported since this was last asked. */
+export function takeReportedDone(paneId: string): Finish | undefined {
   const r = runtime.get(paneId);
-  if (!r?.reportedDone) return false;
-  r.reportedDone = false;
-  return true;
+  const finish = r?.reportedDone;
+  if (r) r.reportedDone = undefined;
+  return finish;
 }
 
 /** Record an output chunk for a pane (cheap; no re-render). Call it before the
@@ -214,6 +279,7 @@ export function noteOutput(paneId: string, text: string): void {
   r.tail = (r.tail + text).slice(-TAIL_MAX);
   r.exited = false;
   r.code = undefined;
+  if (!echoOf(paneId)) r.outputSeen = inView.has(paneId);
 }
 
 /** Mark a pane's child as exited (from the Rust `pty-exit` event). Whatever agent
@@ -223,6 +289,8 @@ export function noteExit(paneId: string, code?: number): void {
   if (!r.exited) {
     const ranAgent = r.agent || reportedState(r.herdrState ?? null) !== "unknown";
     r.exitedAgent = ranAgent ? { name: agentName(paneId) } : undefined;
+    // The exit says it all.
+    if (ranAgent) r.reportedDone = undefined;
   }
   r.exited = true;
   r.code = code;

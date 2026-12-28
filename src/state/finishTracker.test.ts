@@ -32,6 +32,13 @@ it("counts a short answer, but not one repaint", () => {
 it("does not add up repaints with a long silence between them", () =>
   expect(play([[1000, "running"], [2000, "idle"], [6000, "idle"], [7000, "running"], [8000, "idle"], [12000, "idle"]], 900)).toEqual([]));
 
+it("does not add up separate repaints", () =>
+  expect(play([[1000, "running"], [2000, "running"], [3000, "idle"], [4000, "running"], [5000, "running"], [6000, "idle"], [10000, "idle"], [11000, "idle"]], 900))
+    .toEqual([]));
+
+it("counts a short answer when the samples come a little early", () =>
+  expect(play([[1000, "running"], [1990, "running"], [2985, "running"], [3990, "idle"], [7990, "idle"]], 900)).toEqual([7990]));
+
 it("waits through a short pause in the work", () =>
   expect(play([[1000, "running"], [4000, "running"], [5000, "idle"], [8000, "idle"], [8500, "running"], [9000, "idle"], [12999, "idle"], [13000, "idle"]], 900))
     .toEqual([13000]));

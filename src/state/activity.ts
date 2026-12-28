@@ -60,6 +60,12 @@ const AWAITING_PATTERNS: RegExp[] = [
   /\b1\.\s*yes\b/i,
 ];
 
+/** An agent's finish: what to call the agent, and whether the user saw it. */
+export interface Finish {
+  name?: string;
+  seen: boolean;
+}
+
 export interface PaneRuntime {
   /** An agent was started here (see `markAgentPane`). */
   agent: boolean;
@@ -67,10 +73,18 @@ export interface PaneRuntime {
   command?: string;
   /** What the agent calls itself in its reports. */
   reportedName?: string;
-  /** When Enter was last pressed in the agent. */
+  /** When a prompt, or an answer after the first prompt, was last sent to the agent. */
   submittedAt?: number;
-  /** When something was last typed, pasted or clicked. */
+  /** When Enter was last pressed or a question was last answered. */
+  sentAt?: number;
+  /** When a key or the mouse was last used. */
   inputAt?: number;
+  /** When the terminal last told the program that it gained or lost focus. */
+  focusAt?: number;
+  /** A key just answered a question, so an Enter right after it is no prompt. */
+  answered?: boolean;
+  /** Text was typed at a question, or Escape pressed, so a key is no answer. */
+  composing?: boolean;
   /** What has been typed since the last Enter. */
   line?: string;
   /** What Herdr says, or that the connection is lost. */
@@ -83,8 +97,10 @@ export interface PaneRuntime {
   /** What the program in a local pane last said about itself. */
   reported?: { state: AgentState; done: boolean };
   /** It reported being done, and nobody has asked yet (see `takeReportedDone`). */
-  reportedDone?: boolean;
+  reportedDone?: Finish;
   lastOutputAt: number;
+  /** The user has seen the agent's latest output. */
+  outputSeen?: boolean;
   tail: string;
   exited: boolean;
   /** The agent that was running when the pane exited. */
@@ -96,17 +112,21 @@ export function reportIsStale(r: PaneRuntime, now: number): boolean {
   return r.reported?.state === "running" && now - r.lastOutputAt >= REPORT_STALE_MS;
 }
 
+/** The recent text if it holds a question, or null. Agent permission prompts are
+ *  multi-line boxes where the question sits several lines above the menu, so this
+ *  searches more than one line. */
+export function questionOnScreen(tail: string): string | null {
+  const text = tail.replace(ANSI, "").split(/\r?\n/).slice(-14).join("\n");
+  return AWAITING_PATTERNS.some((re) => re.test(text)) ? text : null;
+}
+
 /** Derive an agent's state from its runtime snapshot at time `now`. */
 export function detectAgentState(r: PaneRuntime, now: number): AgentState {
   if (r.exited) return "exited";
   if (r.externalState) return r.externalState;
   if (r.reported && !reportIsStale(r, now)) return r.reported.state;
   const quietMs = now - r.lastOutputAt;
-  // Search a wider window than a single prompt line: agent permission prompts are
-  // multi-line boxes where the question sits several lines above the menu.
-  const tail = r.tail.replace(ANSI, "");
-  const window = tail.split(/\r?\n/).slice(-14).join("\n");
-  const promptDetected = AWAITING_PATTERNS.some((re) => re.test(window));
+  const promptDetected = questionOnScreen(r.tail) !== null;
   // A detected prompt that has briefly settled = awaiting (even if still < the
   // running window, since the agent may repaint the prompt periodically).
   if (promptDetected && quietMs >= SETTLE_MS) return "awaiting";

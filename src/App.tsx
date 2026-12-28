@@ -189,15 +189,18 @@ function App() {
   }, []);
 
   // Follow the agents once a second. Runs even while hidden, so a background agent
-  // finishing or needing input is still noticed. On focus too, since that is when
-  // the active tab is seen.
+  // finishing or needing input is still noticed. Also when the window gains or
+  // loses focus, since that decides what the user can see.
   useEffect(() => {
     const t = setInterval(() => tickAgents(Date.now(), document.hasFocus()), 1000);
     const onFocus = () => tickAgents(Date.now(), true);
+    const onBlur = () => tickAgents(Date.now(), false);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
     return () => {
       clearInterval(t);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 

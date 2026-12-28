@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  agentCommand, agentName, exitedAgent, forgetPane, isAgentPane, isPaneBusy, markAgentPane, noteExit, noteHerdrState, noteInput,
+  agentCommand, agentName, echoOf, exitedAgent, forgetPane, isAgentPane, isPaneBusy, markAgentPane, noteExit, noteHerdrState, noteInput,
   noteOutput, noteProgramReport, noteReconnect, noteRuntimeState, snapshotStates, submittedAt, takeReportedDone,
 } from "./agentRuntime";
 
@@ -160,6 +160,44 @@ describe("noteInput", () => {
     expect(submittedAt("p1")).toBe(3000);
   });
 
+  it.each([
+    ["focus", "\x1b[O"], ["the mouse", "\x1b[<35;12;7M"], ["the mouse in the old format", "\x1b[M 1!"],
+    ["a cursor position", "\x1b[12;40R"], ["a colour", "\x1b]11;rgb:1a1a/1b1b/2626\x07"],
+    ["device attributes", "\x1b[?1;2c"], ["arrow keys", "\x1b[A\x1bOB"], ["Escape", "\x1b"],
+    ["a letter that is not sent", "y"],
+  ])("leaves a question waiting after %s", (_, data) => {
+    markAgentPane("p1", "claude");
+    noteOutput("p1", "Continue? (y/n)");
+    type("p1", data);
+    expect(stateOf("p1", NOW + 5000)).toBe("awaiting");
+  });
+
+  it.each([
+    ["Enter", "Continue? (y/n)", ["y", "\r"]], ["Enter on a menu", "❯ 1. Yes", ["\x1b[B", "\r"]],
+    ["a digit", "❯ 1. Yes", ["2"]], ["a menu's letter", "❯ 1. Yes (y)", ["y"]],
+    ["any key", "Press any key", [" "]],
+  ])("takes %s as the answer to a question, until another is printed", (_, question, keys) => {
+    markAgentPane("p1", "claude");
+    type("p1", "unsent");
+    noteOutput("p1", question);
+    type("p1", ...keys);
+    noteOutput("p1", "ok");
+    expect(stateOf("p1", NOW + 5000)).toBe("idle");
+    noteOutput("p1", question);
+    expect(stateOf("p1", NOW + 5000)).toBe("awaiting");
+  });
+
+  it.each([
+    ["\x1b[12;40R", false], ["\x1b]10;rgb:c0c0/caca/f5f5\x1b\\", false], ["\x1b[?1;2c\x1b[>0;276;0c", false],
+    ["\x1b[?2026;2$y", false], ["\x1bP>|xterm.js(6.0.0)\x1b\\", false], ["\x1b[?1u", false],
+    ["x", true], ["\x1b[A", true], ["\x1b[<35;12;7M", true], ["\x1b[97;5u", true],
+  ])("output after %j is an echo: %s", (data, echo) => {
+    markAgentPane("p1", "claude");
+    type("p1", data);
+    noteOutput("p1", "x");
+    expect(echoOf("p1")).toBe(echo ? "typing" : undefined);
+  });
+
   it("notes nothing for Enter in a plain shell", () => {
     type("p1", "ls\r");
     expect(submittedAt("p1")).toBeUndefined();
@@ -211,16 +249,16 @@ describe("noteHerdrState", () => {
     noteHerdrState("p1", "done");
     expect(stateOf("p1")).toBe("idle");
     noteHerdrState("p1", "idle");
-    expect(takeReportedDone("p1")).toBe(true);
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeDefined();
+    expect(takeReportedDone("p1")).toBeUndefined();
     noteHerdrState("p1", "working");
     noteHerdrState("p1", "idle");
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
   });
 
   it("does not count an agent that was already done when the terminal was attached", () => {
     noteHerdrState("p1", "done");
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
   });
 
   it("compares with the state from before a reconnect", () => {
@@ -229,7 +267,7 @@ describe("noteHerdrState", () => {
       noteReconnect("p1");
       noteRuntimeState("p1", "unknown");
       noteHerdrState("p1", state);
-      return takeReportedDone("p1");
+      return !!takeReportedDone("p1");
     };
     noteHerdrState("p1", "working");
     expect(reconnect("done")).toBe(true);
@@ -299,24 +337,24 @@ describe("noteProgramReport", () => {
   });
 
   it("hands over each finish once", () => {
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
     noteProgramReport("p1", { state: "working" });
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
     noteProgramReport("p1", { state: "done" });
     noteProgramReport("p1", { state: "idle" });
-    expect(takeReportedDone("p1")).toBe(true);
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeDefined();
+    expect(takeReportedDone("p1")).toBeUndefined();
     noteProgramReport("p1", { state: "working" });
     noteProgramReport("p1", { state: "done" });
-    expect(takeReportedDone("p1")).toBe(true);
+    expect(takeReportedDone("p1")).toBeDefined();
     noteProgramReport("p1", { state: "done" }); // the same finish, sent again
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
   });
 
-  it.each(["working", "blocked", "error", "clear"] as const)("drops an unread finish on %s", (state) => {
+  it.each(["working", "blocked", "error"] as const)("drops an unread finish on %s", (state) => {
     noteProgramReport("p1", { state: "done" });
     noteProgramReport("p1", { state });
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
   });
 
   it("makes the pane a plain shell again on clear", () => {
@@ -344,7 +382,7 @@ describe("noteProgramReport", () => {
     noteOutput("p1", "$ ");
     expect(stateOf("p1", NOW + 70_000)).toBe("running");
     expect(stateOf("p1", NOW + 72_000)).toBe("idle");
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
     noteProgramReport("p1", { state: "working" });
     expect(stateOf("p1", NOW + 72_000)).toBe("running");
   });
@@ -363,7 +401,7 @@ describe("noteProgramReport", () => {
     noteProgramReport("p1", { state: "working" });
     expect(stateOf("p1")).toBe("exited");
     expect(isAgentPane("p1")).toBe(false);
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
   });
 
   it("leaves what Herdr reports alone, with no time limit and no finish", () => {
@@ -371,6 +409,6 @@ describe("noteProgramReport", () => {
     noteRuntimeState("p1", "running");
     expect(stateOf("p1", NOW + 600_000)).toBe("running");
     noteRuntimeState("p1", "idle");
-    expect(takeReportedDone("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
   });
 });

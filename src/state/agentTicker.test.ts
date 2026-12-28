@@ -88,6 +88,42 @@ describe("an agent that reports its status", () => {
     expect(alerts()).toEqual([]);
   });
 
+  it("says nothing when the user saw it report done and left within the second", () => {
+    useStore.setState({ activeTabId: "t1" });
+    pass(1);
+    noteProgramReport("p1", { state: "done" });
+    s().setActiveTab("t2");
+    pass(3);
+    expect(alerts()).toEqual([]);
+    expect(unseen()).toEqual([]);
+    noteProgramReport("p1", { state: "working" });
+    noteProgramReport("p1", { state: "done" });
+    pass(1);
+    expect(unseen()).toEqual(["p1"]);
+  });
+
+  it("is still finished, by name, when it quits right after", () => {
+    noteProgramReport("p1", { state: "done", app: "demo" });
+    noteProgramReport("p1", { state: "clear" });
+    noteProgramReport("p2", { state: "done", app: "demo" });
+    noteProgramReport("p2", { state: "clear" });
+    noteExit("p2", 0); // its shell too
+    pass(2);
+    expect(alerts()).toEqual(Array(2).fill("demo finished in shop-api / main"));
+  });
+
+  it("alerts once for a redrawn question after its report went stale", () => {
+    noteOutput("p1", "x");
+    noteProgramReport("p1", { state: "working", app: "claude" });
+    pass(62);
+    for (let i = 0; i < 3; i++) {
+      noteOutput("p1", "Do you want to proceed?");
+      tickAgents(Date.now(), true);
+      pass(1);
+    }
+    expect(alerts()).toEqual(["claude needs your input in shop-api / main"]);
+  });
+
   it("asks again each time it reports a new question", () => {
     for (const state of ["blocked", "working", "blocked"] as const) {
       noteProgramReport("p1", { state, app: "claude" });
@@ -130,10 +166,72 @@ describe("an agent that does not report", () => {
     pass(5);
     expect(alerts()).toEqual(["claude needs your input in shop-api / main"]);
     type("p1", "1");
-    noteOutput("p1", "y".repeat(2048));
     pass(4, prints("p1"));
     pass(6);
     expect(alerts()).toEqual(["claude needs your input in shop-api / main", "claude finished in shop-api / main"]);
+  });
+
+  it.each([["a digit", ["1"]], ["y and Enter", ["y", "\r"]]])(
+    "does not take a question answered with %s for a new one when the work pauses", (_, keys) => {
+      turn("p1"); // this finish uses up the Enter
+      noteOutput("p1", "Do you want to proceed? (y/n)");
+      pass(2);
+      keys.forEach((key) => type("p1", key));
+      noteOutput("p1", "ok");
+      pass(3);
+      expect(s().agentStatus.p1).toBe("idle");
+      pass(3, prints("p1"));
+      pass(6);
+      expect(alerts()).toEqual(["claude finished", "claude needs your input", "claude finished"].map((a) => `${a} in shop-api / main`));
+    });
+
+  it("does not finish after a menu that came before the first prompt", () => {
+    for (const keys of [["1"], ["1", "\r"], ["\r"], ["y", "\r"]]) {
+      noteOutput("p1", "Do you want to trust this folder?\r\n❯ 1. Yes");
+      pass(2);
+      keys.forEach((key) => type("p1", key));
+      pass(4, prints("p1"));
+      pass(6);
+    }
+    expect(alerts()).not.toContain("claude finished in shop-api / main");
+    turn("p1");
+    expect(alerts()).toContain("claude finished in shop-api / main");
+  });
+
+  it("is not finished by Escape at a question, nor by a prompt typed after it", () => {
+    turn("p1");
+    noteOutput("p1", "Do you want to proceed?");
+    pass(2);
+    type("p1", "\x1b");
+    pass(4, prints("p1"));
+    type("p1", "1");
+    pass(4, prints("p1"));
+    pass(6);
+    expect(alerts().filter((a) => a.includes("finished"))).toHaveLength(1);
+  });
+
+  it.each([
+    ["tab", true, () => s().setActiveTab("t2")], ["window", false, () => tickAgents(Date.now(), false)],
+  ] as const)("says nothing after the user watched it stop and left the %s", (_, focused, leave) => {
+    useStore.setState({ activeTabId: "t1" });
+    type("p1", "\r");
+    pass(3, prints("p1"));
+    leave();
+    type("p1", "\x1b[O"); // the agent hears of it, and repaints
+    noteOutput("p1", "x");
+    pass(8, { focused });
+    expect(alerts()).toEqual([]);
+    expect(unseen()).toEqual([]);
+  });
+
+  it("alerts when the user left while it was still printing", () => {
+    useStore.setState({ activeTabId: "t1" });
+    type("p1", "\r");
+    pass(3, prints("p1"));
+    s().setActiveTab("t2");
+    pass(1, prints("p1"));
+    pass(6);
+    expect(alerts()).toEqual(["claude finished in shop-api / main"]);
   });
 
   it("alerts once for a question that keeps being redrawn, and again after an answer", () => {
