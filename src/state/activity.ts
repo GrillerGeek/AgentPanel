@@ -1,9 +1,10 @@
 import type { Worktree, WorktreeStatus } from "../types";
 
 /**
- * Per-agent lifecycle state, derived from PTY output timing + the recent output
- * tail (see `agentRuntime.ts`). Deliberately heuristic and conservative: we'd
- * rather under-claim "awaiting" than cry wolf (the report's honesty tension).
+ * Per-agent lifecycle state: what the agent reports about itself, or else derived
+ * from PTY output timing + the recent output tail (see `agentRuntime.ts`). The
+ * derived state is deliberately heuristic and conservative: we'd rather
+ * under-claim "awaiting" than cry wolf (the report's honesty tension).
  */
 export type AgentState = "running" | "idle" | "awaiting" | "exited" | "unknown" | "disconnected" | "failed";
 
@@ -27,6 +28,10 @@ const RUNNING_MS = 1500;
 // even if the agent repaints its prompt periodically, but non-zero so we don't
 // flag mid-render.
 const SETTLE_MS = 400;
+
+// A killed agent never takes back a reported "working". A live one keeps printing
+// while it works, so after this much quiet the report is no longer believed.
+const REPORT_STALE_MS = 60_000;
 
 // Prompts that mean "an agent is waiting on you". Tuned against real Claude Code
 // / Codex permission prompts (a question header above a "❯ 1. Yes / 2. … / 3. No"
@@ -64,17 +69,27 @@ export interface PaneRuntime {
   submittedAt?: number;
   /** What has been typed since the last Enter. */
   line?: string;
+  /** What Herdr says, or that the connection is lost. */
   externalState?: AgentState;
+  /** What the program in a local pane last said about itself. */
+  reported?: { state: AgentState; done: boolean };
+  /** It reported being done, and nobody has asked yet (see `takeReportedDone`). */
+  reportedDone?: boolean;
   lastOutputAt: number;
   tail: string;
   exited: boolean;
   code?: number;
 }
 
+export function reportIsStale(r: PaneRuntime, now: number): boolean {
+  return r.reported?.state === "running" && now - r.lastOutputAt >= REPORT_STALE_MS;
+}
+
 /** Derive an agent's state from its runtime snapshot at time `now`. */
 export function detectAgentState(r: PaneRuntime, now: number): AgentState {
   if (r.exited) return "exited";
   if (r.externalState) return r.externalState;
+  if (r.reported && !reportIsStale(r, now)) return r.reported.state;
   const quietMs = now - r.lastOutputAt;
   // Search a wider window than a single prompt line: agent permission prompts are
   // multi-line boxes where the question sits several lines above the menu.

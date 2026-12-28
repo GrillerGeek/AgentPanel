@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/Button";
 import { Icon } from "./components/Icon";
 import { createXtermRenderer } from "./lib/terminalRenderer/xtermRenderer";
-import type { TerminalRenderer } from "./lib/terminalRenderer/types";
+import type { Disposable, TerminalRenderer } from "./lib/terminalRenderer/types";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -13,7 +13,8 @@ import {
   type ClipboardDeps,
 } from "./lib/terminalClipboard";
 import { useStore } from "./state/store";
-import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteReconnect, noteRuntimeState, reportedState } from "./state/agentRuntime";
+import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteProgramReport, noteReconnect, noteRuntimeState, reportedState } from "./state/agentRuntime";
+import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneWriter, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
@@ -208,8 +209,9 @@ export function TerminalPane({
     const output = (chunk: string, consumed: () => void) => {
       if (disposed || rendererFailed) return;
       const bytes = decodeBase64(chunk);
-      term.write(bytes, consumed);
+      // First, because xterm may parse at once and find a status report.
       if (paneId) noteOutput(paneId, tailDecoder.decode(bytes));
+      term.write(bytes, consumed);
     };
     const disconnected = (message: string) => {
       if (disposed) return;
@@ -246,6 +248,19 @@ export function TerminalPane({
       else unlistenExit = u;
     });
 
+    // What a local program says it is doing. Herdr reads this itself for its panes.
+    let statusSub: Disposable | undefined;
+    const programStatus = (data: string) => {
+      if (data === PROGRAM_STATUS_QUERY) {
+        // Written directly, so it goes out ahead of xterm's next reply and is not
+        // taken for typing.
+        if (connection && ready) void connection.write(PROGRAM_STATUS_SUPPORT).catch(failedInput);
+        return;
+      }
+      const report = parseProgramReport(data);
+      if (report && paneId) noteProgramReport(paneId, report);
+    };
+
     // Restore the saved buffer BEFORE the shell spawns, so the new prompt lands
     // after the restored text rather than racing it.
     //
@@ -278,6 +293,8 @@ export function TerminalPane({
       await term.whenIdle();
       if (disposed || rendererFailed) return;
       canPersistHistory = true;
+      // Only now, so saved text can't report anything.
+      if (!runtime) statusSub = term.onProgramStatus(programStatus);
       if (paneId && !runtime && term.capabilities.styledHistory === "supported") registerPane(paneId, () => {
         const result = term.serializeStyledHistory();
         if (result.status !== "supported") throw new Error(result.reason);
@@ -362,6 +379,7 @@ export function TerminalPane({
       container.removeEventListener("mouseup", onRightButton, true);
       dataSub.dispose();
       titleSub.dispose();
+      statusSub?.dispose();
       errorSub.dispose();
       unlistenExit?.();
       // A Herdr program outlives its connection, so an agent in it is still there

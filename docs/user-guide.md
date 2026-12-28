@@ -49,7 +49,7 @@ repository, how many terminals it has if there are two or more, and what its age
 | Status | Meaning |
 | --- | --- |
 | **Needs your input** (yellow) | The agent is waiting for an answer |
-| **Working** (green) | The agent is producing output |
+| **Working** (green) | The agent is working |
 | **Idle** | Nothing new is happening, or no agent was started here |
 | **Exited** | The program has ended |
 | **Failed** (red) | The agent reported an error |
@@ -58,11 +58,16 @@ repository, how many terminals it has if there are two or more, and what its age
 
 If a session has several terminals, the row shows the one that needs you most.
 
-In a Local PTY terminal, AgentPanel knows an agent is there when you start it with its button or
-type one of the agent commands from Settings, such as `claude`. Other programs, such as a build,
-show **Idle** even while they print. So does an agent started from shell history with the arrow
-keys, with Tab completion, or through an alias. If you quit an agent but keep its shell open, the
-terminal still counts as an agent's until the shell ends.
+Some agents, such as Claude Code, tell the terminal what they are doing. In a Local PTY terminal
+AgentPanel shows what they report, however you started them, until they quit. If an agent reports
+that it is working but prints nothing for a minute, AgentPanel stops relying on that report.
+
+For other agents AgentPanel goes by what they print. It knows one is there when you start it with
+its button or type one of the agent commands from Settings, but not when you use shell history,
+Tab completion or an alias. If you quit such an agent but keep its shell open, the terminal still
+counts as an agent's until the shell ends. The same is true of any agent that is killed instead of
+quitting; one killed while it waits for you keeps showing **Needs your input**. Other programs, such
+as a build, show **Idle** even while they print.
 
 **Repositories** lists each repository with its worktrees. **primary** marks the repository's own
 folder. ↑ and ↓ count commits ahead of and behind upstream, ● counts changed files, and #

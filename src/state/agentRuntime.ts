@@ -1,4 +1,5 @@
-import { detectAgentState, type AgentState, type PaneRuntime } from "./activity";
+import type { ProgramReport } from "../lib/programStatus";
+import { detectAgentState, reportIsStale, type AgentState, type PaneRuntime } from "./activity";
 
 /**
  * Per-pane PTY runtime (last-output time + recent output tail + exit), kept in a
@@ -26,8 +27,8 @@ function entry(paneId: string): PaneRuntime {
 /**
  * Record that a pane runs an agent, and the command that started it.
  *
- * Known limit: after someone quits an agent back to its shell, the pane stays
- * marked until the shell itself exits.
+ * An agent that reports its status ends the mark when it quits. Known limit: one
+ * that does not, or that is killed, leaves the pane marked until the shell exits.
  */
 export function markAgentPane(paneId: string, command: string): void {
   const r = entry(paneId);
@@ -39,7 +40,9 @@ export function isAgentPane(paneId: string): boolean {
   return runtime.get(paneId)?.agent ?? false;
 }
 
-/** The command that started the pane's agent, if it is an agent pane. */
+/** The command that started the pane's agent, if it is an agent pane. When nobody
+ *  saw it start, this is the name the program gave itself: fine to show, but it
+ *  comes from program output, so don't run it. */
 export function agentCommand(paneId: string): string | undefined {
   return runtime.get(paneId)?.command;
 }
@@ -67,9 +70,10 @@ const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/)
  *
  * Known limits: only typed and pasted text is seen. A command recalled from
  * history with the arrow keys, completed with Tab, or run through an alias does
- * not mark the pane. Moving the cursor is not followed either: text typed or
- * deleted after that is taken to be at the end of the line. Nor can this tell a
- * shell from another program that reads a line starting with an agent's name.
+ * not mark the pane, unless the agent reports its status. Moving the cursor is
+ * not followed either: text typed or deleted after that is taken to be at the end
+ * of the line. Nor can this tell a shell from another program that reads a line
+ * starting with an agent's name.
  */
 export function noteInput(paneId: string, data: string, agentCommands: string[], now: number): void {
   const r = entry(paneId);
@@ -113,9 +117,51 @@ export function reportedState(state: string | null): AgentState {
   }
 }
 
-/** Record an output chunk for a pane (cheap; no re-render). */
+/** Whatever agent the pane had is gone. */
+function forgetAgent(r: PaneRuntime): void {
+  r.agent = false;
+  r.command = undefined;
+  r.submittedAt = undefined;
+  r.line = undefined;
+  r.reported = undefined;
+  r.reportedDone = undefined;
+}
+
+/**
+ * Follow what the program in a local pane says about itself. That takes
+ * precedence over the text and timing rules, and only agents do it, so it marks
+ * the pane too. "clear" means the program is quitting. Known limit: one killed
+ * while it waits for an answer keeps showing that until another report or exit.
+ */
+export function noteProgramReport(paneId: string, { state, app }: ProgramReport): void {
+  const r = entry(paneId);
+  if (r.exited) return;
+  if (state === "clear") {
+    forgetAgent(r);
+    return;
+  }
+  const done = state === "done";
+  // Sending "done" again is not another finish, and going idle does not undo one.
+  if (done) r.reportedDone ||= !r.reported?.done;
+  else if (state !== "idle") r.reportedDone = false;
+  r.reported = { state: reportedState(state), done };
+  r.agent = true;
+  r.command ??= app;
+}
+
+/** Whether the pane's agent has reported being done since this was last asked. */
+export function takeReportedDone(paneId: string): boolean {
+  const r = runtime.get(paneId);
+  if (!r?.reportedDone) return false;
+  r.reportedDone = false;
+  return true;
+}
+
+/** Record an output chunk for a pane (cheap; no re-render). Call it before the
+ *  chunk is parsed, since a report in the chunk is newer than the silence before. */
 export function noteOutput(paneId: string, text: string): void {
   const r = entry(paneId);
+  if (reportIsStale(r, Date.now())) r.reported = undefined;
   r.lastOutputAt = Date.now();
   r.tail = (r.tail + text).slice(-TAIL_MAX);
   r.exited = false;
@@ -128,10 +174,7 @@ export function noteExit(paneId: string, code?: number): void {
   const r = entry(paneId);
   r.exited = true;
   r.code = code;
-  r.agent = false;
-  r.command = undefined;
-  r.submittedAt = undefined;
-  r.line = undefined;
+  forgetAgent(r);
 }
 
 /** Start over for a new connection to the same program, keeping what is known

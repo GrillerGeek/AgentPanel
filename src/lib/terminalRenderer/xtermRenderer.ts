@@ -49,6 +49,7 @@ export function createXtermRenderer(parent: HTMLElement, options: RendererOption
     fit: () => restorer.fit(),
     resize: (cols, rows) => restorer.resize(cols, rows), focus: () => term.focus(), paste: (text) => term.paste(text),
     onData: (listener) => term.onData(listener), onTitleChange: (listener) => term.onTitleChange(listener), onError: errors.on,
+    onProgramStatus: (listener) => term.parser.registerOscHandler(7501, (data) => { listener(data); return true; }),
     setKeyHandler: (handler) => term.attachCustomKeyEventHandler(handler),
     isMouseTracking: () => term.modes.mouseTrackingMode !== "none",
     getSelection: () => ({ status: "supported", value: term.getSelection() }), hasSelection: () => term.hasSelection(), clearSelection: () => term.clearSelection(),

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ state: {} as any, term: {} as any, open: vi.fn(), initial: vi.fn(), factory: vi.fn(), invoke: vi.fn(), output: undefined as any, failure: undefined as any }));
+const mocks = vi.hoisted(() => ({ state: {} as any, term: {} as any, open: vi.fn(), initial: vi.fn(), factory: vi.fn(), invoke: vi.fn(), output: undefined as any, failure: undefined as any, report: undefined as any }));
 vi.mock("./state/store", () => ({ useStore: Object.assign((selector: any) => selector(mocks.state), { getState: () => mocks.state }) }));
 vi.mock("./lib/terminalRenderer/xtermRenderer", () => ({ createXtermRenderer: mocks.factory }));
 vi.mock("./lib/terminalRuntime", () => ({ openTerminal: mocks.open, startInitialCommand: mocks.initial }));
@@ -14,7 +14,8 @@ vi.mock("./state/agentRuntime", async (original) => {
   return { ...real, markAgentPane: vi.fn(real.markAgentPane), noteInput: vi.fn(real.noteInput) };
 });
 import { TerminalPane } from "./Terminal";
-import { agentCommand, forgetPane, isAgentPane, markAgentPane, noteInput, submittedAt } from "./state/agentRuntime";
+import { agentCommand, forgetPane, isAgentPane, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
+import { PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { livePaneIds, snapshotAll } from "./lib/scrollbackRegistry";
 const connection = () => ({ id: 10, created: true, write: vi.fn(async () => {}), resize: vi.fn(async () => {}), dispose: vi.fn(async () => {}) });
 beforeEach(() => {
@@ -26,6 +27,7 @@ beforeEach(() => {
   mocks.term = { cols: 80, rows: 24, capabilities: { styledHistory: "supported" }, write: vi.fn(), whenIdle: vi.fn(async () => {}), fit: vi.fn(), paste: vi.fn(),
     getSelection: vi.fn(() => ({ status: "supported", value: "" })), hasSelection: vi.fn(() => false), clearSelection: vi.fn(), setKeyHandler: vi.fn(), isMouseTracking: vi.fn(() => false),
     onData: vi.fn(() => ({ dispose: vi.fn() })), onTitleChange: vi.fn(() => ({ dispose: vi.fn() })),
+    onProgramStatus: vi.fn((listener) => { mocks.report = listener; return { dispose: vi.fn() }; }),
     onError: vi.fn((listener) => { mocks.failure = listener; return { dispose: vi.fn() }; }),
     restoreStyledHistory: vi.fn(async (data: string) => { mocks.term.write(data); await mocks.term.whenIdle(); return { status: "supported", value: undefined }; }),
     serializeStyledHistory: vi.fn(() => ({ status: "supported", value: "\x1b[31mhistory" })), setAppearance: vi.fn(), setVisibility: vi.fn(), search: vi.fn(), clearSearch: vi.fn(), focus: vi.fn(), dispose: vi.fn() };
@@ -153,6 +155,45 @@ describe("TerminalPane renderer boundary", () => {
     expect(noteInput).not.toHaveBeenCalled();
     mocks.state.confirmState = null; send("claude\r");
     expect(noteInput).toHaveBeenCalledExactlyOnceWith("pane", "claude\r", ["claude"], expect.any(Number));
+  });
+  it("answers the status query, and does not count the answer as typing", async () => {
+    render(<TerminalPane paneId="pane" />); await settle();
+    const session = await mocks.open.mock.results[0].value;
+    mocks.report("?");
+    expect(session.write).toHaveBeenCalledExactlyOnceWith(PROGRAM_STATUS_SUPPORT); expect(noteInput).not.toHaveBeenCalled();
+  });
+  it("follows the state a local program reports, and sends nothing back", async () => {
+    render(<TerminalPane paneId="pane" />); await settle();
+    const session = await mocks.open.mock.results[0].value;
+    mocks.output(btoa("x"), vi.fn()); mocks.report("state=blocked:app=demo");
+    expect(snapshotStates(Date.now()).pane).toBe("awaiting"); expect(agentCommand("pane")).toBe("demo");
+    mocks.report("state=working:id=t1"); mocks.report("state=nonsense");
+    expect(snapshotStates(Date.now()).pane).toBe("awaiting");
+    mocks.report("state=done"); expect(takeReportedDone("pane")).toBe(true);
+    mocks.report("state=clear"); expect(isAgentPane("pane")).toBe(false);
+    expect(session.write).not.toHaveBeenCalled();
+  });
+  it("listens for reports only after the saved text is back", async () => {
+    let parsed!: () => void; mocks.term.whenIdle.mockReturnValue(new Promise<void>((resolve) => { parsed = resolve; }));
+    render(<TerminalPane paneId="pane" />); await settle();
+    expect(mocks.term.write).toHaveBeenCalled(); expect(mocks.term.onProgramStatus).not.toHaveBeenCalled();
+    await act(async () => { parsed(); }); await settle();
+    expect(mocks.term.onProgramStatus).toHaveBeenCalledOnce();
+  });
+  it("keeps a report that xterm reads at once after a long silence", async () => {
+    render(<TerminalPane paneId="pane" />); await settle();
+    const start = Date.now(); const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      mocks.output(btoa("x"), vi.fn()); mocks.report("state=working");
+      now.mockReturnValue(start + 90_000);
+      mocks.term.write.mockImplementationOnce(() => mocks.report("state=working")); // xterm does this after a key press
+      mocks.output(btoa("y"), vi.fn());
+      expect(snapshotStates(start + 95_000).pane).toBe("running");
+    } finally { now.mockRestore(); }
+  });
+  it("leaves the reports in a Herdr terminal to Herdr", async () => {
+    render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    expect(mocks.open).toHaveBeenCalledOnce(); expect(mocks.term.onProgramStatus).not.toHaveBeenCalled();
   });
   it("forwards original bytes and exact consumed callback to the adapter", async () => {
     render(<TerminalPane paneId="pane" />); await settle(); const consumed = vi.fn();

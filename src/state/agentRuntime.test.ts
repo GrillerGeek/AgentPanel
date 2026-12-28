@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentCommand, forgetPane, isAgentPane, isPaneBusy, markAgentPane, noteExit, noteInput, noteOutput,
-  noteRuntimeState, snapshotStates, submittedAt,
+  noteProgramReport, noteRuntimeState, snapshotStates, submittedAt, takeReportedDone,
 } from "./agentRuntime";
 
 const NOW = 100_000;
@@ -182,5 +182,121 @@ describe("noteExit", () => {
     expect(agentCommand("p1")).toBeUndefined();
     expect(submittedAt("p1")).toBeUndefined();
     expect(stateOf("p1")).toBe("exited");
+  });
+});
+
+describe("noteProgramReport", () => {
+  it.each([
+    ["working", "running"], ["blocked", "awaiting"], ["idle", "idle"], ["done", "idle"], ["error", "failed"],
+  ] as const)("shows %s as %s, in a pane nobody marked", (state, shown) => {
+    noteOutput("p1", "x");
+    noteProgramReport("p1", { state, app: "demo" });
+    expect(stateOf("p1")).toBe(shown);
+    expect(isAgentPane("p1")).toBe(true);
+    expect(agentCommand("p1")).toBe("demo");
+  });
+
+  it("keeps the command that is already known", () => {
+    markAgentPane("p1", "claude --resume");
+    noteProgramReport("p1", { state: "idle", app: "demo" });
+    expect(agentCommand("p1")).toBe("claude --resume");
+  });
+
+  it("takes precedence over what the text and timing suggest", () => {
+    noteOutput("p1", "Do you want to proceed?");
+    noteProgramReport("p1", { state: "idle" });
+    expect(stateOf("p1")).toBe("idle");
+    expect(stateOf("p1", NOW + 1000)).toBe("idle");
+    expect(isPaneBusy("p1", NOW)).toBe(false);
+    noteProgramReport("p1", { state: "working" });
+    expect(stateOf("p1", NOW + 5000)).toBe("running");
+    expect(isPaneBusy("p1", NOW + 5000)).toBe(true);
+  });
+
+  it("keeps a question waiting while a counter prints", () => {
+    noteOutput("p1", "Which one?");
+    noteProgramReport("p1", { state: "blocked" });
+    for (let s = 1; s <= 90; s++) {
+      vi.setSystemTime(NOW + s * 1000);
+      noteOutput("p1", `\x1b[5;1H${s}s`);
+      expect(stateOf("p1", NOW + s * 1000)).toBe("awaiting");
+      expect(stateOf("p1", NOW + s * 1000 + 900)).toBe("awaiting");
+    }
+  });
+
+  it("hands over each finish once", () => {
+    expect(takeReportedDone("p1")).toBe(false);
+    noteProgramReport("p1", { state: "working" });
+    expect(takeReportedDone("p1")).toBe(false);
+    noteProgramReport("p1", { state: "done" });
+    noteProgramReport("p1", { state: "idle" });
+    expect(takeReportedDone("p1")).toBe(true);
+    expect(takeReportedDone("p1")).toBe(false);
+    noteProgramReport("p1", { state: "working" });
+    noteProgramReport("p1", { state: "done" });
+    expect(takeReportedDone("p1")).toBe(true);
+    noteProgramReport("p1", { state: "done" }); // the same finish, sent again
+    expect(takeReportedDone("p1")).toBe(false);
+  });
+
+  it.each(["working", "blocked", "error", "clear"] as const)("drops an unread finish on %s", (state) => {
+    noteProgramReport("p1", { state: "done" });
+    noteProgramReport("p1", { state });
+    expect(takeReportedDone("p1")).toBe(false);
+  });
+
+  it("makes the pane a plain shell again on clear", () => {
+    markAgentPane("p1", "claude");
+    noteOutput("p1", "x");
+    noteProgramReport("p1", { state: "working" });
+    type("p1", "/exit\r");
+    noteProgramReport("p1", { state: "clear" });
+    expect(stateOf("p1")).toBe("idle");
+    expect(isAgentPane("p1")).toBe(false);
+    expect(agentCommand("p1")).toBeUndefined();
+    expect(submittedAt("p1")).toBeUndefined();
+    type("p1", "codex\r");
+    expect(agentCommand("p1")).toBe("codex");
+  });
+
+  it("stops believing working after 60 s without output, and does not call it finished", () => {
+    noteOutput("p1", "x");
+    noteProgramReport("p1", { state: "working" });
+    expect(stateOf("p1", NOW + 59_999)).toBe("running");
+    expect(stateOf("p1", NOW + 60_000)).toBe("idle");
+    expect(isPaneBusy("p1", NOW + 60_000)).toBe(false);
+    // Printing again follows the timing rules; the old report does not return.
+    vi.setSystemTime(NOW + 70_000);
+    noteOutput("p1", "$ ");
+    expect(stateOf("p1", NOW + 70_000)).toBe("running");
+    expect(stateOf("p1", NOW + 72_000)).toBe("idle");
+    expect(takeReportedDone("p1")).toBe(false);
+    noteProgramReport("p1", { state: "working" });
+    expect(stateOf("p1", NOW + 72_000)).toBe("running");
+  });
+
+  it("keeps the other states however long the pane is quiet", () => {
+    noteOutput("p1", "x");
+    for (const [state, shown] of [["blocked", "awaiting"], ["error", "failed"], ["idle", "idle"]] as const) {
+      noteProgramReport("p1", { state });
+      expect(stateOf("p1", NOW + 600_000)).toBe(shown);
+    }
+  });
+
+  it("ends with the terminal", () => {
+    noteProgramReport("p1", { state: "done" });
+    noteExit("p1", 0);
+    noteProgramReport("p1", { state: "working" });
+    expect(stateOf("p1")).toBe("exited");
+    expect(isAgentPane("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBe(false);
+  });
+
+  it("leaves what Herdr reports alone, with no time limit and no finish", () => {
+    noteOutput("p1", "x");
+    noteRuntimeState("p1", "running");
+    expect(stateOf("p1", NOW + 600_000)).toBe("running");
+    noteRuntimeState("p1", "idle");
+    expect(takeReportedDone("p1")).toBe(false);
   });
 });
