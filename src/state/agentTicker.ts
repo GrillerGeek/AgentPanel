@@ -99,6 +99,7 @@ export function tickAgents(now: number, windowFocused: boolean): void {
   if (windowFocused) for (const paneId of activePanes) delete unseen[paneId];
 
   if (!sameKeysAndValues(prev, next) || !sameKeysAndValues(st.unseenFinished, unseen)) st.setAgentStatus(next, unseen);
+  st.syncAgentCommands();
 
   if (!st.settings.notifications) return;
   let labels: ReturnType<typeof worktreeLabels> | undefined;

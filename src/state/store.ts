@@ -19,10 +19,10 @@ import type {
   WorktreeStatus,
 } from "../types";
 import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
-import { paneBusy } from "./agentRuntime";
+import { agentCommand, isAgentPane, markAgentPane, paneBusy } from "./agentRuntime";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
-import { pasteToPane } from "../lib/paneWriters";
+import { pasteToPane, runInPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import { displayLabels } from "../lib/tabLabels";
 import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
@@ -284,6 +284,14 @@ interface AppState {
   setUpdate: (status: AppState["updateStatus"], version?: string | null) => void;
   /** replace what is known about the agents (called by the 1s ticker) */
   setAgentStatus: (status: Record<string, AgentState>, unseenFinished: Record<string, true>) => void;
+  /** keep each local pane's `lastAgentCommand` in step with what runs there
+   *  (called by the 1s ticker) */
+  syncAgentCommands: () => void;
+  /** start the agent that stopped with the app in its pane again; does nothing
+   *  while the pane's shell isn't connected */
+  restartAgent: (paneId: string) => void;
+  /** stop offering to restart the pane's agent */
+  dismissStopped: (paneId: string) => void;
   /** note that the user has looked at a tab */
   markSeen: (tabId: string) => void;
   setPaneSession: (paneId: string, sessionId: number) => void;
@@ -330,6 +338,16 @@ function recordClosed(closed: ClosedTab[], tabs: TerminalTab[]): ClosedTab[] {
   ].slice(-CLOSED_TABS_LIMIT);
 }
 
+/** `terminals` with every pane passed through `change`; the same array if that
+ *  returns each pane as it was. */
+function mapPanes(terminals: TerminalTab[], change: (pane: Pane) => Pane): TerminalTab[] {
+  const next = terminals.map((t) => {
+    const panes = t.panes.map(change);
+    return panes.some((p, i) => p !== t.panes[i]) ? { ...t, panes } : t;
+  });
+  return next.some((t, i) => t !== terminals[i]) ? next : terminals;
+}
+
 function without<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
   return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
 }
@@ -343,6 +361,9 @@ function interruptedBy(panes: Pane[]): { busy: number; agents: AgentState[] } {
 }
 
 const OTHER_PROGRAM_ENDS = "Something here is still running — closing ends it.";
+
+/** What a restored pane knows about the agent that ran in it, if one did. */
+const stoppedAgent = (command?: string): Partial<Pane> => (command ? { lastAgentCommand: command, stopped: true } : {});
 
 /** Build a fresh single-pane tab for a worktree. */
 function newPane(initialCommand?: string, remote?: RemoteTarget): Pane {
@@ -597,6 +618,8 @@ export const useStore = create<AppState>((set, get) => ({
               attachment?: TerminalTab["attachment"];
               remote?: RemoteTarget;
               color?: string;
+              titlePinned?: boolean;
+              agentCommands?: Record<string, string>;
             }>;
             activeIndex: number;
           })
@@ -626,7 +649,7 @@ export const useStore = create<AppState>((set, get) => ({
             // Sessions written by v0.6.x stored only a count; mint ids for those.
             const panes: Pane[] =
               saved.length > 0
-                ? saved.map((id) => ({ id, runtime: t.runtimeByPane?.[id] ? { ...t.runtimeByPane[id],
+                ? saved.map((id) => ({ id, ...stoppedAgent(t.agentCommands?.[id]), runtime: t.runtimeByPane?.[id] ? { ...t.runtimeByPane[id],
                     ...(t.runtimeByPane[id].target ? { existingOnly: true } : {}) } : undefined }))
                 : Array.from({ length: count }, () => ({ id: nextPaneId() }));
             return {
@@ -639,6 +662,7 @@ export const useStore = create<AppState>((set, get) => ({
               attachment: t.attachment,
               remote: t.remote,
               color: t.color,
+              titlePinned: t.titlePinned,
             };
           });
           const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
@@ -882,6 +906,36 @@ export const useStore = create<AppState>((set, get) => ({
     }),
 
   setAgentStatus: (agentStatus, unseenFinished) => set({ agentStatus, unseenFinished }),
+
+  syncAgentCommands: () =>
+    set((s) => {
+      const terminals = mapPanes(s.terminals, (p) => {
+        // A stopped agent is still on offer until another one runs there.
+        if (p.runtime || (p.stopped && !isAgentPane(p.id))) return p;
+        const command = agentCommand(p.id);
+        return p.stopped || p.lastAgentCommand !== command ? { ...p, lastAgentCommand: command, stopped: undefined } : p;
+      });
+      return terminals === s.terminals ? s : { terminals };
+    }),
+
+  restartAgent: (paneId) => {
+    const pane = get().terminals.flatMap((t) => t.panes).find((p) => p.id === paneId);
+    const command = pane?.stopped ? pane.lastAgentCommand : undefined;
+    if (!command || !runInPane(paneId, command)) return;
+    markAgentPane(paneId, command);
+    set((s) => ({
+      terminals: mapPanes(s.terminals, (p) => (p.id === paneId ? { ...p, stopped: undefined } : p))
+        // A tab is named by its first pane, so an agent in the second one doesn't count.
+        .map((t) => (t.panes[0]?.id === paneId ? { ...t, agent: true } : t)),
+    }));
+  },
+
+  dismissStopped: (paneId) =>
+    set((s) => {
+      const terminals = mapPanes(s.terminals, (p) =>
+        p.id === paneId && p.stopped ? { ...p, lastAgentCommand: undefined, stopped: undefined } : p);
+      return terminals === s.terminals ? s : { terminals };
+    }),
 
   markSeen: (tabId) =>
     set((s) => {
@@ -1282,6 +1336,10 @@ useStore.subscribe((s) => {
       attachment: t.attachment,
       remote: t.remote,
       color: t.color,
+      // An agent started again in the tab must not rename it.
+      titlePinned: t.titlePinned,
+      // Whatever ran is stopped by the time this is read, so `stopped` is implied.
+      agentCommands: Object.fromEntries(t.panes.filter((p) => p.lastAgentCommand).map((p) => [p.id, p.lastAgentCommand])),
     })),
     activeIndex: s.terminals.findIndex((t) => t.id === s.activeTabId),
   });

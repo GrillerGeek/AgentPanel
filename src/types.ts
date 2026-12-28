@@ -26,6 +26,11 @@ export interface Pane {
   /** command auto-run once this pane's shell spawns (agent quick-launch) */
   initialCommand?: string;
   runtime?: HerdrRuntime;
+  /** configured command of the agent running in this local pane, or of the one
+   *  that ran there when the app closed; saved with the session */
+  lastAgentCommand?: string;
+  /** that agent stopped when the app closed, and the user has not dealt with it yet */
+  stopped?: boolean;
 }
 
 export interface HerdrRuntime {

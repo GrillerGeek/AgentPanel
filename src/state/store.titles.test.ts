@@ -103,8 +103,8 @@ describe("session restore", () => {
     };
     localStorage.setItem(
       "agentpanel.session",
-      // `agent`/`titlePinned` are deliberately absent from the snapshot shape,
-      // but tolerate stale keys from older builds: they must be ignored.
+      // `agent` is deliberately absent from the snapshot shape, but tolerate a
+      // stale key from older builds: it must be ignored.
       JSON.stringify({
         tabs: [{ worktreeId: "wt1", cwd: "C:/repo", title: "✳ old session", panes: 1, agent: true }],
         activeIndex: 0,
@@ -119,6 +119,17 @@ describe("session restore", () => {
     // A fresh shell repainting its title must not clobber the restored name.
     useStore.getState().inheritTabTitle(restored.panes[0].id, "Windows PowerShell");
     expect(useStore.getState().terminals[0].title).toBe("✳ old session");
+  });
+
+  it("remembers that the user renamed a tab, for when an agent starts in it", () => {
+    const wt: Worktree = { id: "wt1", repoId: "r1", path: "C:/repo", name: "main", branch: "main", isPrimary: true };
+    useStore.setState({ worktrees: { r1: [wt] } });
+    useStore.getState().restoreSession(); // from here on the session is saved
+    useStore.getState().renameTab("tab1", "my session");
+    window.dispatchEvent(new Event("beforeunload"));
+    useStore.setState({ terminals: [], activeTabId: null });
+    useStore.getState().restoreSession();
+    expect(useStore.getState().terminals[0]).toMatchObject({ title: "my session", titlePinned: true });
   });
 });
 

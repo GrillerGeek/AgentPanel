@@ -128,7 +128,7 @@ const ESCAPES =
   /\x1b\[M[\s\S]{3}|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]P][\s\S]*?(?:\x07|\x1b\\)|\x1bO[\s\S]|\x1b[\s\S]?/g;
 
 /** The first word of a command line, without its folder. */
-const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/).pop() ?? "";
+export const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/).pop() ?? "";
 
 // All that is typed to answer a question: a number or a word. After a digit that
 // answered at once, more text is a prompt.
@@ -151,12 +151,15 @@ const ANSWER = /^\s*(\d*|[^\s\d]\S*)\s*$/;
  * not followed either: text typed or deleted after that is taken to be at the end
  * of the line. Nor can this tell a shell from another program that reads a line
  * starting with an agent's name.
+ *
+ * Returns whether the user typed or pasted something.
  */
-export function noteInput(paneId: string, data: string, agentCommands: string[], now: number): void {
+export function noteInput(paneId: string, data: string, agentCommands: string[], now: number): boolean {
   const r = entry(paneId);
-  if (r.exited) return;
+  if (r.exited) return false;
   if (FOCUS_REPORT.test(data)) r.focusAt = now;
-  if (data.replace(NOT_KEYS, "")) r.inputAt = now;
+  const byUser = data.replace(NOT_KEYS, "") !== "";
+  if (byUser) r.inputAt = now;
   // A line break inside a bracketed paste is text; it doesn't submit the line.
   // Alt+Backspace deletes a word, as Ctrl+W does.
   const typed = data
@@ -191,6 +194,7 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
     else if (ch >= " " && line.length < LINE_MAX) line += ch;
   }
   r.line = line;
+  return byUser;
 }
 
 /** Explicit runtime status takes precedence over PTY silence heuristics. */

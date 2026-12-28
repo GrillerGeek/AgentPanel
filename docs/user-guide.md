@@ -36,6 +36,14 @@ The default **Local PTY** runtime starts a shell owned by AgentPanel. Closing th
 those shells. Session restore can reopen tabs and restore saved terminal text, but that text
 is not a running process or an agent conversation resumed in place.
 
+If an agent was running in a Local PTY terminal when you closed the app, a bar below that
+terminal says so, such as **claude stopped when AgentPanel closed**. **Start claude again** runs
+the same agent command from Settings in that terminal's shell, as a new conversation unless the
+command itself resumes one. The close button, or typing in the terminal, dismisses the bar. Until
+you do either, it comes back the next time you open AgentPanel. An agent that does not report its
+status and that you quit before closing the app can still be offered, and one that AgentPanel did
+not see start is not.
+
 If saved text cannot be restored, the pane shows an error and **Retry**. Its saved archive
 stays untouched, and the shell does not start. Resolve the reported problem and retry, or
 turn off **Remember terminal scrollback between launches** in Settings, then retry to start

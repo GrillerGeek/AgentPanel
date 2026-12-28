@@ -40,3 +40,26 @@ export function pasteToPane(paneId: string, text: string): boolean {
     return false;
   }
 }
+
+/** Runs a command in the shell of a local pane, for as long as that is connected. */
+const shells = new Map<string, (command: string) => void>();
+
+export function registerPaneShell(paneId: string, run: (command: string) => void): void {
+  shells.set(paneId, run);
+}
+
+export function unregisterPaneShell(paneId: string): void {
+  shells.delete(paneId);
+}
+
+/**
+ * Run `command` in the pane's own shell, as if typed there with Enter, and focus
+ * the terminal. Only for a shell at an empty prompt. Returns `false` when the
+ * shell isn't connected.
+ */
+export function runInPane(paneId: string, command: string): boolean {
+  const run = shells.get(paneId);
+  if (!run) return false;
+  run(command);
+  return true;
+}

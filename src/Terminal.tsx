@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/Button";
 import { Icon } from "./components/Icon";
+import { StoppedBar } from "./components/StoppedBar";
 import { createXtermRenderer } from "./lib/terminalRenderer/xtermRenderer";
 import type { Disposable, TerminalRenderer } from "./lib/terminalRenderer/types";
 import { invoke } from "@tauri-apps/api/core";
@@ -16,7 +17,7 @@ import { useStore } from "./state/store";
 import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteProgramReport, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
 import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
-import { registerPaneWriter, unregisterPaneWriter } from "./lib/paneWriters";
+import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
 import type { HerdrRuntime } from "./types";
 import { openTerminal, startInitialCommand, type TerminalConnection } from "./lib/terminalRuntime";
@@ -126,6 +127,9 @@ export function TerminalPane({
   const sessionRef = useRef<TerminalConnection | null>(null);
   const [connectionError, setConnectionError] = useState("");
   const [reconnect, setReconnect] = useState(0);
+  /** A local shell is there to run a command (see `runInPane`). */
+  const [shellConnected, setShellConnected] = useState(false);
+  const [historyRestored, setHistoryRestored] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const setPaneSession = useStore((s) => s.setPaneSession);
@@ -199,6 +203,12 @@ export function TerminalPane({
     let ready = false;
     let lost = false;
     setConnectionError("");
+    setHistoryRestored(false);
+    const shellGone = () => {
+      if (paneId) unregisterPaneShell(paneId);
+      setShellConnected(false);
+    };
+    shellGone();
     if (runtime && paneId) noteRuntimeState(paneId, "unknown");
     let disposed = false;
     let rendererFailed = false;
@@ -217,6 +227,7 @@ export function TerminalPane({
       if (disposed) return;
       ready = false;
       lost = true;
+      shellGone();
       setConnectionError(message);
       if (paneId) noteRuntimeState(paneId, "disconnected");
     };
@@ -242,6 +253,7 @@ export function TerminalPane({
     void listen<{ sessionId: number; code: number | null }>("pty-exit", (e) => {
       if (paneId && !runtime && e.payload.sessionId === sessionRef.current?.id) {
         noteExit(paneId, e.payload.code ?? undefined);
+        shellGone();
       }
     }).then((u) => {
       if (disposed) u();
@@ -278,6 +290,7 @@ export function TerminalPane({
             if (restored.status !== "supported") throw new Error(restored.reason);
             if (disposed || rendererFailed) return;
             term.write("\r\n\x1b[2m── restored from your last session ──\x1b[0m\r\n");
+            setHistoryRestored(true);
           } catch (error) {
             if (!disposed) {
               setConnectionError(`History restore failed: ${String(error)}. The saved archive was preserved.`);
@@ -322,6 +335,13 @@ export function TerminalPane({
       ready = !lost;
       sessionRef.current = opened;
       if (paneId) setPaneSession(paneId, opened.id);
+      if (paneId && !runtime && ready) {
+        registerPaneShell(paneId, (command) => {
+          void opened.write(command + "\r").catch(failedInput);
+          term.focus();
+        });
+        setShellConnected(true);
+      }
       // Only a newly created terminal receives quick launch; reconnect never
       // replays a command into an existing shell/agent/approval dialog.
       const started = ready && await startInitialCommand(opened, initialCommand);
@@ -336,7 +356,7 @@ export function TerminalPane({
     const dataSub = term.onData((data) => {
       const { confirmState, settings } = useStore.getState();
       if (!connection || !ready || confirmState) return;
-      if (paneId) noteInput(paneId, data, settings.agentCommands, Date.now());
+      if (paneId && noteInput(paneId, data, settings.agentCommands, Date.now())) useStore.getState().dismissStopped(paneId);
       void connection.write(data).catch(failedInput);
     });
 
@@ -404,6 +424,7 @@ export function TerminalPane({
         }
         unregisterPane(paneId);
         unregisterPaneWriter(paneId);
+        unregisterPaneShell(paneId);
       }
       term.dispose(); // also disposes loaded addons (incl. WebGL, search)
       termRef.current = null;
@@ -505,6 +526,14 @@ export function TerminalPane({
         </div>
       )}
       <div ref={containerRef} className="terminal-pane" />
+      {paneId && !runtime && (
+        <StoppedBar
+          paneId={paneId}
+          connected={shellConnected}
+          historyRestored={historyRestored}
+          onDismiss={() => termRef.current?.focus()}
+        />
+      )}
     </div>
   );
 }

@@ -1568,6 +1568,39 @@ kbd {
   outline-color: transparent;
 }
 
+/* ---- Offer to restart an agent, below its terminal (StoppedBar.tsx) ----
+   In the page flow, so the terminal gives up the height. In a narrow split pane
+   the buttons go below the text, and long names wrap. */
+.stopped-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 8px;
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border);
+  font-size: var(--t-sm);
+}
+.stopped-bar-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stopped-bar .btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: var(--ctl-row);
+  padding: 2px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.stopped-bar .stopped-bar-close {
+  flex: 0 0 var(--ctl-row);
+  padding: 0;
+}
+
 /* ---- In-terminal find (Ctrl+F) ---- */
 .term-search {
   position: absolute;

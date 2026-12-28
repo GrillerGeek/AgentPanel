@@ -409,3 +409,97 @@ it("names the tab when there is no repository and branch", () => {
   pass(1);
   expect(alerts()).toEqual(["An agent needs your input in tab 1"]);
 });
+
+describe("the agent command saved with the session", () => {
+  const KEY = "agentpanel.session";
+  const pane = (n = 0) => s().terminals[n].panes[0];
+  /** Close the app and open it again: only what was saved is left. */
+  const reopenApp = () => {
+    window.dispatchEvent(new Event("beforeunload"));
+    PANES.forEach(forgetPane);
+    useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, unseenFinished: {} });
+    s().restoreSession();
+  };
+  beforeEach(() => {
+    localStorage.clear();
+    s().restoreSession(); // from here on the session is saved
+  });
+
+  it("is the configured one, not the name a program gave itself", () => {
+    markAgentPane("p1", "claude --verbose");
+    noteProgramReport("p1", { state: "working", app: "rm -rf" });
+    noteProgramReport("p2", { state: "working", app: "rm -rf" });
+    pass(1);
+    expect(pane(0).lastAgentCommand).toBe("claude --verbose");
+    expect(pane(1).lastAgentCommand).toBeUndefined();
+  });
+
+  it("goes when the agent quits or the shell exits", () => {
+    markAgentPane("p1", "claude");
+    markAgentPane("p2", "codex");
+    pass(1);
+    expect([pane(0).lastAgentCommand, pane(1).lastAgentCommand]).toEqual(["claude", "codex"]);
+    noteProgramReport("p1", { state: "clear" });
+    noteExit("p2", 0);
+    pass(1);
+    expect([pane(0).lastAgentCommand, pane(1).lastAgentCommand]).toEqual([undefined, undefined]);
+    reopenApp();
+    expect([pane(0).stopped, pane(1).stopped]).toEqual([undefined, undefined]);
+  });
+
+  it("changes nothing on a tick without news", () => {
+    markAgentPane("p1", "claude");
+    pass(1);
+    const { terminals } = s();
+    pass(5, prints("p1"));
+    expect(s().terminals).toBe(terminals);
+  });
+
+  it("is not kept for a Herdr pane, whose program keeps running", () => {
+    const runtime = { kind: "herdr" as const, executable: "hc", session: "work", key: "k" };
+    useStore.setState({ terminals: [{ ...tab(1), panes: [{ id: "p1", runtime }] }], activeTabId: "t1" });
+    markAgentPane("p1", "claude");
+    pass(1);
+    expect(pane().lastAgentCommand).toBeUndefined();
+    reopenApp();
+    expect(pane().stopped).toBeUndefined();
+  });
+
+  it("is offered after a restart, and again after the next if nobody dealt with it", () => {
+    markAgentPane("p1", "claude --verbose");
+    pass(1);
+    for (let i = 0; i < 2; i++) {
+      reopenApp();
+      noteOutput("p1", "$ ");
+      pass(3);
+      expect(pane()).toMatchObject({ stopped: true, lastAgentCommand: "claude --verbose" });
+    }
+    s().dismissStopped("p1");
+    reopenApp();
+    expect(pane().stopped).toBeUndefined();
+    expect(localStorage.getItem(KEY)).not.toContain("claude");
+  });
+
+  it("raises no alert and needs nobody in a restored tab", () => {
+    markAgentPane("p1", "claude");
+    pass(1);
+    reopenApp();
+    pass(5, { focused: false, ...prints("p1") });
+    pass(10, { focused: false });
+    expect(alerts()).toEqual([]);
+    expect(unseen()).toEqual([]);
+    expect(s().agentStatus.p1).toBe("idle");
+  });
+
+  it("follows an agent that was started another way, which ends the offer", () => {
+    markAgentPane("p1", "claude");
+    markAgentPane("p2", "claude");
+    pass(1);
+    reopenApp();
+    type("p1", "claude\r");
+    noteProgramReport("p2", { state: "idle", app: "claude" });
+    pass(1);
+    expect(pane(0)).toMatchObject({ lastAgentCommand: "claude", stopped: undefined });
+    expect(pane(1)).toMatchObject({ lastAgentCommand: undefined, stopped: undefined });
+  });
+});
