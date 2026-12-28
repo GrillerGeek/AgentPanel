@@ -37,7 +37,31 @@ function entry(paneId: string): PaneRuntime {
 export function markAgentPane(paneId: string, command: string): void {
   const r = entry(paneId);
   r.agent = true;
+  r.used = true;
   r.command = command;
+}
+
+/** Record that the pane's local shell is connected. `used` says that the terminal
+ *  already has restored text, or a command of its own to run. */
+export function noteShellConnected(paneId: string, used: boolean): void {
+  const r = entry(paneId);
+  r.shellConnected = true;
+  if (used) r.used = true;
+}
+
+/** Record that the app ran a command in the pane's shell. */
+export function noteCommandRun(paneId: string): void {
+  entry(paneId).used = true;
+}
+
+/**
+ * Whether the pane is a connected local shell that nothing has happened in: nothing
+ * typed, pasted, run or restored, and no agent started. A command can be run there
+ * without getting in the way of anything.
+ */
+export function isUntouched(paneId: string): boolean {
+  const r = runtime.get(paneId);
+  return !!r?.shellConnected && !r.used;
 }
 
 export function isAgentPane(paneId: string): boolean {
@@ -159,7 +183,10 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
   if (r.exited) return false;
   if (FOCUS_REPORT.test(data)) r.focusAt = now;
   const byUser = data.replace(NOT_KEYS, "") !== "";
-  if (byUser) r.inputAt = now;
+  if (byUser) {
+    r.inputAt = now;
+    r.used = true;
+  }
   // A line break inside a bracketed paste is text; it doesn't submit the line.
   // Alt+Backspace deletes a word, as Ctrl+W does.
   const typed = data
@@ -199,7 +226,9 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
 
 /** Explicit runtime status takes precedence over PTY silence heuristics. */
 export function noteRuntimeState(paneId: string, state: AgentState): void {
-  entry(paneId).externalState = state;
+  const r = entry(paneId);
+  r.externalState = state;
+  if (state === "disconnected") r.shellConnected = false;
 }
 
 export function reportedState(state: string | null): AgentState {
@@ -245,6 +274,7 @@ function forgetAgent(r: PaneRuntime): void {
 export function noteProgramReport(paneId: string, { state, app }: ProgramReport): void {
   const r = entry(paneId);
   if (r.exited) return;
+  r.used = true;
   if (state === "clear") {
     forgetAgent(r);
     return;
@@ -291,6 +321,7 @@ export function noteExit(paneId: string, code?: number): void {
     if (ranAgent) r.reportedDone = undefined;
   }
   r.exited = true;
+  r.shellConnected = false;
   r.code = code;
   r.herdrState = undefined;
   forgetAgent(r);

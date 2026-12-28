@@ -14,7 +14,7 @@ import {
   type ClipboardDeps,
 } from "./lib/terminalClipboard";
 import { useStore } from "./state/store";
-import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteProgramReport, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
+import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteCommandRun, noteProgramReport, noteShellConnected, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
 import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
@@ -213,6 +213,7 @@ export function TerminalPane({
     let disposed = false;
     let rendererFailed = false;
     let canPersistHistory = false;
+    let restoredText = false;
 
     // Stream PTY output -> xterm, and feed the activity tracker (drives the
     // agent running/idle/awaiting status dots and the question before closing).
@@ -290,6 +291,7 @@ export function TerminalPane({
             if (restored.status !== "supported") throw new Error(restored.reason);
             if (disposed || rendererFailed) return;
             term.write("\r\n\x1b[2m── restored from your last session ──\x1b[0m\r\n");
+            restoredText = true;
             setHistoryRestored(true);
           } catch (error) {
             if (!disposed) {
@@ -336,7 +338,9 @@ export function TerminalPane({
       sessionRef.current = opened;
       if (paneId) setPaneSession(paneId, opened.id);
       if (paneId && !runtime && ready) {
+        noteShellConnected(paneId, restoredText || !!initialCommand);
         registerPaneShell(paneId, (command) => {
+          noteCommandRun(paneId);
           void opened.write(command + "\r").catch(failedInput);
           term.focus();
         });

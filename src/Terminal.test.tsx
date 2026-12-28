@@ -14,7 +14,7 @@ vi.mock("./state/agentRuntime", async (original) => {
   return { ...real, markAgentPane: vi.fn(real.markAgentPane), noteInput: vi.fn(real.noteInput) };
 });
 import { TerminalPane } from "./Terminal";
-import { agentCommand, agentName, forgetPane, isAgentPane, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
+import { agentCommand, agentName, forgetPane, isAgentPane, isUntouched, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
 import { PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { runInPane } from "./lib/paneWriters";
 import { livePaneIds, snapshotAll } from "./lib/scrollbackRegistry";
@@ -213,6 +213,25 @@ describe("TerminalPane renderer boundary", () => {
     act(() => { mocks.exit({ payload: { sessionId: 10, code: 0 } }); });
     expect(runInPane("pane", "claude")).toBe(false);
     view.unmount(); expect(session.write).toHaveBeenCalledOnce();
+  });
+  it("is untouched once its shell is there, until a command runs in it", async () => {
+    mocks.invoke.mockResolvedValue(""); // nothing was saved
+    let opened!: (value: any) => void;
+    mocks.open.mockImplementation(() => new Promise((resolve) => { opened = resolve; }));
+    render(<TerminalPane paneId="pane" />); await settle();
+    expect(isUntouched("pane")).toBe(false);
+    await act(async () => { opened(connection()); }); await settle();
+    expect(isUntouched("pane")).toBe(true);
+    runInPane("pane", "ls"); expect(isUntouched("pane")).toBe(false);
+  });
+  it("is not untouched with restored text", async () => {
+    render(<TerminalPane paneId="pane" />); await settle();
+    expect(mocks.open).toHaveBeenCalledOnce(); expect(isUntouched("pane")).toBe(false);
+  });
+  it("is not untouched while its own command is being sent", async () => {
+    mocks.invoke.mockResolvedValue(""); mocks.initial.mockReturnValue(new Promise(() => {}));
+    render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
+    expect(mocks.initial).toHaveBeenCalledOnce(); expect(isUntouched("pane")).toBe(false);
   });
   it("offers a stopped agent once the shell is there, and says whether the text is history", async () => {
     mocks.state.terminals = [{ panes: [{ id: "pane", stopped: true, lastAgentCommand: "claude" }] }];

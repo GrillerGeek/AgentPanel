@@ -55,7 +55,8 @@ export function unregisterPaneShell(paneId: string): void {
 /**
  * Run `command` in the pane's own shell, as if typed there with Enter, and focus
  * the terminal. Only for a shell at an empty prompt. Returns `false` when the
- * shell isn't connected.
+ * shell isn't connected. `true` means that the command was sent to a connected
+ * shell, not that it arrived or ran: the terminal reports a failed write itself.
  */
 export function runInPane(paneId: string, command: string): boolean {
   const run = shells.get(paneId);

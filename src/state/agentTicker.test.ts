@@ -447,6 +447,27 @@ describe("the agent command saved with the session", () => {
     expect([pane(0).stopped, pane(1).stopped]).toEqual([undefined, undefined]);
   });
 
+  it.each([
+    ["the app closes", () => { window.dispatchEvent(new Event("beforeunload")); }],
+    ["the window is hidden", () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      visibility.mockRestore();
+    }],
+  ])("includes an agent started just before %s", (_, leave) => {
+    markAgentPane("p1", "claude"); // no tick after this
+    leave();
+    expect(localStorage.getItem(KEY)).toContain('"p1":"claude"');
+  });
+
+  it("is not lost when the shells end first as the app closes", () => {
+    markAgentPane("p1", "claude");
+    pass(1);
+    noteExit("p1", 0);
+    reopenApp();
+    expect(pane()).toMatchObject({ stopped: true, lastAgentCommand: "claude" });
+  });
+
   it("changes nothing on a tick without news", () => {
     markAgentPane("p1", "claude");
     pass(1);

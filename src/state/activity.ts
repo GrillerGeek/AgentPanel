@@ -87,6 +87,10 @@ export interface PaneRuntime {
   answering?: boolean;
   /** What has been typed since the last Enter. */
   line?: string;
+  /** The pane's own local shell is connected. */
+  shellConnected?: boolean;
+  /** The pane is no longer as a new terminal is (see `isUntouched`). */
+  used?: boolean;
   /** What Herdr says, or that the connection is lost. */
   externalState?: AgentState;
   /** The state as Herdr names it, which tells "done" from "idle". Null when it has

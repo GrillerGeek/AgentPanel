@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  agentCommand, agentName, echoOf, exitedAgent, forgetPane, isAgentPane, isPaneBusy, markAgentPane, noteExit, noteHerdrState, noteInput,
-  noteOutput, noteProgramReport, noteReconnect, noteRuntimeState, snapshotStates, submittedAt, takeReportedDone,
+  agentCommand, agentName, echoOf, exitedAgent, forgetPane, isAgentPane, isPaneBusy, isUntouched, markAgentPane, noteCommandRun, noteExit,
+  noteHerdrState, noteInput, noteOutput, noteProgramReport, noteReconnect, noteRuntimeState, noteShellConnected, snapshotStates, submittedAt,
+  takeReportedDone,
 } from "./agentRuntime";
 
 const NOW = 100_000;
@@ -207,6 +208,45 @@ describe("noteInput", () => {
     markAgentPane("p1", "claude");
     type("p1", "codex said this is wrong\r");
     expect(agentCommand("p1")).toBe("claude");
+  });
+});
+
+describe("isUntouched", () => {
+  it("is false until the shell is connected, and for an unknown pane", () => {
+    expect(isUntouched("p1")).toBe(false);
+    noteOutput("p1", "$ ");
+    expect(isUntouched("p1")).toBe(false);
+    noteShellConnected("p1", false);
+    expect(isUntouched("p1")).toBe(true);
+  });
+
+  it("is false when the terminal was used before its shell connected", () => {
+    noteShellConnected("p1", true);
+    expect(isUntouched("p1")).toBe(false);
+  });
+
+  it.each([
+    ["focus", "\x1b[I"], ["the mouse", "\x1b[<0;5;5M"], ["a device reply", "\x1b[?1;2c"], ["a colour reply", "\x1b]11;rgb:0/0/0\x07"],
+  ])("ignores %s", (_, data) => {
+    noteShellConnected("p1", false);
+    type("p1", data);
+    noteOutput("p1", "$ ");
+    expect(isUntouched("p1")).toBe(true);
+  });
+
+  it.each<[string, () => void]>([
+    ["a key", () => type("p1", "l")],
+    ["an arrow key, which recalls a command", () => type("p1", "\x1b[A")],
+    ["a paste", () => type("p1", "\x1b[200~ls\x1b[201~")],
+    ["a command run by the app", () => noteCommandRun("p1")],
+    ["an agent's start", () => markAgentPane("p1", "claude")],
+    ["an agent that came and went", () => { noteProgramReport("p1", { state: "idle" }); noteProgramReport("p1", { state: "clear" }); }],
+    ["the shell's exit, even if output follows", () => { noteExit("p1", 0); noteOutput("p1", "bye"); }],
+    ["a lost connection", () => noteRuntimeState("p1", "disconnected")],
+  ])("ends with %s", (_, use) => {
+    noteShellConnected("p1", false);
+    use();
+    expect(isUntouched("p1")).toBe(false);
   });
 });
 

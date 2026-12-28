@@ -19,7 +19,7 @@ import type {
   WorktreeStatus,
 } from "../types";
 import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
-import { agentCommand, isAgentPane, markAgentPane, paneBusy } from "./agentRuntime";
+import { agentCommand, isAgentPane, isUntouched, markAgentPane, paneBusy } from "./agentRuntime";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
 import { pasteToPane, runInPane } from "../lib/paneWriters";
@@ -239,7 +239,8 @@ interface AppState {
   attachHerdrTerminal: (endpoint: HerdrEndpoint, inventory: HerdrInventory, terminal: HerdrTerminal) => void;
   /** open an additional terminal (separate tab) for the active tab's worktree */
   duplicateActiveTerminal: () => void;
-  /** open a new terminal in the active worktree that auto-runs `command` */
+  /** run `command` in the active terminal if that is local, not split and still
+   *  untouched, and otherwise in a new terminal in the same worktree */
   runAgentInActive: (command: string) => void;
   /** add a second pane to the active tab (split) */
   splitActiveTab: () => void;
@@ -285,8 +286,9 @@ interface AppState {
   /** replace what is known about the agents (called by the 1s ticker) */
   setAgentStatus: (status: Record<string, AgentState>, unseenFinished: Record<string, true>) => void;
   /** keep each local pane's `lastAgentCommand` in step with what runs there
-   *  (called by the 1s ticker) */
-  syncAgentCommands: () => void;
+   *  (called by the 1s ticker). With `onlyAdd`, a command that is known stays even
+   *  if its agent is gone. */
+  syncAgentCommands: (onlyAdd?: boolean) => void;
   /** start the agent that stopped with the app in its pane again; does nothing
    *  while the pane's shell isn't connected */
   restartAgent: (paneId: string) => void;
@@ -390,6 +392,20 @@ function showRepository(repo: Repository) {
     expanded: { ...expanded, [repo.id]: true },
   });
   if (listed) pushToast(`${listed.name} is already in your list.`, "info");
+}
+
+/** Start an agent in the pane's own shell, and note that it runs there. Its tab is
+ *  called `title`, if given, unless the user named it. Returns `false` and changes
+ *  nothing when the shell isn't connected. */
+function startAgentIn(paneId: string, command: string, title?: string): boolean {
+  if (!runInPane(paneId, command)) return false;
+  markAgentPane(paneId, command);
+  useStore.setState((s) => ({
+    terminals: mapPanes(s.terminals, (p) => (p.id === paneId ? { ...p, lastAgentCommand: command, stopped: undefined } : p))
+      // A tab is named by its first pane, so an agent in the second one doesn't count.
+      .map((t) => (t.panes[0]?.id === paneId ? { ...t, agent: true, title: (!t.titlePinned && title) || t.title } : t)),
+  }));
+  return true;
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -775,7 +791,10 @@ export const useStore = create<AppState>((set, get) => ({
   runAgentInActive: (command) => {
     const active = get().terminals.find((t) => t.id === get().activeTabId);
     if (!active || active.attachment) return;
-    const tab = newTab(active.worktreeId, active.cwd, `${active.title} · ${command}`, command, true, active.remote, active.repoId);
+    const title = `${active.title} · ${command}`;
+    const [pane, second] = active.panes;
+    if (!active.remote && !second && isUntouched(pane.id) && startAgentIn(pane.id, command, title)) return;
+    const tab = newTab(active.worktreeId, active.cwd, title, command, true, active.remote, active.repoId);
     set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
@@ -907,12 +926,13 @@ export const useStore = create<AppState>((set, get) => ({
 
   setAgentStatus: (agentStatus, unseenFinished) => set({ agentStatus, unseenFinished }),
 
-  syncAgentCommands: () =>
+  syncAgentCommands: (onlyAdd = false) =>
     set((s) => {
       const terminals = mapPanes(s.terminals, (p) => {
         // A stopped agent is still on offer until another one runs there.
         if (p.runtime || (p.stopped && !isAgentPane(p.id))) return p;
         const command = agentCommand(p.id);
+        if (onlyAdd && !command) return p;
         return p.stopped || p.lastAgentCommand !== command ? { ...p, lastAgentCommand: command, stopped: undefined } : p;
       });
       return terminals === s.terminals ? s : { terminals };
@@ -921,13 +941,7 @@ export const useStore = create<AppState>((set, get) => ({
   restartAgent: (paneId) => {
     const pane = get().terminals.flatMap((t) => t.panes).find((p) => p.id === paneId);
     const command = pane?.stopped ? pane.lastAgentCommand : undefined;
-    if (!command || !runInPane(paneId, command)) return;
-    markAgentPane(paneId, command);
-    set((s) => ({
-      terminals: mapPanes(s.terminals, (p) => (p.id === paneId ? { ...p, stopped: undefined } : p))
-        // A tab is named by its first pane, so an agent in the second one doesn't count.
-        .map((t) => (t.panes[0]?.id === paneId ? { ...t, agent: true } : t)),
-    }));
+    if (command) startAgentIn(paneId, command);
   },
 
   dismissStopped: (paneId) =>
@@ -1442,8 +1456,11 @@ function flushNotes() {
   }
 }
 /** Same for the debounced session write, so tab state (incl. auto-inherited
- *  titles) isn't lost if the app quits within the debounce window. */
+ *  titles) isn't lost if the app quits within the debounce window. Includes agents
+ *  started since the last tick. Those that are gone stay in, since shells may be
+ *  ending because the app is closing. */
 function flushSession() {
+  useStore.getState().syncAgentCommands(true);
   if (sessionWriteTimer === undefined) return;
   clearTimeout(sessionWriteTimer);
   sessionWriteTimer = undefined;

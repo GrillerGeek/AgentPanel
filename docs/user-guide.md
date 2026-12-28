@@ -20,7 +20,9 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
 3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
-   buttons run their configured command in a new terminal for the active worktree.
+   buttons run their configured command in the open terminal if it is a Local PTY one that is
+   not split and has not been used: nothing was typed, run or restored in it. Otherwise, or while
+   its shell is still starting, they open a new terminal for the active worktree.
 4. For a separate task, expand the repository and choose **New worktree**. Enter a branch
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with

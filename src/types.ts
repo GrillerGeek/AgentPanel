@@ -75,7 +75,7 @@ export interface TerminalTab {
   splitRatio?: number;
   /** optional user-assigned tab color (hex), shown as a left accent stripe */
   color?: string;
-  /** created via agent quick-launch (▶ claude / codex); eligible for auto-title */
+  /** an agent was started from the app in the first pane; eligible for auto-title */
   agent?: boolean;
   /** user renamed this tab; stop inheriting titles from the running program */
   titlePinned?: boolean;
