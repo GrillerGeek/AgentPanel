@@ -106,6 +106,10 @@ export interface Settings {
   fontSize: number;
   /** sidebar width in px; drag the divider next to the sidebar to change */
   sidebarWidth: number;
+  /** width in px of Review and Notes; drag the divider next to the panel to change */
+  reviewWidth: number;
+  /** wrap long lines in Review */
+  wrapDiff: boolean;
   /** OS + in-app notifications when an agent out of view finishes, needs input or exits */
   notifications: boolean;
   /** agent tabs take their title from the running CLI session (OSC title) */

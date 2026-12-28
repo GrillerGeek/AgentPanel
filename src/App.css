@@ -288,14 +288,14 @@ body,
   min-height: 0;
 }
 
-/* Replaces the sidebar's old border-right; same look as .pane-divider. */
-.sidebar-divider {
+/* Sidebar, Review and Notes dividers; same look as .pane-divider. */
+.resize-handle {
   flex: 0 0 5px;
   align-self: stretch;
   cursor: col-resize;
   background: var(--border);
 }
-.sidebar-divider:hover {
+.resize-handle:is(:hover, :focus-visible) {
   background: var(--accent);
 }
 
@@ -1475,8 +1475,9 @@ kbd {
 
 /* ---- Terminal stack (all panes mounted; only active visible) ---- */
 .terminal-stack {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 0;
+  /* Review and Notes give up width first. */
+  min-width: min(360px, 100%);
   min-height: 0;
   position: relative;
   padding: 4px;
@@ -1490,11 +1491,10 @@ kbd {
 }
 
 .notes-panel {
-  flex: 0 0 300px;
-  width: 300px;
+  flex: 0 1 var(--review-width, 460px);
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--border);
 }
 
 .notes-textarea {
@@ -1693,11 +1693,9 @@ kbd {
 .diff-panel {
   display: flex;
   flex-direction: column;
-  flex: 0 0 460px;
-  width: 460px;
-  min-width: 320px;
+  flex: 0 1 var(--review-width, 460px);
+  min-width: 0;
   overflow: auto;
-  border-left: 1px solid var(--border);
   background: var(--bg);
   font-size: var(--t-sm);
 }
@@ -1952,6 +1950,11 @@ kbd {
 .diff-text {
   flex: 1;
   overflow-x: auto;
+}
+.diff-wrap .diff-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .diff-comment {
   display: flex;

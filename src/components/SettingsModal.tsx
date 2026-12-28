@@ -355,6 +355,18 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <label className="settings-check">
             <input
               type="checkbox"
+              checked={settings.wrapDiff}
+              onChange={(e) => updateSettings({ wrapDiff: e.currentTarget.checked })}
+            />
+            <span>Wrap long lines in Review</span>
+          </label>
+          <small>With this off, long lines scroll sideways. Applies instantly.</small>
+        </div>
+
+        <div className="settings-field">
+          <label className="settings-check">
+            <input
+              type="checkbox"
               checked={settings.webgl}
               onChange={(e) => updateSettings({ webgl: e.currentTarget.checked })}
             />

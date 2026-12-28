@@ -94,6 +94,8 @@ const DEFAULT_SETTINGS: Settings = {
   fontFamily: "Cascadia Code",
   fontSize: 14,
   sidebarWidth: 260,
+  reviewWidth: 460,
+  wrapDiff: true,
   notifications: true,
   autoTabTitles: true,
   confirmsDisabled: [],

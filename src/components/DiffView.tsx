@@ -77,6 +77,7 @@ export function DiffView({
     setOpenEditor(null);
   }
   const comments = useStore((s) => s.diffComments[worktreeId] ?? EMPTY_COMMENTS);
+  const wrap = useStore((s) => s.settings.wrapDiff);
   // Not their texts, so typing doesn't render the whole diff again.
   const draftKeys = useStore(useShallow((s) => Object.keys(s.diffDrafts)));
 
@@ -172,7 +173,7 @@ export function DiffView({
     list.length === 0 ? [] : [<p key={title} className="diff-unplaced-title">{title}</p>, ...withOldPlace(list)];
 
   return (
-    <div className="diff-view">
+    <div className={wrap ? "diff-view diff-wrap" : "diff-view"}>
       {error !== null && (
         <p role="alert">
           {!unread ? "Couldn't refresh this diff, so it may be out of date"

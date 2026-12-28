@@ -6,12 +6,13 @@ import { Sidebar } from "./components/Sidebar";
 import { TabBar } from "./components/TabBar";
 import { Icon } from "./components/Icon";
 import { Toasts } from "./components/Toasts";
+import { ResizeHandle } from "./components/ResizeHandle";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
 import { NotesPanel } from "./components/NotesPanel";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { TelemetryBanner } from "./components/TelemetryBanner";
-import { useStore } from "./state/store";
+import { useStore, selectActiveWorktreeId } from "./state/store";
 import { sortActiveSessions } from "./state/activity";
 import { tickAgents } from "./state/agentTicker";
 import { applyTheme, schemeBySlug } from "./themes/apply";
@@ -62,49 +63,9 @@ function PaneDivider({ onResize }: { onResize: (ratio: number) => void }) {
 
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 500;
-
-/** Draggable divider between the sidebar and the content area. Live-resizes via
- *  the --sidebar-width CSS variable (no re-render per move); the final width is
- *  committed to settings on release. Double-click fits the sidebar to its
- *  widest row (repo/worktree names use nowrap+ellipsis, so a max-content
- *  measurement yields the full untruncated width). */
-function SidebarDivider({ onCommit }: { onCommit: (px: number) => void }) {
-  const onPointerDown = (e: ReactPointerEvent) => {
-    e.preventDefault();
-    const host = e.currentTarget.parentElement as HTMLElement;
-    const rect = host.getBoundingClientRect();
-    let px = 0;
-    const move = (ev: PointerEvent) => {
-      px = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, ev.clientX - rect.left));
-      host.style.setProperty("--sidebar-width", `${px}px`);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      if (px) onCommit(px);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-  return (
-    <div
-      className="sidebar-divider"
-      onPointerDown={onPointerDown}
-      onDoubleClick={(e) => {
-        const host = e.currentTarget.parentElement as HTMLElement;
-        const sidebar = host.querySelector<HTMLElement>(".sidebar");
-        if (!sidebar) return;
-        // Measure and restore synchronously — no paint happens in between.
-        const prev = sidebar.style.flexBasis;
-        sidebar.style.flexBasis = "max-content";
-        const fit = Math.ceil(sidebar.getBoundingClientRect().width);
-        sidebar.style.flexBasis = prev;
-        onCommit(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, fit)));
-      }}
-      title="Drag to resize sidebar — double-click to fit content"
-    />
-  );
-}
+// Review and Notes share one width.
+const REVIEW_MIN = 320;
+const REVIEW_MAX = 900;
 
 const SHORTCUTS = defaultShortcuts(IS_MAC);
 
@@ -129,6 +90,8 @@ function App() {
   const pushToast = useStore((s) => s.pushToast);
   const theme = useStore((s) => s.settings.theme);
   const sidebarWidth = useStore((s) => s.settings.sidebarWidth);
+  const reviewWidth = useStore((s) => s.settings.reviewWidth);
+  const activeWorktreeId = useStore(selectActiveWorktreeId);
   const updateSettings = useStore((s) => s.updateSettings);
   const notesOpen = useStore((s) => s.notesOpen);
   const toggleNotes = useStore((s) => s.toggleNotes);
@@ -406,7 +369,15 @@ function App() {
       <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
         <Sidebar onBrowseMachines={() => setMachinesOpen(true)} />
-        <SidebarDivider onCommit={(px) => updateSettings({ sidebarWidth: px })} />
+        <ResizeHandle
+          side="left"
+          value={sidebarWidth}
+          min={SIDEBAR_MIN}
+          max={SIDEBAR_MAX}
+          label="Resize sidebar"
+          onCommit={(px) => updateSettings({ sidebarWidth: px })}
+          fitOnDoubleClick
+        />
         <main className="content">
           {terminals.length === 0 ? (
             <div className="placeholder">
@@ -431,7 +402,7 @@ function App() {
                 onToggleDiff={toggleDiff}
                 diffOpen={diffOpen}
               />
-              <div className="content-row">
+              <div className="content-row" style={{ "--review-width": `${reviewWidth}px` } as CSSProperties}>
                 <div className="terminal-stack">
                   {/* All tabs (and their panes) stay mounted so PTYs keep running
                       in parallel; only the active tab is visible. The xterm chunk
@@ -487,6 +458,17 @@ function App() {
                   ))}
                   </Suspense>
                 </div>
+                {/* One of the two can be open. */}
+                {(notesOpen || diffOpen) && activeWorktreeId && (
+                  <ResizeHandle
+                    side="right"
+                    value={reviewWidth}
+                    min={REVIEW_MIN}
+                    max={REVIEW_MAX}
+                    label={notesOpen ? "Resize Notes" : "Resize Review"}
+                    onCommit={(px) => updateSettings({ reviewWidth: px })}
+                  />
+                )}
                 <NotesPanel />
                 <Suspense fallback={null}>
                   <DiffPanel />

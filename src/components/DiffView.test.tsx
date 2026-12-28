@@ -62,6 +62,15 @@ describe("DiffView", () => {
     );
   });
 
+  it("wraps long lines unless that setting is off, without opening the file again", async () => {
+    renderDiffView();
+    const view = (await screen.findByRole("button", { name: "Comment on this file" })).closest(".diff-view");
+    expect(view).toHaveClass("diff-wrap");
+    act(() => useStore.getState().updateSettings({ wrapDiff: false }));
+    expect(view).not.toHaveClass("diff-wrap");
+    act(() => useStore.getState().updateSettings({ wrapDiff: true }));
+  });
+
   it("says when a file is too large to show", async () => {
     vi.mocked(invoke).mockResolvedValue("diff --git a/src/a.ts b/src/a.ts\nnew file mode 100644\nindex 00..11\nToo large to show\n");
     renderDiffView();

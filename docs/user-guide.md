@@ -34,6 +34,10 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    **Open in editor** for a local checkout. Review, Notes and Settings stay at the right end of
    the tab bar; in a narrow window Review and Notes show only their icons. GitHub PR/CI
    information requires the `gh` CLI.
+   Drag the left edge of Review or Notes to change the width, which both share. You can also
+   move to the edge with the keyboard: the arrow keys move it, and Home and End make the panel
+   as narrow or as wide as it goes. In a narrow window the panel gives up width so that the
+   terminal keeps its room. The sidebar's edge works the same way.
 
 The default **Local PTY** runtime starts a shell owned by AgentPanel. Closing the app stops
 those shells. Session restore can reopen tabs and restore saved terminal text, but that text
@@ -297,6 +301,9 @@ Use the remote terminal for file operations; use Git review for the supported di
 the name are the lines added and removed, with zeros left out. In a diff, each block of changes
 is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
 lines were removed.
+
+Long lines wrap. To scroll them sideways instead, turn off **Wrap long lines in Review** in
+**Settings**.
 
 The line at the top says what a local worktree is compared with, such as **Compared with
 origin/main, 3 commits**: the list has everything that changed since the worktree left that branch.
