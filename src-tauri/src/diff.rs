@@ -368,12 +368,15 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     let mut untracked: HashSet<&str> = untracked.split('\0').filter(|l| !l.is_empty()).collect();
 
     // One that was removed from git, but is on the disk, is listed as deleted so far.
-    // What counts is how the file on the disk differs from the base.
+    // That is right while it is the same as in the base, since a commit would delete
+    // it. Otherwise it has new text to review.
     let removed: HashSet<&str> = out.iter().filter_map(|f| untracked.take(f.path.as_str())).collect();
     if !removed.is_empty() {
-        out.retain(|f| !removed.contains(f.path.as_str()));
         if let Some(index) = BaseIndex::new(worktree_path, &base, &removed)? {
-            out.extend(parse_numstat(&index.diff(worktree_path, &["--numstat", "-z"])?));
+            let edited = parse_numstat(&index.diff(worktree_path, &["--numstat", "-z"])?);
+            let paths: HashSet<&str> = edited.iter().map(|f| f.path.as_str()).collect();
+            out.retain(|f| !paths.contains(f.path.as_str()));
+            out.extend(edited);
         }
     }
 
@@ -478,7 +481,12 @@ pub fn diff_file_patch(worktree_path: &str, file: &str) -> Result<String, String
     if untracked.split('\0').any(|path| path == file) {
         if let Some(base) = &base {
             if let Some(index) = BaseIndex::new(worktree_path, base, &HashSet::from([file]))? {
-                return index.diff(worktree_path, &["--full-index"]);
+                let edited = index.diff(worktree_path, &["--full-index"])?;
+                if !edited.is_empty() {
+                    return Ok(edited);
+                }
+                // The same as in the base, so what is left is that git no longer has it.
+                return Ok(run_git(worktree_path, &["diff", "--no-renames", "--full-index", base, "--", file])?);
             }
         }
         return match large_file_patch(worktree_path, file)? {
@@ -879,18 +887,18 @@ mod tests {
     }
 
     #[test]
-    fn a_file_removed_from_git_but_kept_as_it_is_on_disk_is_not_listed() {
+    fn a_file_removed_from_git_but_kept_as_it_is_on_disk_is_listed_as_deleted() {
         let base_dir = scratch("rmcached");
         let repo = base_dir.join("repo");
         init_repo(&repo);
         run_raw(&repo, &["rm", "--cached", "README.md"]);
-        assert_eq!(listed(&repo), []);
-        assert_eq!(patch_of(&repo, "README.md"), "");
-
-        // Ignored, it won't be added again, so it really goes.
-        fs::write(repo.join(".git").join("info").join("exclude"), "README.md\n").unwrap();
-        assert_eq!(listed(&repo), [("README.md".to_string(), "deleted".to_string(), true)]);
-        assert!(patch_of(&repo, "README.md").contains("-hi"));
+        // A commit would delete it, whether or not it is ignored.
+        for ignored in ["", "README.md\n"] {
+            fs::write(repo.join(".git").join("info").join("exclude"), ignored).unwrap();
+            assert_eq!(listed(&repo), [("README.md".to_string(), "deleted".to_string(), true)], "{ignored}");
+            let patch = patch_of(&repo, "README.md");
+            assert!(patch.contains("deleted file mode") && patch.contains("-hi"), "{patch}");
+        }
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -911,7 +919,9 @@ mod tests {
         fs::write(repo.join("blob.bin"), "a\0c").unwrap();
 
         let names = ["[a].txt", "blob.bin", "committed.txt"];
-        assert_eq!(listed(&repo), names.map(|n| (n.to_string(), "modified".to_string(), true)));
+        let mut expected = names.map(|n| (n.to_string(), "modified".to_string(), true)).to_vec();
+        expected.push(("same.bin".to_string(), "deleted".to_string(), true));
+        assert_eq!(listed(&repo), expected);
         let files = diff_files(&repo.to_string_lossy()).unwrap();
         assert_eq!((files[0].added, files[0].removed, files[0].binary), (1, 1, false));
         assert!(files[1].binary);

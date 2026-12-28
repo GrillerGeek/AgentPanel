@@ -311,8 +311,8 @@ the tick goes away and the file says **Changed**. Committing a file as it is kee
 does restarting AgentPanel. A file whose diff can't be read shows no tick until it can.
 
 A new text file over 1 MB in a local worktree is listed, but not shown. You can still comment on it
-and tick **Viewed**. A file that was removed from git but is still in the folder is compared as it
-is there; if it is ignored, it is listed as deleted.
+and tick **Viewed**. A file that was removed from git but is still in the folder is listed as
+deleted, since a commit would delete it. Once its text there is different, it is listed as modified.
 
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
 write a comment. The button at the top puts the worktree's comments that are not yet sent or
