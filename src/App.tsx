@@ -193,7 +193,9 @@ function App() {
   // finishing or needing input is still noticed. Also when the window gains or
   // loses focus, since that decides what the user can see.
   useEffect(() => {
-    const t = setInterval(() => tickAgents(Date.now(), document.hasFocus()), 1000);
+    const tick = () => tickAgents(Date.now(), document.hasFocus());
+    tick();
+    const t = setInterval(tick, 1000);
     const onFocus = () => tickAgents(Date.now(), true);
     const onBlur = () => tickAgents(Date.now(), false);
     window.addEventListener("focus", onFocus);

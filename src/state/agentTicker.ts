@@ -113,7 +113,7 @@ export function tickAgents(now: number, windowFocused: boolean): void {
       else known[paneId] = state;
     }
     const exit = state === "exited" ? exitedAgent(paneId) : undefined;
-    if (state === "exited" && !exit) known[paneId] = state;
+    if (state === "exited" && (!exit || exit.seen)) known[paneId] = state;
     if (exit && !exit.seen && prev[paneId] !== state && tabByPane.has(paneId)) unseen[paneId] = true;
     // Without reports, a short burst of output is no work.
     const works = state === "running" && (reportsStatus(paneId) || watch.finish?.worked);

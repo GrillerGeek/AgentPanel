@@ -52,6 +52,16 @@ it("marks what finished in the active tab as seen when the window gets focus", (
   expect(s().unseenFinished).toEqual({});
 });
 
+it("knows at launch what the user can see", () => {
+  cleanup();
+  forgetPanes();
+  useStore.setState({ unseenFinished: { p1: true } });
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  render(<App />);
+  hasFocus.mockRestore();
+  expect(s().unseenFinished).toEqual({});
+});
+
 it("knows at once when the window loses focus", () => {
   useStore.setState({ unseenFinished: {}, settings: { ...s().settings, notifications: false } });
   fireEvent.focus(window);

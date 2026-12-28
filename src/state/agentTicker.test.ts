@@ -455,7 +455,7 @@ describe("exits", () => {
     expect(unseen()).toEqual([]);
   });
 
-  it("does not mark an exit the user saw before leaving within the second", () => {
+  it("does not mark or alert about an exit the user saw before leaving within the second", () => {
     markAgentPane("p1", "claude");
     s().setActiveTab("t1");
     pass(1);
@@ -463,6 +463,7 @@ describe("exits", () => {
     s().setActiveTab("t3");
     pass(3);
     expect(unseen()).toEqual([]);
+    expect(alerts()).toEqual([]);
   });
 });
 
