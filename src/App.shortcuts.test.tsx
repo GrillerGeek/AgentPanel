@@ -8,11 +8,15 @@ import { useStore } from "./state/store";
 // Pin the platform so the shortcuts are the same on every machine that runs this.
 vi.mock("./lib/platform", () => ({ IS_MAC: false }));
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "list_repositories" ? [] : undefined)),
+  invoke: vi.fn((cmd: string) =>
+    Promise.resolve(["list_repositories", "list_shells", "list_fonts"].includes(cmd) ? [] : undefined)),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 vi.mock("./lib/appInfo", () => ({ applyVersionWindowTitle: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("./lib/telemetry", () => ({ initTelemetry: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("./lib/telemetry", () => ({
+  initTelemetry: vi.fn().mockResolvedValue(undefined),
+  getTelemetryConsent: vi.fn().mockResolvedValue({ consent: "denied" }),
+}));
 vi.mock("./Terminal", () => ({ TerminalPane: () => null }));
 vi.mock("./components/TelemetryBanner", () => ({ TelemetryBanner: () => null }));
 
@@ -29,13 +33,68 @@ beforeEach(async () => {
     activeTabId: "t1",
     agentStatus: { p1: "running", p2: "running" },
   });
-  await screen.findAllByTitle("Close pane");
+  await screen.findByRole("button", { name: "Close left pane" });
 });
 
 afterEach(() => {
   if (s().confirmState) s().resolveConfirm(false);
   cleanup();
-  useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], worktrees: {} });
+  useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], repositories: [], worktrees: {} });
+});
+
+describe("window layout", () => {
+  it("puts banners below the terminals and toasts above the banners", () => {
+    act(() => useStore.setState({ updateStatus: "ready", updateVersion: "9.9.9", toasts: [{ id: 1, kind: "info", message: "Saved" }] }));
+    const body = document.querySelector(".body")!;
+    expect(body).toContainElement(screen.getByText("Saved"));
+    expect(body.nextElementSibling).toContainElement(screen.getByRole("button", { name: "Restart now" }));
+    act(() => useStore.setState({ updateStatus: "idle", updateVersion: null, toasts: [] }));
+  });
+
+  it("shows a question over an open dialog, and opens nothing over the question", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Machines & terminals" }));
+    await screen.findByRole("dialog", { name: "Machines & terminals" });
+    act(() => void s().requestConfirm({ message: "Remove?" }));
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    const dialogs = screen.getAllByRole("dialog");
+    expect(dialogs[dialogs.length - 1]).toHaveAccessibleName("Remove?");
+    await userEvent.keyboard("{Escape}");
+    expect(s().confirmState).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Machines & terminals" })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/run a command/)).toBeNull();
+  });
+});
+
+describe("the palette over Settings", () => {
+  it("is on top, and Escape closes only it, so unsaved settings stay", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const editor = await screen.findByRole("textbox", { name: /^Editor command/ });
+    await userEvent.type(editor, "-insiders");
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    const input = await screen.findByPlaceholderText(/run a command/);
+    const backdrops = document.querySelectorAll(".palette-backdrop");
+    expect(backdrops[backdrops.length - 1]).toContainElement(input);
+    await userEvent.type(input, "{Escape}");
+    expect(input).not.toBeInTheDocument();
+    expect(editor).toBeInTheDocument();
+    expect(editor).toHaveValue("code-insiders");
+    await userEvent.keyboard("{Escape}");
+    expect(editor).not.toBeInTheDocument();
+  });
+});
+
+describe("Settings from the palette", () => {
+  it("closes the pull request list, so Settings is not underneath it", async () => {
+    const openFromPalette = async (command: string) => {
+      fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+      await userEvent.click(await screen.findByText(command));
+    };
+    await openFromPalette("Pull requests across all repos…");
+    await screen.findByRole("dialog", { name: "Pull requests across all repos" });
+    await openFromPalette("Open settings…");
+    await screen.findByRole("textbox", { name: /^Editor command/ });
+    expect(screen.queryByRole("dialog", { name: "Pull requests across all repos" })).toBeNull();
+  });
 });
 
 describe("closing from the window", () => {
@@ -67,10 +126,16 @@ describe("closing from the window", () => {
     expect(hold()).toBe(false);
   });
 
-  it("asks on the pane ✕ when its agent is working", () => {
-    fireEvent.click(screen.getAllByTitle("Close pane")[0]);
+  it("asks on a pane's close button when its agent is working", () => {
+    fireEvent.click(screen.getByRole("button", { name: "Close left pane" }));
     expect(s().confirmState?.dontAskKey).toBe("close-running-tab");
     expect(s().terminals[0].panes).toHaveLength(2);
+  });
+
+  it("closes the pane its button names", async () => {
+    useStore.setState({ agentStatus: {} });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Close right pane" })); });
+    expect(s().terminals[0].panes.map((p) => p.id)).toEqual(["p1"]);
   });
 
   it("asks from the palette when an agent is working", async () => {
@@ -80,7 +145,11 @@ describe("closing from the window", () => {
   });
 
   it("asks before closing the session from the palette or the session list", async () => {
-    fireEvent.click(screen.getByTitle("Close all terminals in this worktree"));
+    act(() => useStore.setState({
+      repositories: [{ id: "r", path: "/r", name: "shop-api", isGit: true, defaultBranch: null }],
+      worktrees: { r: [{ id: "/wt1", repoId: "r", path: "/wt1", name: "feature", branch: "feature", isPrimary: true }] },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Close feature in shop-api" }));
     expect(s().confirmState?.message).toMatch(/^Close all terminals in/);
     s().resolveConfirm(false);
     fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });

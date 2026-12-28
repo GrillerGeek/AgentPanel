@@ -1194,6 +1194,23 @@ export function worktreeLabels(
   return out;
 }
 
+/**
+ * What a session is called in the session list and in Notes: an imported terminal
+ * by its title, a worktree or folder by its label (from `worktreeLabels`), a
+ * remote session without either by its tab title.
+ */
+export function sessionName(
+  worktreeId: string,
+  terminals: TerminalTab[],
+  labels: Record<string, { branch: string }>,
+): string {
+  const tabs = terminals.filter((t) => t.worktreeId === worktreeId);
+  return tabs.find((t) => t.attachment)?.title
+    ?? labels[worktreeId]?.branch
+    ?? tabs.find((t) => t.remote)?.title
+    ?? "terminal";
+}
+
 // Bump the active worktree's MRU stamp whenever it changes. A subscriber (rather
 // than edits at every activeTabId mutation site) catches all paths — tab clicks,
 // session clicks, opens, closes — in one place. The module-level guard makes the

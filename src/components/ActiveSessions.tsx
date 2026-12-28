@@ -1,15 +1,17 @@
 import { useMemo } from "react";
-import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
+import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import {
   aggregateAgentState,
   agentStateLabel,
+  sessionStatusText,
   sortActiveSessions,
   type AgentState,
 } from "../state/activity";
+import { Icon } from "./Icon";
 
 /**
- * The "Active terminals" section pinned to the top of the sidebar: every worktree
- * that currently has running terminals, shown as repo / branch. Clicking one makes
+ * The "Sessions" section pinned to the top of the sidebar: every worktree that has
+ * terminals open, with its repository and what its agent needs. Clicking one makes
  * it the active session (its tabs fill the tab bar); the active one is highlighted
  * so it's always clear which repo/branch you're working in.
  */
@@ -24,14 +26,15 @@ export function ActiveSessions() {
   const setActiveWorktree = useStore((s) => s.setActiveWorktree);
   const requestCloseSession = useStore((s) => s.requestCloseSession);
 
-  // Distinct worktrees with terminals, in first-appearance order, with tab counts
-  // and an aggregated agent state (most attention-worthy pane wins).
+  // Distinct worktrees with terminals, in first-appearance order, with terminal
+  // counts (a split tab has two) and an aggregated agent state (most
+  // attention-worthy pane wins).
   const counts = new Map<string, number>();
   const order: string[] = [];
   const stateByWorktree: Record<string, AgentState> = {};
   for (const t of terminals) {
     if (!counts.has(t.worktreeId)) order.push(t.worktreeId);
-    counts.set(t.worktreeId, (counts.get(t.worktreeId) ?? 0) + 1);
+    counts.set(t.worktreeId, (counts.get(t.worktreeId) ?? 0) + t.panes.length);
   }
   for (const wtId of order) {
     const states = terminals
@@ -52,14 +55,19 @@ export function ActiveSessions() {
   return (
     <div className="sessions">
       <div className="sidebar-header">
-        <span>Active terminals</span>
+        <span>Sessions</span>
       </div>
       <div className="session-list">
         {sortedOrder.map((worktreeId) => {
           const remoteTab = terminals.find((t) => t.worktreeId === worktreeId && t.remote);
-          const label = labels[worktreeId] ?? (remoteTab ? { repo: `${repositories.find((r) => r.id === remoteTab.repoId)?.name ?? "remote project"} · ${remoteTab.remote!.machine}`, branch: remoteTab.title } : undefined);
           const imported = terminals.find((t) => t.worktreeId === worktreeId && t.attachment);
-          const remote = !!remoteTab;
+          const detaches = !!(imported || remoteTab);
+          const branch = sessionName(worktreeId, terminals, labels);
+          const repo = imported?.attachment!.machine ?? labels[worktreeId]?.repo
+            ?? (remoteTab && `${repositories.find((r) => r.id === remoteTab.repoId)?.name ?? "remote project"} · ${remoteTab.remote!.machine}`);
+          const count = counts.get(worktreeId)!;
+          const terminalCount = count > 1 ? `${count} terminals` : "";
+          const state = stateByWorktree[worktreeId] ?? null;
           const active = worktreeId === activeWorktreeId;
           return (
             <div key={worktreeId} className={`session-row ${active ? "active" : ""}`}>
@@ -67,28 +75,28 @@ export function ActiveSessions() {
                 className="session"
                 onClick={() => setActiveWorktree(worktreeId)}
                 title={
-                  (imported ? `${imported.attachment!.machine} / ${imported.attachment!.session} / ${imported.cwd}` : label ? `${label.repo} / ${label.branch}` : worktreeId) +
-                  (stateByWorktree[worktreeId] ? ` — ${agentStateLabel(stateByWorktree[worktreeId])}` : "")
+                  (imported ? `${imported.title}\n${imported.attachment!.machine} / ${imported.attachment!.session} / ${imported.cwd}` : repo ? `${repo} / ${branch}` : worktreeId) +
+                  (terminalCount && `, ${terminalCount}`) +
+                  (state ? ` — ${agentStateLabel(state)}` : "")
                 }
               >
-                {stateByWorktree[worktreeId] && (
-                  <span
-                    className={`agent-dot agent-${stateByWorktree[worktreeId]}`}
-                    aria-label={agentStateLabel(stateByWorktree[worktreeId])}
-                  />
-                )}
-                <span className="session-branch">{imported?.title ?? label?.branch ?? "terminal"}</span>
-                {(imported || label?.repo) && <span className="session-repo">{imported?.attachment?.machine ?? label?.repo}</span>}
-                <span className="session-count" title={`${counts.get(worktreeId)} terminal(s)`}>
-                  {counts.get(worktreeId)}
+                <span className={`agent-dot agent-${state ?? "unknown"}`} aria-hidden />
+                <span className="session-text">
+                  {/* The {" "}s take no room; they keep the words apart in the button's name. */}
+                  <span className="session-branch">{branch}</span>{" "}
+                  <span className="session-sub">
+                    <span className="session-repo">{[repo, terminalCount].filter(Boolean).join(", ")}</span>{" "}
+                    <span className={`session-state state-${state ?? "unknown"}`}>{sessionStatusText(state)}</span>
+                  </span>
                 </span>
               </button>
               <button
-                className="icon-btn"
-                title={imported || remote ? "Detach terminals (leave programs running)" : "Close all terminals in this worktree"}
+                className="icon-btn row-action"
+                aria-label={`${detaches ? "Detach" : "Close"} ${branch}${repo ? ` ${detaches ? "from" : "in"} ${repo}` : ""}`}
+                title={detaches ? "Detach terminals (leave programs running)" : "Close all terminals in this worktree"}
                 onClick={() => void requestCloseSession(worktreeId)}
               >
-                ✕
+                <Icon name="close" />
               </button>
             </div>
           );

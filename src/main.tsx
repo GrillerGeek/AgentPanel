@@ -1,4 +1,7 @@
 import ReactDOM from "react-dom/client";
+// Before App, so that App.css wins over the base rules.
+import "./styles/tokens.css";
+import "./styles/base.css";
 import App from "./App";
 
 // NOTE: React.StrictMode is intentionally omitted for the Phase 0 spike — its

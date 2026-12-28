@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
 import { restartToUpdate } from "../lib/updater";
+import { Button } from "./Button";
 
 /**
  * Slim, non-blocking bar shown when an update has been downloaded and staged
@@ -21,14 +22,14 @@ export function UpdateBanner() {
   if (status !== "ready" || dismissed) return null;
 
   return (
-    <div className="update-banner">
-      <span className="update-banner-text">AgentPanel v{version} is ready.</span>
-      <button className="update-banner-restart" onClick={() => void restartToUpdate()}>
-        Restart now
-      </button>
-      <button className="update-banner-later" onClick={() => setDismissed(true)}>
+    <div className="banner">
+      <span className="banner-text">AgentPanel v{version} is ready.</span>
+      <Button variant="quiet" onClick={() => setDismissed(true)}>
         Later
-      </button>
+      </Button>
+      <Button onClick={() => void restartToUpdate()}>
+        Restart now
+      </Button>
     </div>
   );
 }

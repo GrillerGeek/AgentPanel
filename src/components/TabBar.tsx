@@ -1,4 +1,7 @@
 import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,9 +12,83 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
 import { aggregateAgentState, agentStateLabel, type AgentState } from "../state/activity";
 import { displayLabels } from "../lib/tabLabels";
+import { Icon } from "./Icon";
 
 // Tab color swatches for the right-click menu.
 const TAB_COLORS = ["#f7768e", "#e0af68", "#9ece6a", "#7dcfff", "#7aa2f7", "#bb9af7"];
+
+const isInside = (el: Element, strip: Element) => {
+  const a = el.getBoundingClientRect();
+  const b = strip.getBoundingClientRect();
+  return a.left >= b.left - 1 && a.right <= b.right + 1;
+};
+
+/** A strip that scrolls sideways with its scrollbar hidden. Marks its cut-off
+ *  edges so CSS can fade them (on the element, so scrolling does not re-render),
+ *  and keeps `active` in view through layout changes, unless the user has
+ *  scrolled it away. */
+function useStrip(active: HTMLElement | null = null) {
+  const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const activeInView = useRef(false);
+  const last = useRef({ left: 0, clientWidth: 0, scrollWidth: 0 });
+
+  const markEdges = useCallback(() => {
+    if (!strip) return;
+    // 1px of slack: scroll positions are fractional when the page is zoomed.
+    strip.toggleAttribute("data-clip-start", strip.scrollLeft > 1);
+    strip.toggleAttribute("data-clip-end", strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1);
+  }, [strip]);
+
+  const showActive = useCallback(() => {
+    if (!strip || !active) return;
+    active.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    activeInView.current = true;
+    last.current.left = strip.scrollLeft; // our own scrolling, not the user's
+    markEdges();
+  }, [strip, active, markEdges]);
+
+  /** After any scroll or layout change, in whichever order they are reported. */
+  const sync = useCallback(() => {
+    if (!strip) return;
+    const { scrollLeft: left, clientWidth, scrollWidth } = strip;
+    const prev = last.current;
+    last.current = { left, clientWidth, scrollWidth };
+    const inside = !!active && isInside(active, strip);
+    // The browser also moves the position when a width changes and the old
+    // position no longer exists. Only the user moves it while both stay.
+    const resized = clientWidth !== prev.clientWidth || scrollWidth !== prev.scrollWidth;
+    if (left !== prev.left && !resized) activeInView.current = inside;
+    if (activeInView.current && !inside) showActive();
+    else markEdges();
+  }, [strip, active, showActive, markEdges]);
+
+  // After every render: any tab's name or dot can move the others.
+  useLayoutEffect(sync);
+
+  useEffect(() => {
+    if (!strip || !("ResizeObserver" in window)) return; // jsdom has none
+    const observer = new ResizeObserver(sync);
+    observer.observe(strip);
+    if (active) observer.observe(active);
+    return () => observer.disconnect();
+  }, [strip, active, sync]);
+
+  // A plain mouse wheel has no other way to scroll it. Not onWheel: React's
+  // listener is passive, so it could not stop the default.
+  useEffect(() => {
+    if (!strip) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaX !== 0 || e.ctrlKey || e.shiftKey) return; // trackpad, zoom, Shift+wheel
+      if (strip.scrollWidth - strip.clientWidth <= 1) return;
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+    };
+    strip.addEventListener("wheel", onWheel, { passive: false });
+    return () => strip.removeEventListener("wheel", onWheel);
+  }, [strip]);
+
+  return { ref: setStrip, onScroll: sync, showActive };
+}
 
 export function TabBar({
   onOpenSettings,
@@ -118,6 +195,20 @@ export function TabBar({
     setActiveTab(id);
   };
 
+  const [activeTabEl, setActiveTabEl] = useState<HTMLElement | null>(null);
+  const tabStrip = useStrip(activeTabEl);
+  const showActive = tabStrip.showActive;
+  const agentStrip = useStrip();
+
+  // Show the active tab when it changes or a tab opens. Not when another tab
+  // closes: that would undo the user's own scrolling.
+  const shown = useRef<{ el: HTMLElement | null; count: number }>({ el: null, count: 0 });
+  useLayoutEffect(() => {
+    const prev = shown.current;
+    shown.current = { el: activeTabEl, count: terminals.length };
+    if (prev.el !== activeTabEl || terminals.length > prev.count) showActive();
+  }, [activeTabEl, terminals.length, showActive]);
+
   const activeTab = terminals.find((t) => t.id === activeTabId);
   const canSplit = !!activeTab && !activeTab.attachment && activeTab.panes.length < 2;
   const activeWorktree = Object.values(worktrees)
@@ -125,115 +216,151 @@ export function TabBar({
     .find((w) => w.id === activeWorktreeId);
 
   return (
-    <div className="tabbar">
-      {!context && activeTab?.remote && <span className="tabbar-context" title={activeTab.cwd}>
-        {activeTab.remote.machine} · {activeTab.remote.session ?? "default"}
-      </span>}
-      {activeTab?.attachment && <span className="tabbar-context" title={activeTab.cwd}>
-        {activeTab.attachment.machine} · {activeTab.attachment.session}
-      </span>}
-      {context && (
-        <span className="tabbar-context" title={`${context.repo} / ${context.branch}`}>
-          <span className="ctx-repo">{context.repo}</span>
-          <span className="ctx-sep">/</span>
-          <span className="ctx-branch">{context.branch}</span>
-        </span>
-      )}
-      {activeWorktree && !activeWorktree.remote && !activeTab?.remote && (
-        <button
-          className="icon-btn editor-btn"
-          title={`Open in "${editorCommand}"`}
-          onClick={() => {
-            invoke("open_in_editor", { command: editorCommand, path: activeWorktree.path }).catch((err) => {
-              console.error("open_in_editor failed", err);
-              pushToast(`Couldn't run "${editorCommand}" — is it on your PATH?`, "error");
-            });
-          }}
-        >
-          ⟨/⟩
-        </button>
-      )}
-      {terminals.map((t, i) => {
-        const tabState = aggregateAgentState(
-          t.panes.map((p) => agentStatus[p.id]).filter(Boolean) as AgentState[],
-        );
-        const label = tabLabels[i];
-        return (
-        <div
-          key={t.id}
-          data-tabid={t.id}
-          className={`tab ${t.id === activeTabId ? "active" : ""}`}
-          style={t.color ? { boxShadow: `inset 3px 0 0 0 ${t.color}` } : undefined}
-          title={t.cwd + (tabState ? ` — ${agentStateLabel(tabState)}` : "") + "  ·  right-click to rename / color"}
-          onClick={() => onClickTab(t.id)}
-          onContextMenu={(e) => openMenu(e, t.id, label)}
-          onPointerDown={(e) => onPointerDown(e, t.id)}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-        >
-          {tabState && <span className={`agent-dot agent-${tabState}`} aria-hidden />}
-          <span className="tab-title">{label}</span>
+    <>
+      <div className="tabbar">
+        {!context && activeTab?.remote && (
+          <span className="tabbar-context" title={activeTab.cwd}>
+            <span className="ctx-branch">
+              {activeTab.remote.machine} · {activeTab.remote.session ?? "default"}
+            </span>
+          </span>
+        )}
+        {activeTab?.attachment && (
+          <span className="tabbar-context" title={activeTab.cwd}>
+            <span className="ctx-branch">
+              {activeTab.attachment.machine} · {activeTab.attachment.session}
+            </span>
+          </span>
+        )}
+        {context && (
+          <span className="tabbar-context" title={`${context.repo} / ${context.branch}`}>
+            <span className="ctx-repo">{context.repo}</span>
+            <span className="ctx-sep">/</span>
+            <span className="ctx-branch">{context.branch}</span>
+          </span>
+        )}
+        {activeWorktree && !activeWorktree.remote && !activeTab?.remote && (
           <button
-            className="tab-close"
-            title={t.attachment || t.remote ? "Detach terminal (leave program running)" : "Close terminal"}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              void requestCloseTab(t.id);
+            className="editor-btn"
+            aria-label="Open in editor"
+            title={`Open in "${editorCommand}"`}
+            onClick={() => {
+              invoke("open_in_editor", { command: editorCommand, path: activeWorktree.path }).catch((err) => {
+                console.error("open_in_editor failed", err);
+                pushToast(`Couldn't run "${editorCommand}" — is it on your PATH?`, "error");
+              });
             }}
           >
-            ✕
+            <Icon name="code" />
+          </button>
+        )}
+        <div className="tabs-scroll" ref={tabStrip.ref} onScroll={tabStrip.onScroll}>
+          {terminals.map((t, i) => {
+            const tabState = aggregateAgentState(
+              t.panes.map((p) => agentStatus[p.id]).filter(Boolean) as AgentState[],
+            );
+            const label = tabLabels[i];
+            const detaches = !!(t.attachment || t.remote);
+            return (
+              <div
+                key={t.id}
+                ref={t.id === activeTabId ? setActiveTabEl : undefined}
+                data-tabid={t.id}
+                className={`tab ${t.id === activeTabId ? "active" : ""}`}
+                style={t.color ? { boxShadow: `inset 3px 0 0 0 ${t.color}` } : undefined}
+                title={t.cwd + (tabState ? ` — ${agentStateLabel(tabState)}` : "") + "  ·  right-click to rename / color"}
+                onClick={() => onClickTab(t.id)}
+                onContextMenu={(e) => openMenu(e, t.id, label)}
+                onPointerDown={(e) => onPointerDown(e, t.id)}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+              >
+                {tabState && <span className={`agent-dot agent-${tabState}`} aria-hidden />}
+                <span className="tab-title">{label}</span>
+                <button
+                  className="tab-close"
+                  aria-label={`${detaches ? "Detach" : "Close"} ${label}`}
+                  title={detaches ? "Detach terminal (leave program running)" : "Close terminal"}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void requestCloseTab(t.id);
+                  }}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {terminals.length > 0 && !activeTab?.attachment && (
+          <button
+            className="tab-new"
+            aria-label="New terminal"
+            title="New terminal in this worktree"
+            onClick={() => duplicateActiveTerminal()}
+          >
+            <Icon name="plus" />
+          </button>
+        )}
+        {canSplit && (
+          <button
+            className="tab-new"
+            aria-label="Split terminal"
+            title="Split: second terminal beside this one"
+            onClick={() => splitActiveTab()}
+          >
+            <Icon name="split" />
+          </button>
+        )}
+        {activeTabId && !activeTab?.attachment && agentCommands.length > 0 && (
+          <div className="agent-launchers" ref={agentStrip.ref} onScroll={agentStrip.onScroll}>
+            {agentCommands.map((cmd) => (
+              <button
+                key={cmd}
+                className="agent-btn"
+                title={`Run "${cmd}" in a new terminal in the active worktree`}
+                onClick={() => runAgentInActive(cmd)}
+              >
+                <Icon name="play" />
+                {cmd}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="toolbar-end">
+          <button
+            className={`gear ${diffOpen ? "active" : ""}`}
+            title="Review this agent's changes and comment on them"
+            aria-pressed={diffOpen}
+            disabled={!!activeTab?.attachment}
+            onClick={() => onToggleDiff?.()}
+          >
+            <Icon name="review" />
+            <span className="gear-label">Review</span>
+          </button>
+          <button
+            className={`gear ${notesOpen ? "active" : ""}`}
+            title="Notes for this session"
+            aria-pressed={notesOpen}
+            onClick={() => onToggleNotes?.()}
+          >
+            <Icon name="notes" />
+            <span className="gear-label">Notes</span>
+          </button>
+          <button
+            className="gear"
+            aria-label="Settings"
+            title="Settings — command palette: Ctrl+Shift+P"
+            onClick={onOpenSettings}
+          >
+            <Icon name="settings" />
           </button>
         </div>
-        );
-      })}
-      {terminals.length > 0 && !activeTab?.attachment && (
-        <button className="tab-new" title="New terminal in this worktree" onClick={() => duplicateActiveTerminal()}>
-          +
-        </button>
-      )}
-      {canSplit && (
-        <button className="tab-new" title="Split: second terminal beside this one" onClick={() => splitActiveTab()}>
-          ◫
-        </button>
-      )}
-      {activeTabId && !activeTab?.attachment && agentCommands.length > 0 && (
-        <span className="agent-launchers">
-          {agentCommands.map((cmd) => (
-            <button
-              key={cmd}
-              className="agent-btn"
-              title={`Run "${cmd}" in a new terminal in the active worktree`}
-              onClick={() => runAgentInActive(cmd)}
-            >
-              ▶ {cmd}
-            </button>
-          ))}
-        </span>
-      )}
-      <button
-        className={`gear diff-toggle ${diffOpen ? "active" : ""}`}
-        title="Diff review — comment on this agent's changes"
-        disabled={!!activeTab?.attachment}
-        onClick={() => onToggleDiff?.()}
-      >
-        ⑂
-      </button>
-      <button
-        className={`gear notes-toggle ${notesOpen ? "active" : ""}`}
-        title="Notes for this session"
-        onClick={() => onToggleNotes?.()}
-      >
-        📝
-      </button>
-      <button
-        className="gear"
-        title="Settings — command palette: Ctrl+Shift+P"
-        onClick={onOpenSettings}
-      >
-        ⚙
-      </button>
+      </div>
 
+      {/* Beside the bar, not in it: the bar is a size container, and some WebKit
+          versions position fixed elements against that instead of the window. */}
       {menu && (
         <>
           <div
@@ -271,12 +398,12 @@ export function TabBar({
                 title="No color"
                 onClick={() => applyColor(undefined)}
               >
-                ✕
+                <Icon name="close" />
               </button>
             </div>
           </div>
         </>
       )}
-    </div>
+    </>
   );
 }

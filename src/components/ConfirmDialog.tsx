@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../state/store";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { Button } from "./Button";
+import { Dialog } from "./Dialog";
 
 /**
  * The single confirmation dialog, driven by `confirmState` in the store and the
@@ -15,6 +16,7 @@ export function ConfirmDialog() {
 
   const confirmRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const detailId = useId();
 
   // Reset the checkbox and focus whenever a new question opens, including one
   // that replaces a question already on screen.
@@ -23,43 +25,40 @@ export function ConfirmDialog() {
     (req?.danger ? cancelRef : confirmRef).current?.focus();
   }, [req]);
 
-  // Escape = cancel (same as clicking the backdrop). This component stays
-  // mounted with no dialog open, so gate on `req` — a bare Escape (e.g. typed
-  // into a terminal) must not touch the store.
-  useEscapeToClose(() => {
-    if (req) resolve(false);
-  });
-
   if (!req) return null;
 
   return (
-    <div className="palette-backdrop" onClick={() => resolve(false)}>
-      <div className="confirm" onClick={(e) => e.stopPropagation()}>
-        <p className="confirm-message">{req.message}</p>
-        {req.detail && <p className="confirm-detail">{req.detail}</p>}
-        {req.dontAskKey && (
-          <label className="settings-check confirm-dontask">
-            <input
-              type="checkbox"
-              checked={dontAsk}
-              onChange={(e) => setDontAsk(e.currentTarget.checked)}
-            />
-            <span>Don&apos;t ask again</span>
-          </label>
-        )}
-        <div className="settings-actions">
-          <button
+    <Dialog
+      title={req.message}
+      onClose={() => resolve(false)}
+      width={420}
+      describedBy={req.detail ? detailId : undefined}
+      footer={
+        <>
+          <Button ref={cancelRef} onClick={() => resolve(false)}>
+            Cancel
+          </Button>
+          <Button
             ref={confirmRef}
-            className={req.danger ? "danger-btn" : "add-btn"}
+            variant={req.danger ? "danger" : "primary"}
             onClick={() => resolve(true, dontAsk)}
           >
             {req.confirmLabel ?? "Confirm"}
-          </button>
-          <button ref={cancelRef} className="icon-btn" onClick={() => resolve(false)}>
-            Cancel
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      {req.detail && <p className="confirm-detail" id={detailId}>{req.detail}</p>}
+      {req.dontAskKey && (
+        <label className="settings-check">
+          <input
+            type="checkbox"
+            checked={dontAsk}
+            onChange={(e) => setDontAsk(e.currentTarget.checked)}
+          />
+          <span>Don&apos;t ask again</span>
+        </label>
+      )}
+    </Dialog>
   );
 }

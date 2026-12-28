@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ActiveSessions } from "./ActiveSessions";
+import { sessionStatusText, type AgentState } from "../state/activity";
+import { useStore } from "../state/store";
+import type { RemoteTarget, TerminalTab } from "../types";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
+
+const requestCloseSession = vi.fn();
+const remote: RemoteTarget = { endpoint: { executable: "hc", session: "work" }, coreId: "c", machine: "devbox", machineId: "m", session: "dev" };
+
+beforeEach(() => {
+  requestCloseSession.mockReset();
+  useStore.setState({ repositories: [], worktrees: {}, terminals: [], activeTabId: null, agentStatus: {}, requestCloseSession });
+});
+afterEach(cleanup);
+
+/** One session per entry; `tabs` lists how many panes each of its tabs has. */
+function renderSessions(...sessions: { branch: string; repo: string; state?: AgentState; tabs?: number[]; tab?: Partial<TerminalTab> }[]) {
+  const terminals: TerminalTab[] = [];
+  const agentStatus: Record<string, AgentState> = {};
+  for (const { branch, repo, state, tabs = [1], tab } of sessions) {
+    const worktreeId = `${repo}/${branch}`;
+    tabs.forEach((panes, i) => {
+      const id = `${worktreeId}#${i}`;
+      terminals.push({
+        id, worktreeId, cwd: "/x", title: branch,
+        panes: Array.from({ length: panes }, (_, p) => ({ id: `${id}.${p}` })), ...tab,
+      });
+    });
+    if (state) agentStatus[`${worktreeId}#0.0`] = state;
+  }
+  const repos = [...new Set(sessions.filter((s) => !s.tab?.attachment).map((s) => s.repo))];
+  useStore.setState({
+    repositories: repos.map((name) => ({ id: name, path: `/${name}`, name, isGit: true, defaultBranch: null })),
+    worktrees: Object.fromEntries(repos.map((repoId) => [repoId, sessions.filter((s) => s.repo === repoId).map(({ branch }) => (
+      { id: `${repoId}/${branch}`, repoId, path: "/x", name: branch, branch, isPrimary: false }))])),
+    terminals,
+    agentStatus,
+  });
+  render(<ActiveSessions />);
+}
+
+const session = (name: RegExp) => screen.getByRole("button", { name });
+
+describe("status in words", () => {
+  it.each([["awaiting", "Needs your input"], ["running", "Working"], ["idle", "Idle"], ["exited", "Exited"],
+           ["failed", "Failed"], ["disconnected", "Disconnected"], ["unknown", "No status"], [null, "No status"]] as const)(
+    "%s reads as %s", (s, text) => expect(sessionStatusText(s)).toBe(text));
+
+  it("shows the status in the row and names the close button", () => {
+    renderSessions({ branch: "main", repo: "shop-api", state: "awaiting" });
+    expect(screen.getByText("Needs your input")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Close main in shop-api" })).toBeInTheDocument();
+  });
+
+  it("is part of each session's name, also before any status is known", () => {
+    renderSessions({ branch: "main", repo: "shop-api", state: "running" }, { branch: "feat/x", repo: "shop-api" });
+    expect(session(/^main shop-api Working$/)).toBeInTheDocument();
+    expect(session(/^feat\/x shop-api No status$/)).toBeInTheDocument();
+  });
+});
+
+describe("terminal count", () => {
+  it("is written out from two terminals, counting both halves of a split", () => {
+    renderSessions(
+      { branch: "one", repo: "shop-api" },
+      { branch: "split", repo: "shop-api", tabs: [2] },
+      { branch: "many", repo: "shop-api", tabs: [1, 2] },
+    );
+    expect(session(/^one/)).not.toHaveTextContent(/terminal/);
+    expect(session(/^split/)).toHaveTextContent("shop-api, 2 terminals");
+    expect(session(/^many/)).toHaveTextContent("shop-api, 3 terminals");
+  });
+});
+
+describe("row", () => {
+  it("has the full names in its tooltip", () => {
+    renderSessions({ branch: "feat/a-very-long-branch-name", repo: "shop-api", state: "awaiting", tabs: [2] });
+    expect(session(/^feat/)).toHaveAttribute("title", "shop-api / feat/a-very-long-branch-name, 2 terminals — waiting for input");
+  });
+
+  it("closes its own session, by keyboard too", async () => {
+    renderSessions({ branch: "main", repo: "shop-api" }, { branch: "main", repo: "web-app" });
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Close main in shop-api" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(requestCloseSession).toHaveBeenCalledExactlyOnceWith("shop-api/main");
+  });
+
+  it("says Detach where the program keeps running", () => {
+    renderSessions(
+      { branch: "main", repo: "remote-api", tab: { remote } },
+      { branch: "claude", repo: "imported", tab: { attachment: { machine: "buildbox", session: "agentpanel" } } },
+    );
+    expect(screen.getByRole("button", { name: "Detach main from remote-api" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Detach claude from buildbox" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Close/ })).toBeNull();
+    expect(session(/^claude/)).toHaveAttribute("title", "claude\nbuildbox / agentpanel / /x");
+  });
+});

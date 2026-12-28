@@ -9,7 +9,10 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { sortWorktrees, aggregateAgentState, type AgentState } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
+import { Button } from "./Button";
+import { Icon } from "./Icon";
 import { normalizeBranchName } from "../lib/branchName";
+import { prStateLabel } from "../lib/prState";
 import { IS_WINDOWS } from "../lib/platform";
 import { repoRemovalCounts, repoRemovalRequest } from "../lib/repoRemoval";
 import logoIcon from "../../resources/AgentPanelIcon-NoText.png";
@@ -59,7 +62,8 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
         title="A worktree is a separate working copy of this repo on its own branch, so an agent can work in isolation."
         onClick={() => setOpen(true)}
       >
-        ＋ new worktree
+        <Icon name="plus" />
+        New worktree
       </button>
     );
   }
@@ -151,12 +155,12 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
       </div>
       {repo.remote && <p className="wt-explainer">Creates a new branch on {repo.remote.machine}. Existing branches and destination directories are refused. Remote Git checkout filters may run; use repositories you trust. Removal requires exiting all programs in this machine's selected Herdr session.</p>}
       <div className="new-worktree-actions">
-        <button className="add-btn" disabled={busy} onClick={() => void submit()}>
-          {busy ? "…" : "Create"}
-        </button>
-        <button className="icon-btn" disabled={busy} onClick={close}>
+        <Button disabled={busy} onClick={close}>
           Cancel
-        </button>
+        </Button>
+        <Button variant="primary" disabled={busy} onClick={() => void submit()}>
+          {busy ? "…" : "Create"}
+        </Button>
       </div>
       {error && (
         <>
@@ -168,9 +172,9 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
             </details>
           )}
           {error.canOpenExisting && (
-            <button className="add-btn" disabled={busy} onClick={() => void submit(true)}>
+            <Button disabled={busy} onClick={() => void submit(true)}>
               Open existing branch
-            </button>
+            </Button>
           )}
         </>
       )}
@@ -236,6 +240,7 @@ function RepoRow({
   if (filtering && visible.length === 0 && !repoNameHit) return null;
   const showWorktrees = expanded || filtering;
   const rows = filtering ? visible : (sorted ?? []);
+  const repoLabel = repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
 
   return (
     <div className={`repo ${drag.draggingId === repo.id ? "dragging" : ""}`} data-repoid={repo.id}>
@@ -248,20 +253,21 @@ function RepoRow({
         onClickCapture={drag.onClickCapture}
       >
         <button className="disclosure" onClick={() => toggleExpand(repo.id)} title={repo.remote ? `${repo.remote.machine} · ${repo.path}` : repo.path}>
-          <span className={`chevron ${expanded ? "open" : ""}`}>▶</span>
-          <span className="repo-name">{repo.name}{repo.remote ? ` · ${repo.remote.machine}` : ""}</span>
+          <span className={`chevron ${expanded ? "open" : ""}`}><Icon name="chevron" /></span>
+          <span className="repo-name">{repoLabel}</span>
           {!repo.isGit && <span className="badge">folder</span>}
         </button>
         <button
-          className="icon-btn"
-          title="Remove repository"
+          className="icon-btn row-action"
+          aria-label={`Remove ${repoLabel} from AgentPanel`}
+          title="Remove from AgentPanel (your folder and git history stay)"
           onClick={async () => {
             const counts = repoRemovalCounts(useStore.getState(), repo.id);
             if (await requestConfirm(repoRemovalRequest({ name: repo.name, ...counts })))
               removeRepository(repo.id);
           }}
         >
-          ✕
+          <Icon name="close" />
         </button>
       </div>
 
@@ -269,62 +275,62 @@ function RepoRow({
         <div className="worktrees">
           {repo.remote && <button className="remote-refresh" onClick={() => void loadWorktrees(repo.id).then(refreshStatuses)}>Refresh remote project</button>}
           {repositoryError && <div className="muted" role="status">Worktrees unavailable: {repositoryError}. Existing entries may be stale.</div>}
-          {sorted === undefined && !repositoryError && <div className="muted">loading…</div>}
-          {sorted?.length === 0 && <div className="muted">no worktrees</div>}
-          {rows.map((wt) => (
-            <div
-              key={wt.id}
-              className={`worktree-row ${activeWorktreeId === wt.id ? "selected active-worktree" : ""}`}
-            >
-              <button
-                className="worktree"
-                onClick={() => openWorktreeTerminal(wt)}
-                title={[wt.path, statuses[wt.id]?.lastCommit].filter(Boolean).join("\n")}
-              >
-                <span className="wt-name">{wt.name}</span>
-                {wt.isPrimary && <span className="badge subtle">main</span>}
-                <span className="wt-status">
-                  {worktreeErrors[wt.id] && <span title={worktreeErrors[wt.id]}>status unavailable</span>}
-                  {(statuses[wt.id]?.ahead ?? 0) > 0 && (
-                    <span className="ahead" title={`${statuses[wt.id].ahead} ahead of upstream`}>
-                      ↑{statuses[wt.id].ahead}
-                    </span>
-                  )}
-                  {(statuses[wt.id]?.behind ?? 0) > 0 && (
-                    <span className="behind" title={`${statuses[wt.id].behind} behind upstream`}>
-                      ↓{statuses[wt.id].behind}
-                    </span>
-                  )}
-                  {(statuses[wt.id]?.dirty ?? 0) > 0 && (
-                    <span className="dirty" title={`${statuses[wt.id].dirty} changed file(s)`}>
-                      ●{statuses[wt.id].dirty}
-                    </span>
-                  )}
-                </span>
-              </button>
-              {prs[wt.id] && (
-                <span
-                  className={`pr pr-${prs[wt.id]!.checks}`}
-                  title={`PR #${prs[wt.id]!.number} · ${prs[wt.id]!.state} · checks: ${prs[wt.id]!.checks}\n${prs[wt.id]!.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void openUrl(prs[wt.id]!.url).catch(() => {});
-                  }}
-                >
-                  #{prs[wt.id]!.number}
-                </span>
-              )}
-              {!wt.isPrimary && (
+          {sorted === undefined && !repositoryError && <div className="muted">Loading…</div>}
+          {sorted?.length === 0 && <div className="muted">No worktrees</div>}
+          {rows.map((wt) => {
+            const { ahead = 0, behind = 0, dirty = 0, lastCommit } = statuses[wt.id] ?? {};
+            const sync = [ahead > 0 && `${ahead} ahead of upstream`, behind > 0 && `${behind} behind upstream`]
+              .filter(Boolean).join(", ");
+            return (
+              <div key={wt.id} className={`worktree-row ${activeWorktreeId === wt.id ? "selected" : ""}`}>
                 <button
-                  className="icon-btn"
-                  title="Remove worktree"
-                  onClick={() => void deleteWorktree(repo.id, wt.path)}
+                  className="worktree"
+                  onClick={() => openWorktreeTerminal(wt)}
+                  title={[wt.name + (wt.isPrimary ? " (primary)" : ""), wt.path, lastCommit, sync].filter(Boolean).join("\n")}
                 >
-                  ✕
+                  <Icon name={repo.isGit ? "branch" : "folder"} />
+                  {/* In a narrow row the ahead and behind counts go first, then the badge,
+                      then the end of the name (App.css). The tooltip has all of them. */}
+                  <span className="wt-label">
+                    <span className="wt-name">{wt.name}</span>{" "}
+                    {wt.isPrimary && <span className="badge subtle">primary</span>}
+                  </span>{" "}
+                  {sync && (
+                    <span className="wt-sync" title={sync}>
+                      {ahead > 0 && <span>↑{ahead}</span>}{" "}
+                      {behind > 0 && <span>↓{behind}</span>}
+                    </span>
+                  )}{" "}
+                  {dirty > 0 && (
+                    <span className="dirty" title={`${dirty} changed file${dirty === 1 ? "" : "s"}`}>●{dirty}</span>
+                  )}{" "}
+                  {worktreeErrors[wt.id] && <span className="wt-unavailable" title={`Status unavailable: ${worktreeErrors[wt.id]}`}>Unavailable</span>}
                 </button>
-              )}
-            </div>
-          ))}
+                {prs[wt.id] && (
+                  <span
+                    className={`pr pr-${prs[wt.id]!.checks}`}
+                    title={`PR #${prs[wt.id]!.number} · ${prStateLabel(prs[wt.id]!.state)} · checks: ${prs[wt.id]!.checks}\n${prs[wt.id]!.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void openUrl(prs[wt.id]!.url).catch(() => {});
+                    }}
+                  >
+                    #{prs[wt.id]!.number}
+                  </span>
+                )}
+                {!wt.isPrimary && (
+                  <button
+                    className="icon-btn row-action"
+                    aria-label={`Remove worktree ${wt.name} in ${repoLabel}`}
+                    title={`Remove worktree ${wt.name} in ${repoLabel} (deletes its folder, keeps the branch)`}
+                    onClick={() => void deleteWorktree(repo.id, wt.path)}
+                  >
+                    <Icon name="close" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
           {repo.isGit && !filtering && <NewWorktreeForm repo={repo} />}
         </div>
       )}
@@ -407,50 +413,53 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
 
   return (
     <aside className="sidebar">
-      <button className="browse-machines" onClick={(e) => {
-        e.currentTarget.focus();
-        onBrowseMachines?.();
-      }}>Machines &amp; terminals</button>
       <ActiveSessions />
       <div className="sidebar-header">
         <span>Repositories</span>
         <span className="header-actions">
           {repositories.length > 1 && (
             <button
-              className="icon-btn sort-repos"
-              title="Sort repositories A→Z (drag a repository to reorder by hand)"
+              className="icon-btn"
+              aria-label="Sort repositories by name"
+              title="Sort repositories by name (drag a repository to reorder by hand)"
               onClick={() => void sortRepositoriesByName()}
             >
-              A→Z
+              <Icon name="sort" />
             </button>
           )}
           {repositories.length > 0 && (
             <button
-              className="icon-btn collapse-all"
+              className="icon-btn"
+              aria-label={`${anyExpanded ? "Collapse" : "Expand"} all repositories`}
               title={anyExpanded ? "Collapse all" : "Expand all"}
               onClick={() => setAllExpanded(!anyExpanded)}
             >
-              {anyExpanded ? "⊟" : "⊞"}
+              <Icon name={anyExpanded ? "collapse" : "expand"} />
             </button>
           )}
           <span
             className="legend-help"
+            role="img"
+            aria-label="What the symbols mean"
             title={
-              "Status legend:\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed (uncommitted) files\n\nPR badge color:\ngreen = checks passing · red = failing · yellow = pending"
+              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\nUnavailable: Git's status could not be read\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
             }
           >
-            ?
+            <Icon name="help" />
           </span>
-          <button className="add-btn" onClick={() => addRepository()}>
-            + Add
-          </button>
+          <Button title="Add a repository or folder" onClick={() => addRepository()}>
+            <Icon name="plus" />
+            Add
+          </Button>
         </span>
       </div>
       {repositories.length > 0 && (
         <div className="sidebar-filter">
           <input
             className="sidebar-search"
-            placeholder="Search repos / branches…"
+            aria-label="Filter repositories"
+            title="Shows repositories and branches whose names match"
+            placeholder="Filter repositories"
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
           />
@@ -474,19 +483,20 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
             </p>
             <ol className="first-run-steps">
               <li>
-                <strong>+ Add</strong> a repository or folder.
+                <strong>Add</strong> a repository or folder.
               </li>
               <li>
-                Create a <strong>worktree</strong> (a new branch to work in) or click it to open a
-                terminal.
+                Choose <strong>New worktree</strong> for a new branch to work in, or click a worktree
+                to open a terminal.
               </li>
               <li>
-                Launch an agent with the <strong>▶ claude</strong> / <strong>▶ codex</strong> buttons.
+                Start an agent with the <strong>claude</strong> or <strong>codex</strong> button above the terminal.
               </li>
             </ol>
-            <button className="add-btn" onClick={() => addRepository()}>
-              + Add your first repository
-            </button>
+            <Button variant="primary" onClick={() => addRepository()}>
+              <Icon name="plus" />
+              Add your first repository
+            </Button>
           </div>
         )}
         {repositories.map((repo) => (
@@ -499,6 +509,13 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
           />
         ))}
       </div>
+      <button className="browse-machines" onClick={(e) => {
+        e.currentTarget.focus();
+        onBrowseMachines?.();
+      }}>
+        <Icon name="machine" />
+        Machines &amp; terminals
+      </button>
     </aside>
   );
 }

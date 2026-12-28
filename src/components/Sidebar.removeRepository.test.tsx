@@ -27,7 +27,7 @@ afterEach(cleanup);
 describe("Remove repository", () => {
   it("says what will be lost, and Cancel removes nothing", async () => {
     render(<Sidebar />);
-    fireEvent.click(screen.getByTitle("Remove repository"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove shop-api from AgentPanel" }));
     expect(useStore.getState().confirmState?.detail).toBe(
       "This stops 2 terminals and deletes 1 note. Your folder, code and git history are not changed.",
     );

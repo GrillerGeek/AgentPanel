@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Sidebar } from "./components/Sidebar";
 import { TabBar } from "./components/TabBar";
+import { Icon } from "./components/Icon";
 import { Toasts } from "./components/Toasts";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
@@ -316,6 +317,8 @@ function App() {
       if (!mode) return;
       e.preventDefault();
       e.stopPropagation();
+      // A question is always on top, so the palette would open behind it.
+      if (useStore.getState().confirmState) return;
       setPaletteMode((cur) => (cur === mode ? null : mode));
     };
     window.addEventListener("keydown", onKey, { capture: true });
@@ -395,27 +398,7 @@ function App() {
 
   return (
     <div className="app">
-      <Toasts />
-      <UpdateBanner />
-      <TelemetryBanner />
-      <ConfirmDialog />
       {machinesOpen && <Suspense fallback={null}><MachineBrowser onClose={() => setMachinesOpen(false)} /></Suspense>}
-      {paletteMode && (
-        <Suspense fallback={null}>
-          <CommandPalette
-            mode={paletteMode}
-            onClose={() => setPaletteMode(null)}
-            onOpenSettings={() => {
-              setPaletteMode(null);
-              setSettingsOpen(true);
-            }}
-            onOpenPrDashboard={() => {
-              setPaletteMode(null);
-              setPrDashOpen(true);
-            }}
-          />
-        </Suspense>
-      )}
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsModal onClose={() => setSettingsOpen(false)} />
@@ -426,6 +409,26 @@ function App() {
           <PrDashboard onClose={() => setPrDashOpen(false)} />
         </Suspense>
       )}
+      {/* The palette and then a question can open over the dialogs above. */}
+      {paletteMode && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            mode={paletteMode}
+            onClose={() => setPaletteMode(null)}
+            onOpenSettings={() => {
+              setPaletteMode(null);
+              // It would be painted over Settings.
+              setPrDashOpen(false);
+              setSettingsOpen(true);
+            }}
+            onOpenPrDashboard={() => {
+              setPaletteMode(null);
+              setPrDashOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+      <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
         <Sidebar onBrowseMachines={() => setMachinesOpen(true)} />
         <SidebarDivider onCommit={(px) => updateSettings({ sidebarWidth: px })} />
@@ -433,14 +436,15 @@ function App() {
           {terminals.length === 0 ? (
             <div className="placeholder">
               <span>Select a worktree to open a terminal.</span>
-              {/* The tab bar (and its gear) isn't rendered without terminals, so
+              {/* The tab bar (and its Settings button) isn't rendered without terminals, so
                   settings needs a home on the empty screen too. */}
               <button
                 className="placeholder-settings"
                 title="Settings — command palette: Ctrl+Shift+P"
                 onClick={() => setSettingsOpen(true)}
               >
-                ⚙ Settings
+                <Icon name="settings" />
+                Settings
               </button>
             </div>
           ) : (
@@ -467,6 +471,8 @@ function App() {
                       {t.panes.map((pane, paneIndex) => {
                         const ratio = t.splitRatio ?? 0.5;
                         const split = t.panes.length === 2;
+                        const detaches = !!(t.attachment || t.remote);
+                        const closeLabel = `${detaches ? "Detach" : "Close"} ${paneIndex === 0 ? "left" : "right"} pane`;
                         return (
                           <Fragment key={pane.id}>
                             {paneIndex === 1 && (
@@ -479,10 +485,11 @@ function App() {
                               {t.panes.length > 1 && (
                                 <button
                                   className="pane-close"
-                                  title="Close pane"
+                                  aria-label={closeLabel}
+                                  title={closeLabel + (detaches ? " (leave program running)" : "")}
                                   onClick={() => void requestClosePane(t.id, pane.id)}
                                 >
-                                  ✕
+                                  <Icon name="close" />
                                 </button>
                               )}
                               <PaneErrorBoundary>
@@ -513,7 +520,11 @@ function App() {
             </>
           )}
         </main>
+        <Toasts />
       </div>
+      {/* In the page flow: the terminals above give up the height. */}
+      <UpdateBanner />
+      <TelemetryBanner />
     </div>
   );
 }

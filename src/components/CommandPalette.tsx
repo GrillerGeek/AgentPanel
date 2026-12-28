@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
 import { fuzzyScore } from "../lib/fuzzy";
+import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { SCHEMES } from "../themes/schemes";
 
 interface Command {
@@ -22,6 +23,7 @@ export function CommandPalette({
   onOpenSettings: () => void;
   onOpenPrDashboard: () => void;
 }) {
+  const backdropRef = useEscapeToClose<HTMLDivElement>(onClose);
   const repositories = useStore((s) => s.repositories);
   const worktrees = useStore((s) => s.worktrees);
   const terminals = useStore((s) => s.terminals);
@@ -57,14 +59,14 @@ export function CommandPalette({
       { id: "settings", title: "Open settings…", run: onOpenSettings },
       { id: "reopen-term", title: "Reopen closed terminal", run: () => useStore.getState().reopenLastTab() },
       { id: "toggle-notes", title: "Toggle notes panel", run: () => useStore.getState().toggleNotes() },
-      ...(!attached ? [{ id: "toggle-diff", title: "Toggle diff review panel", run: () => useStore.getState().toggleDiff() }] : []),
+      ...(!attached ? [{ id: "toggle-diff", title: "Toggle Review panel (diff)", run: () => useStore.getState().toggleDiff() }] : []),
     ];
     if (activeTabId) {
       if (!attached) {
       cmds.push({ id: "new-term", title: "New terminal (current worktree)", run: duplicateActiveTerminal });
       cmds.push({ id: "split", title: "Split: second terminal beside this one", run: splitActiveTab });
       for (const cmd of agentCommands) {
-        cmds.push({ id: `agent:${cmd}`, title: `Run ▶ ${cmd} in a new terminal`, run: () => runAgentInActive(cmd) });
+        cmds.push({ id: `agent:${cmd}`, title: `Run ${cmd} in a new terminal`, run: () => runAgentInActive(cmd) });
       }
       }
       cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", run: () => requestCloseTab(activeTabId) });
@@ -189,7 +191,7 @@ export function CommandPalette({
   };
 
   return (
-    <div className="palette-backdrop" onClick={onClose}>
+    <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
       <div className="palette" onClick={(e) => e.stopPropagation()}>
         <input
           autoFocus
@@ -208,9 +210,6 @@ export function CommandPalette({
             } else if (e.key === "Enter") {
               e.preventDefault();
               runSelected();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
             }
           }}
         />
@@ -218,7 +217,7 @@ export function CommandPalette({
           {mode === "files" ? (
             <>
               {shownFiles.length === 0 && <div className="palette-empty">{activeWorktree?.remote || remoteActive
-                ? "Remote file opening is unavailable. Use Diff review or the remote terminal." : "No matches"}</div>}
+                ? "Remote file opening is unavailable. Use Review or the remote terminal." : "No matches"}</div>}
               {shownFiles.map((file, i) => (
                 <div
                   key={file}

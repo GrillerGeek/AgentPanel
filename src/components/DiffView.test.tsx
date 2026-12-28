@@ -177,6 +177,16 @@ describe("review drafts", () => {
     expect(box()).toHaveValue("Overall");
   });
 
+  it("puts Cancel before the main button, one Tab from the text", async () => {
+    renderDiffView();
+    await userEvent.click(await screen.findByTestId("diff-line-11"));
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Add comment" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Add comment" })).toHaveClass("btn-primary");
+  });
+
   it("deletes the draft on Cancel", async () => {
     renderDiffView();
     await userEvent.click(await line(10));

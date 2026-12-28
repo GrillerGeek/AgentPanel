@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Button } from "./Button";
 
 const isDefaultName = (value: string) => value === "hc" || value === "herdr-core";
 export function HerdrExecutableField({ value, onChange, label = "Herdr core executable" }: {
@@ -51,11 +52,11 @@ export function HerdrExecutableField({ value, onChange, label = "Herdr core exec
     <label htmlFor={id}>{label}</label>
     <input id={id} className="settings-input" value={value} onChange={(event) => edit(event.currentTarget.value)} />
     <div className="herdr-executable-actions">
-      <button type="button" disabled={busy} onClick={() => { edited.current = true; void find(); }}>Find automatically</button>
-      <button type="button" disabled={busy} onClick={() => void browse()}>Browse…</button>
-      <button type="button" onClick={() => { void openUrl("https://herdr.dev/core/").catch((error) => {
+      <Button disabled={busy} onClick={() => { edited.current = true; void find(); }}>Find automatically</Button>
+      <Button disabled={busy} onClick={() => void browse()}>Browse…</Button>
+      <Button onClick={() => { void openUrl("https://herdr.dev/core/").catch((error) => {
         if (mounted.current) setStatus(`Could not open installation instructions: ${String(error)}`);
-      }); }}>Install Herdr core ↗</button>
+      }); }}>Install Herdr core ↗</Button>
     </div>
     <small>Enter an executable name or full path, without arguments. Discovery checks files only; it does not start Herdr or connect to a session.</small>
     <small role="status" aria-live="polite">{status}</small>

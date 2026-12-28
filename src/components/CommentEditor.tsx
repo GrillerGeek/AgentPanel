@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { IS_MAC } from "../lib/platform";
+import { Button } from "./Button";
 
 /**
  * The text box for a new review comment, or for editing a saved one.
@@ -66,15 +67,15 @@ export function CommentEditor({
           save();
         }}
       />
-      <button title={IS_MAC ? "Cmd+Enter" : "Ctrl+Enter"} onClick={save}>{saveLabel}</button>
-      <button
+      <Button
         onClick={() => {
           setDiffDraft(draftKey, "");
           onClose();
         }}
       >
         Cancel
-      </button>
+      </Button>
+      <Button variant="primary" title={IS_MAC ? "Cmd+Enter" : "Ctrl+Enter"} onClick={save}>{saveLabel}</Button>
     </div>
   );
 }

@@ -10,6 +10,8 @@ export interface Scheme {
   name: string;
   variant: "dark" | "light";
   base: readonly string[]; // length 16
+  /** Status colours for palettes whose base08/0A/0B are not red/yellow/green. */
+  semantic?: { success: string; warning: string; danger: string };
 }
 
 export const SCHEMES: Scheme[] = [
@@ -57,6 +59,7 @@ export const SCHEMES: Scheme[] = [
   },
   {
     slug: "rose-pine",
+    semantic: { success: "#8fbf9f", warning: "#f6c177", danger: "#eb6f92" },
     name: "Rosé Pine",
     variant: "dark",
     base: ["#191724","#1f1d2e","#26233a","#6e6a86","#908caa","#e0def4","#e0def4","#f0eff6","#eb6f92","#f6c177","#ebbcba","#9ccfd8","#31748f","#c4a7e7","#c4a7e7","#ebbcba"],
@@ -93,6 +96,7 @@ export const SCHEMES: Scheme[] = [
   },
   {
     slug: "github-dark",
+    semantic: { success: "#3fb950", warning: "#d29922", danger: "#f85149" },
     name: "GitHub Dark",
     variant: "dark",
     base: ["#0d1117","#161b22","#484f58","#6e7681","#8b949e","#c9d1d9","#f0f6fc","#ffffff","#ffa657","#79c0ff","#bb8009","#a5d6ff","#7ee787","#d2a8ff","#ff7b72","#ffa198"],
@@ -123,6 +127,7 @@ export const SCHEMES: Scheme[] = [
   },
   {
     slug: "github-light",
+    semantic: { success: "#1a7f37", warning: "#9a6700", danger: "#cf222e" },
     name: "GitHub Light",
     variant: "light",
     base: ["#ffffff","#f6f8fa","#afb8c1","#8c959f","#6e7781","#424a53","#32383f","#1f2328","#953800","#0550ae","#bf8700","#0a3069","#116329","#8250df","#cf222e","#82071e"],

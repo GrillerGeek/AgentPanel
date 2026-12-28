@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ state: {} as any, term: {} as any, open: vi.fn(), initial: vi.fn(), factory: vi.fn(), invoke: vi.fn(), output: undefined as any, failure: undefined as any }));
 vi.mock("./state/store", () => ({ useStore: Object.assign((selector: any) => selector(mocks.state), { getState: () => mocks.state }) }));
@@ -74,6 +75,37 @@ describe("TerminalPane renderer boundary", () => {
     render(<TerminalPane paneId="pane" />); await settle();
     expect(mocks.open).toHaveBeenCalledOnce(); expect(mocks.open.mock.calls[0][0]).toMatchObject({ rows: 32, cols: 96 });
     expect(mocks.term.write).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("restored from your last session"));
+  });
+  it("retries from the button after a failed restore", async () => {
+    mocks.term.restoreStyledHistory.mockResolvedValueOnce({ status: "unsupported", reason: "bad saved grid" });
+    const view = render(<TerminalPane paneId="pane" />); await settle();
+    const retry = view.getByRole("button", { name: "Retry" }); expect(retry).toHaveClass("btn");
+    fireEvent.click(retry); await settle();
+    expect(mocks.open).toHaveBeenCalledOnce(); expect(view.queryByRole("alert")).toBeNull();
+  });
+  it("reconnects a Herdr terminal from the button", async () => {
+    mocks.open.mockRejectedValueOnce("core unavailable");
+    const view = render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    const reconnect = view.getByRole("button", { name: "Reconnect" }); expect(reconnect).toHaveClass("btn");
+    fireEvent.click(reconnect); await settle();
+    expect(mocks.open).toHaveBeenCalledTimes(2); expect(view.queryByRole("button", { name: "Reconnect" })).toBeNull();
+  });
+  it("finds text with the keys and the named buttons, and returns the focus to the terminal", async () => {
+    const view = render(<TerminalPane paneId="pane" />); await settle();
+    const openFind = () => act(() => { mocks.term.setKeyHandler.mock.calls[0][0](new KeyboardEvent("keydown", { key: "f", ctrlKey: true })); });
+    openFind();
+    const input = view.getByPlaceholderText("Find in terminal"); expect(input).toHaveFocus();
+    await userEvent.type(input, "err"); expect(mocks.term.search).toHaveBeenLastCalledWith("err", false);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}"); expect(mocks.term.search).toHaveBeenLastCalledWith("err", true);
+    await userEvent.keyboard("{Enter}"); expect(mocks.term.search).toHaveBeenLastCalledWith("err", false);
+    await userEvent.click(view.getByRole("button", { name: "Previous match" })); expect(mocks.term.search).toHaveBeenLastCalledWith("err", true);
+    await userEvent.click(view.getByRole("button", { name: "Next match" })); expect(mocks.term.search).toHaveBeenLastCalledWith("err", false);
+    expect(view.container.querySelector(".term-search")).not.toHaveTextContent(/[↑↓✕]/);
+    mocks.term.focus.mockClear();
+    await userEvent.click(view.getByRole("button", { name: "Close find" }));
+    expect(view.queryByPlaceholderText("Find in terminal")).toBeNull(); expect(mocks.term.clearSearch).toHaveBeenCalledOnce(); expect(mocks.term.focus).toHaveBeenCalledOnce();
+    openFind(); await userEvent.keyboard("{Escape}");
+    expect(view.queryByPlaceholderText("Find in terminal")).toBeNull(); expect(mocks.term.focus).toHaveBeenCalledTimes(2);
   });
   it("forwards original bytes and exact consumed callback to the adapter", async () => {
     render(<TerminalPane paneId="pane" />); await settle(); const consumed = vi.fn();

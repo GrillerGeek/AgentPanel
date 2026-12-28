@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseUnifiedDiff } from "./diffParse";
+import { hunkTitle, parseUnifiedDiff } from "./diffParse";
 
 const PATCH = `diff --git a/src/app.ts b/src/app.ts
 index 1111111..2222222 100644
@@ -93,5 +93,19 @@ describe("parseUnifiedDiff", () => {
 
   it("returns an empty array for an empty patch", () => {
     expect(parseUnifiedDiff("")).toEqual([]);
+  });
+});
+
+describe("hunkTitle", () => {
+  it("describes hunks in words", () => {
+    expect(hunkTitle("@@ -15,3 +15,8 @@ export async function load(id) {")).toBe("Lines 15 to 22 · export async function load(id) {");
+    expect(hunkTitle("@@ -0,0 +1 @@")).toBe("Line 1");
+    expect(hunkTitle("@@ -4,2 +3,0 @@")).toBe("Removed after line 3");
+    expect(hunkTitle("@@ -1,12 +0,0 @@")).toBe("Removed from the start of the file");
+    expect(hunkTitle("@@ -4,2 +3,0 @@ function boot() {")).toBe("Removed after line 3 · function boot() {");
+  });
+
+  it("returns a header it can't read unchanged", () => {
+    expect(hunkTitle("@@@ -1,2 -1,2 +1,3 @@@")).toBe("@@@ -1,2 -1,2 +1,3 @@@");
   });
 });

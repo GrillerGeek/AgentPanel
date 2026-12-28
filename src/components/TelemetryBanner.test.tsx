@@ -32,6 +32,17 @@ describe("TelemetryBanner", () => {
     expect(screen.getByRole("button", { name: /^no$/i })).toBeTruthy();
   });
 
+  it("offers both answers as plain buttons, not as the main action", async () => {
+    mockConsent("unset");
+    render(<TelemetryBanner />);
+    expect(await screen.findByRole("button", { name: "Yes" })).toHaveClass("btn-standard");
+    expect(screen.getByRole("button", { name: "No" })).toHaveClass("btn-quiet");
+    expect(screen.getByRole("link", { name: /learn what's collected/i })).toHaveAttribute(
+      "href",
+      "https://github.com/GrillerGeek/AgentPanel#telemetry",
+    );
+  });
+
   it("renders nothing when consent is already granted", async () => {
     mockConsent("granted");
     const { container } = render(<TelemetryBanner />);

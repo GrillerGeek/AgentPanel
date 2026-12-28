@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getTelemetryConsent, setTelemetryConsent, type ConsentValue } from "../lib/telemetry";
 import { useStore } from "../state/store";
+import { Button } from "./Button";
 
 /**
  * First-run crash-reporting prompt (docs/superpowers/specs/2026-07-23-crash-reporting-design.md).
@@ -9,7 +10,7 @@ import { useStore } from "../state/store";
  * localStorage -- so a corrupt/unreadable file also reads as `unset` and this
  * banner reappears, per the design doc's error-handling section).
  *
- * Same non-blocking bar pattern/placement as `UpdateBanner.tsx`.
+ * Same non-blocking bar as `UpdateBanner.tsx`.
  */
 export function TelemetryBanner() {
   const [consent, setConsent] = useState<ConsentValue | null>(null);
@@ -43,8 +44,8 @@ export function TelemetryBanner() {
   };
 
   return (
-    <div className="telemetry-banner">
-      <span className="telemetry-banner-text">
+    <div className="banner">
+      <span className="banner-text">
         Help improve AgentPanel — send anonymous crash reports?{" "}
         <a
           href="https://github.com/GrillerGeek/AgentPanel#telemetry"
@@ -54,12 +55,12 @@ export function TelemetryBanner() {
           Learn what's collected.
         </a>
       </span>
-      <button className="telemetry-banner-yes" onClick={() => choose("granted")}>
-        Yes
-      </button>
-      <button className="telemetry-banner-no" onClick={() => choose("denied")}>
+      <Button variant="quiet" onClick={() => choose("denied")}>
         No
-      </button>
+      </Button>
+      <Button onClick={() => choose("granted")}>
+        Yes
+      </Button>
     </div>
   );
 }
