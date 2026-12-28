@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerPaneShell, unregisterPaneShell } from "../lib/paneWriters";
 import type { TerminalTab } from "../types";
-import { agentCommand, forgetPane, isAgentPane, noteInput, noteShellConnected } from "./agentRuntime";
+import { agentCommand, forgetPane, isAgentPane, noteInput, noteOutput, noteShellConnected } from "./agentRuntime";
 import { useStore } from "./store";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
@@ -71,6 +71,24 @@ describe("runAgentInActive", () => {
     s().runAgentInActive("claude");
     expect(s().terminals[0].panes[0].stopped).toBeUndefined();
     expect(s().terminals[0].panes[0].lastAgentCommand).toBe("claude");
+  });
+
+  it("adds a tab when new terminals open in Herdr, so the agent outlives the app", () => {
+    const { settings } = s();
+    useStore.setState({ settings: { ...settings, terminalRuntime: "herdr" } });
+    try {
+      s().runAgentInActive("claude");
+      expect(ran).toEqual([]);
+      expect(s().terminals).toHaveLength(2);
+      expect(s().terminals[1].panes[0]).toMatchObject({ initialCommand: "claude", runtime: { kind: "herdr" } });
+    } finally { useStore.setState({ settings }); }
+  });
+
+  it("adds a tab when the shell asks something as it starts", () => {
+    noteOutput("p1", "[oh-my-zsh] Would you like to update? [Y/n] ");
+    s().runAgentInActive("claude");
+    expect(ran).toEqual([]);
+    expect(s().terminals).toHaveLength(2);
   });
 
   it("adds a tab when the tab is split", () => {

@@ -224,6 +224,14 @@ describe("TerminalPane renderer boundary", () => {
     expect(isUntouched("pane")).toBe(true);
     runInPane("pane", "ls"); expect(isUntouched("pane")).toBe(false);
   });
+  it("is never untouched in a Herdr terminal, connected or not", async () => {
+    mocks.invoke.mockResolvedValue("");
+    render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />);
+    expect(isUntouched("pane")).toBe(false);
+    await settle();
+    expect(mocks.state.setPaneSession).toHaveBeenCalledOnce(); // connected
+    expect(isUntouched("pane")).toBe(false);
+  });
   it("is not untouched with restored text", async () => {
     render(<TerminalPane paneId="pane" />); await settle();
     expect(mocks.open).toHaveBeenCalledOnce(); expect(isUntouched("pane")).toBe(false);

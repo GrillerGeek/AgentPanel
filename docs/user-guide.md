@@ -22,7 +22,8 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
    buttons run their configured command in the open terminal if it is a Local PTY one that is
    not split and has not been used: nothing was typed, run or restored in it. Otherwise, or while
-   its shell is still starting, they open a new terminal for the active worktree.
+   its shell is still starting or asks a question, they open a new terminal for the active
+   worktree. They always open a new one if Settings has new local terminals run in Herdr core.
 4. For a separate task, expand the repository and choose **New worktree**. Enter a branch
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with

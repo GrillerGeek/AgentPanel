@@ -109,6 +109,6 @@ describe("CommandPalette command mode", () => {
     render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "claude" } });
     expect(screen.getByText("Run claude")).toBeInTheDocument();
-    expect(screen.getByText("here if this terminal is unused, otherwise in a new one")).toBeInTheDocument();
+    expect(screen.getByText("in a new terminal, or in this one if it can be reused")).toBeInTheDocument();
   });
 });

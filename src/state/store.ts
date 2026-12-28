@@ -240,7 +240,8 @@ interface AppState {
   /** open an additional terminal (separate tab) for the active tab's worktree */
   duplicateActiveTerminal: () => void;
   /** run `command` in the active terminal if that is local, not split and still
-   *  untouched, and otherwise in a new terminal in the same worktree */
+   *  untouched, and otherwise in a new terminal in the same worktree. Always a new
+   *  one if new terminals open in Herdr. */
   runAgentInActive: (command: string) => void;
   /** add a second pane to the active tab (split) */
   splitActiveTab: () => void;
@@ -793,7 +794,9 @@ export const useStore = create<AppState>((set, get) => ({
     if (!active || active.attachment) return;
     const title = `${active.title} · ${command}`;
     const [pane, second] = active.panes;
-    if (!active.remote && !second && isUntouched(pane.id) && startAgentIn(pane.id, command, title)) return;
+    // With Herdr chosen for new terminals, the agent is meant to outlive the app.
+    const reuse = !active.remote && !second && get().settings.terminalRuntime !== "herdr" && isUntouched(pane.id);
+    if (reuse && startAgentIn(pane.id, command, title)) return;
     const tab = newTab(active.worktreeId, active.cwd, title, command, true, active.remote, active.repoId);
     set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },

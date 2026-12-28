@@ -318,7 +318,7 @@ export function TabBar({
               <button
                 key={cmd}
                 className="agent-btn"
-                title={`Run "${cmd}" here if this terminal is unused, otherwise in a new one`}
+                title={`Run "${cmd}" in a new terminal, or in this one if it can be reused`}
                 onClick={() => runAgentInActive(cmd)}
               >
                 <Icon name="play" />

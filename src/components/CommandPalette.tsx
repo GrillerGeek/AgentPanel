@@ -66,7 +66,7 @@ export function CommandPalette({
       cmds.push({ id: "new-term", title: "New terminal (current worktree)", run: duplicateActiveTerminal });
       cmds.push({ id: "split", title: "Split: second terminal beside this one", run: splitActiveTab });
       for (const cmd of agentCommands) {
-        cmds.push({ id: `agent:${cmd}`, title: `Run ${cmd}`, subtitle: "here if this terminal is unused, otherwise in a new one", run: () => runAgentInActive(cmd) });
+        cmds.push({ id: `agent:${cmd}`, title: `Run ${cmd}`, subtitle: "in a new terminal, or in this one if it can be reused", run: () => runAgentInActive(cmd) });
       }
       }
       cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", run: () => requestCloseTab(activeTabId) });

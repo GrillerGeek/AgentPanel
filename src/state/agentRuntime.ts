@@ -56,12 +56,12 @@ export function noteCommandRun(paneId: string): void {
 
 /**
  * Whether the pane is a connected local shell that nothing has happened in: nothing
- * typed, pasted, run or restored, and no agent started. A command can be run there
- * without getting in the way of anything.
+ * typed, pasted, run or restored, and no agent started. Nor does it ask anything, as
+ * a shell can while it starts. A command can be run there without getting in the way.
  */
 export function isUntouched(paneId: string): boolean {
   const r = runtime.get(paneId);
-  return !!r?.shellConnected && !r.used;
+  return !!r?.shellConnected && !r.used && !questionOnScreen(r.tail);
 }
 
 export function isAgentPane(paneId: string): boolean {

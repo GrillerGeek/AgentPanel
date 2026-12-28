@@ -220,6 +220,14 @@ describe("isUntouched", () => {
     expect(isUntouched("p1")).toBe(true);
   });
 
+  it.each([
+    "[oh-my-zsh] Would you like to update? [Y/n] ", "\x1b[1m[oh-my-zsh]\x1b[0m Would you like to update? \x1b[33m[Y/n]\x1b[0m ",
+  ])("is false while the shell asks %j", (question) => {
+    noteShellConnected("p1", false);
+    noteOutput("p1", question);
+    expect(isUntouched("p1")).toBe(false);
+  });
+
   it("is false when the terminal was used before its shell connected", () => {
     noteShellConnected("p1", true);
     expect(isUntouched("p1")).toBe(false);

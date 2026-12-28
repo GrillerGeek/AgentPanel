@@ -157,7 +157,7 @@ describe("TabBar layout", () => {
 describe("TabBar button names", () => {
   it("says where an agent button starts the agent", () => {
     renderTabBar();
-    expect(button("claude")).toHaveAttribute("title", 'Run "claude" here if this terminal is unused, otherwise in a new one');
+    expect(button("claude")).toHaveAttribute("title", 'Run "claude" in a new terminal, or in this one if it can be reused');
   });
 
   it("says whether Review and Notes are open", () => {
