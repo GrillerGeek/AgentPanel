@@ -170,6 +170,15 @@ export interface DiffFile {
   added: number;
   removed: number;
   binary: boolean;
+  /** has changes that aren't committed; always false for a remote worktree */
+  uncommitted: boolean;
+}
+
+/** What a worktree's review is compared with (mirrors Rust `DiffBase`). */
+export interface DiffBase {
+  /** the branch, or `HEAD` when none was found: only uncommitted changes are shown */
+  label: string;
+  commits: number;
 }
 
 /** The text a line had, and its neighbours in the new file, to find it again. */

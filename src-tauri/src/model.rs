@@ -75,6 +75,20 @@ pub struct DiffFile {
     pub added: usize,
     pub removed: usize,
     pub binary: bool,
+    /// Has changes that aren't committed, whether or not it has committed ones
+    /// too. Always false for a remote worktree, where this isn't looked up.
+    pub uncommitted: bool,
+}
+
+/// What a worktree's review is compared with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffBase {
+    /// The branch, such as `origin/main`, or `HEAD` when none was found, so that
+    /// only uncommitted changes are shown.
+    pub label: String,
+    /// Commits since the worktree left that branch.
+    pub commits: usize,
 }
 
 #[cfg(test)]

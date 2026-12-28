@@ -134,7 +134,7 @@ fn parse_numstat(out: &str) -> Result<Vec<DiffFile>, String> {
         let b = parts.next().ok_or("Invalid remote diff")?;
         let path = parts.next().ok_or("Invalid remote diff")?;
         Ok(DiffFile { path: path.into(), status: "modified".into(), added: a.parse().unwrap_or(0),
-            removed: b.parse().unwrap_or(0), binary: a == "-" || b == "-" })
+            removed: b.parse().unwrap_or(0), binary: a == "-" || b == "-", uncommitted: false })
     }).collect()
 }
 
@@ -152,7 +152,7 @@ async fn changed(peer: &mut RemoteGit, path: &str, base: Option<&str>) -> Result
     } else { Vec::new() };
     for file in peer.git(path, &["ls-files", "-z", "--others", "--exclude-standard"]).await?.split('\0').filter(|s| !s.is_empty()) {
         if !files.iter().any(|f| f.path == file) {
-            files.push(DiffFile { path: file.into(), status: "untracked".into(), added: 0, removed: 0, binary: false });
+            files.push(DiffFile { path: file.into(), status: "untracked".into(), added: 0, removed: 0, binary: false, uncommitted: false });
         }
     }
     if files.len() > 2000 { return Err("Remote diff exceeds the 2,000-file limit".into()); }

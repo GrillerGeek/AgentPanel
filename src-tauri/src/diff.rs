@@ -7,13 +7,13 @@
 //! single command covers committed *and* uncommitted work — an agent that
 //! commits mid-task must not make its own changes disappear from the panel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
-use crate::model::DiffFile;
+use crate::model::{DiffBase, DiffFile};
 
 /// On Windows, prevent a console window from flashing for each git subprocess.
 /// The panel refreshes on every file-watcher event, so an unwrapped Command
@@ -88,15 +88,18 @@ fn has_commits(repo: &str) -> Result<bool, String> {
     }
 }
 
-/// The revision the review diff is taken against: the merge-base of HEAD and
-/// the repository's default branch.
-///
+/// Where the work in a worktree started.
+struct Base {
+    /// The repository's default branch, as git names it: `origin/main`.
+    branch: String,
+    /// The merge-base of HEAD and that branch.
+    rev: String,
+}
+
 /// Resolution order is `origin/HEAD` -> the first existing of
-/// `origin/main`, `origin/master`, `main`, `master` -> give up. Giving up
-/// returns `"HEAD"`, which degrades the panel to uncommitted changes only
-/// rather than failing.
-pub fn detect_base_rev(worktree_path: &str) -> String {
-    let candidate = try_git(
+/// `origin/main`, `origin/master`, `main`, `master` -> give up.
+fn detect_base(worktree_path: &str) -> Option<Base> {
+    let branch = try_git(
         worktree_path,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
     )
@@ -109,16 +112,31 @@ pub fn detect_base_rev(worktree_path: &str) -> String {
                     .is_some_and(|s| !s.is_empty())
             })
             .map(str::to_string)
-    });
+    })?;
+    let rev = try_git(worktree_path, &["merge-base", "HEAD", &branch]).filter(|s| !s.is_empty())?;
+    Some(Base { branch, rev })
+}
 
-    if let Some(base) = candidate {
-        if let Some(mb) = try_git(worktree_path, &["merge-base", "HEAD", &base]) {
-            if !mb.is_empty() {
-                return mb;
-            }
-        }
+/// The revision the review diff is taken against. Without a base this is
+/// `"HEAD"`, which degrades the panel to uncommitted changes only rather than
+/// failing.
+pub fn detect_base_rev(worktree_path: &str) -> String {
+    detect_base(worktree_path).map_or_else(|| "HEAD".to_string(), |base| base.rev)
+}
+
+/// What `diff_files` compares with, in words for people. A plain folder is
+/// compared with nothing, which is an error here.
+pub fn diff_base(worktree_path: &str) -> Result<DiffBase, String> {
+    if !is_work_tree(worktree_path)? {
+        return Err(format!("not a git repository: {worktree_path}"));
     }
-    "HEAD".to_string()
+    let Some(base) = detect_base(worktree_path) else {
+        return Ok(DiffBase { label: "HEAD".to_string(), commits: 0 });
+    };
+    let range = format!("{}..HEAD", base.rev);
+    let count = run_git(worktree_path, &["rev-list", "--count", &range, "--"])?;
+    let commits = count.trim().parse().map_err(|_| format!("git rev-list gave no number: {count}"))?;
+    Ok(DiffBase { label: base.branch, commits })
 }
 
 /// A file is treated as binary if a NUL byte appears in its first 8 KiB —
@@ -193,24 +211,27 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     let mut out: Vec<DiffFile> = Vec::new();
 
     // Two passes over the same diff: --numstat carries the counts,
-    // --name-status carries the add/modify/delete letter. Joined on path.
-    let (name_status, numstat) = if has_commits(worktree_path)? {
+    // --name-status carries the add/modify/delete letter. Joined on path. All
+    // lists are read with -z, as git quotes some names otherwise.
+    let (name_status, numstat, status) = if has_commits(worktree_path)? {
         let base = detect_base_rev(worktree_path);
-        let diff = |format| run_git(worktree_path, &["diff", "--no-renames", format, &base, "--"]);
-        (diff("--name-status")?, diff("--numstat")?)
+        let diff = |format| run_git(worktree_path, &["diff", "--no-renames", "-z", format, &base, "--"]);
+        // Untracked files are listed below.
+        let status = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"];
+        (diff("--name-status")?, diff("--numstat")?, run_git(worktree_path, &status)?)
     } else {
         Default::default()
     };
     let mut status_by_path: HashMap<&str, &'static str> = HashMap::new();
-    for line in name_status.lines() {
-        let mut parts = line.splitn(2, '\t');
-        if let (Some(code), Some(path)) = (parts.next(), parts.next()) {
-            status_by_path.insert(path, status_word(code));
-        }
+    let mut fields = name_status.split('\0');
+    while let (Some(code), Some(path)) = (fields.next(), fields.next()) {
+        status_by_path.insert(path, status_word(code));
     }
+    // Two letters and a space come before each path.
+    let uncommitted: HashSet<&str> = status.split('\0').filter_map(|entry| entry.get(3..)).collect();
 
-    for line in numstat.lines() {
-        let mut parts = line.splitn(3, '\t');
+    for entry in numstat.split('\0') {
+        let mut parts = entry.splitn(3, '\t');
         let (Some(a), Some(r), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
             continue;
         };
@@ -222,13 +243,14 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
             added: a.parse().unwrap_or(0),
             removed: r.parse().unwrap_or(0),
             binary,
+            uncommitted: uncommitted.contains(path),
         });
     }
 
     // Untracked files: an agent's brand-new file is exactly what you most want
     // to read, and `git diff` will not show it (spec D3).
-    let untracked = run_git(worktree_path, &["ls-files", "--others", "--exclude-standard"])?;
-    for path in untracked.lines().filter(|l| !l.is_empty()) {
+    let untracked = run_git(worktree_path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    for path in untracked.split('\0').filter(|l| !l.is_empty()) {
         let full = Path::new(worktree_path).join(path);
         let binary = sniff_binary(&full);
         let len = fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
@@ -245,6 +267,7 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
             added,
             removed: 0,
             binary,
+            uncommitted: true,
         });
     }
 
@@ -448,6 +471,119 @@ mod tests {
         assert_eq!(by["brand-new.txt"].added, 3);
 
         assert!(files.windows(2).all(|w| w[0].path <= w[1].path), "sorted by path");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    /// `init_repo` with a branch `feature` checked out.
+    fn feature_repo(base_dir: &Path) -> std::path::PathBuf {
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        run_raw(&repo, &["checkout", "-b", "feature"]);
+        repo
+    }
+
+    fn commit_file(repo: &Path, name: &str, text: &str) {
+        fs::write(repo.join(name), text).unwrap();
+        run_raw(repo, &["add", "."]);
+        run_raw(repo, &["commit", "-m", name]);
+    }
+
+    fn base_of(repo: &Path) -> (String, usize) {
+        let base = diff_base(&repo.to_string_lossy()).unwrap();
+        (base.label, base.commits)
+    }
+
+    #[test]
+    fn separates_committed_from_uncommitted_files() {
+        let base_dir = scratch("groups");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        commit_file(&repo, "b.ts", "b\n");
+        run_raw(&repo, &["checkout", "-b", "feature"]);
+        commit_file(&repo, "a.ts", "a\n");
+        // Alone in the output of `git status`, whose first line then starts with a space.
+        fs::write(repo.join("b.ts"), "b\nmore\n").unwrap();
+
+        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let by = |p: &str| files.iter().find(|f| f.path == p).unwrap().uncommitted;
+        assert!(!by("a.ts"));
+        assert!(by("b.ts"));
+        assert_eq!(base_of(&repo), ("main".to_string(), 1));
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_file_with_any_uncommitted_change_is_uncommitted() {
+        let base_dir = scratch("mixed");
+        let repo = feature_repo(&base_dir);
+        commit_file(&repo, "a-both.txt", "one\n");
+        commit_file(&repo, "gone.txt", "x\n");
+        fs::write(repo.join("a-both.txt"), "one\ntwo\n").unwrap();
+        fs::write(repo.join("staged.txt"), "s\n").unwrap();
+        run_raw(&repo, &["add", "staged.txt"]);
+        run_raw(&repo, &["mv", "README.md", "renamed.md"]);
+        fs::write(repo.join("untracked.txt"), "u\n").unwrap();
+        run_raw(&repo, &["config", "status.renames", "copies"]);
+
+        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let uncommitted: Vec<_> = files.iter().filter(|f| f.uncommitted).map(|f| f.path.as_str()).collect();
+        assert_eq!(uncommitted, ["README.md", "a-both.txt", "renamed.md", "staged.txt", "untracked.txt"]);
+        assert_eq!(files.iter().filter(|f| !f.uncommitted).map(|f| f.path.as_str()).collect::<Vec<_>>(), ["gone.txt"]);
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn handles_unusual_file_names() {
+        let base_dir = scratch("names");
+        let repo = feature_repo(&base_dir);
+        // Windows allows no quotes in file names.
+        let names: &[&str] = if cfg!(windows) { &["with space.txt", "caf\u{e9}.txt"] } else { &["with space.txt", "caf\u{e9}.txt", "a\"quote\".txt"] };
+        for name in names {
+            commit_file(&repo, name, "one\n");
+        }
+        let find = |name: &str| diff_files(&repo.to_string_lossy()).unwrap().into_iter().find(|f| f.path == name);
+        for name in names {
+            let file = find(name).unwrap_or_else(|| panic!("{name} is listed"));
+            assert_eq!((file.status.as_str(), file.added, file.uncommitted), ("added", 1, false), "{name}");
+            fs::write(repo.join(name), "one\ntwo\n").unwrap();
+            assert!(find(name).unwrap().uncommitted, "{name}");
+            let untracked = format!("new {name}");
+            fs::write(repo.join(&untracked), "u\n").unwrap();
+            assert_eq!(find(&untracked).unwrap().added, 1, "{untracked}");
+        }
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn names_the_reference_that_is_really_used() {
+        let base_dir = scratch("label");
+        let repo = feature_repo(&base_dir);
+        assert_eq!(base_of(&repo), ("main".to_string(), 0));
+        run_raw(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        assert_eq!(base_of(&repo), ("origin/main".to_string(), 0));
+        run_raw(&repo, &["update-ref", "refs/remotes/origin/trunk", "main"]);
+        run_raw(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+        commit_file(&repo, "a.txt", "a\n");
+        commit_file(&repo, "b.txt", "b\n");
+        assert_eq!(base_of(&repo), ("origin/trunk".to_string(), 2));
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn the_base_is_head_when_no_branch_is_found() {
+        let base_dir = scratch("nobase");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        run_raw(&repo, &["branch", "-m", "work"]);
+        assert_eq!(base_of(&repo), ("HEAD".to_string(), 0));
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_plain_folder_has_no_base() {
+        let base_dir = scratch("plainbase");
+        fs::create_dir_all(&base_dir).unwrap();
+        assert!(diff_base(&base_dir.to_string_lossy()).is_err());
         let _ = fs::remove_dir_all(&base_dir);
     }
 

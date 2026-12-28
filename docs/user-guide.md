@@ -298,6 +298,13 @@ the name are the lines added and removed, with zeros left out. In a diff, each b
 is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
 lines were removed.
 
+The line at the top says what a local worktree is compared with, such as **Compared with
+origin/main, 3 commits**: the list has everything that changed since the worktree left that branch.
+The branch is your remote's default branch, or else the first that exists of origin/main,
+origin/master, main and master. If there is none, it says **Uncommitted changes only**. Files are
+listed under **Uncommitted** and **Committed**; a file with both kinds of changes is under
+**Uncommitted**. The review refreshes when files change and after each commit.
+
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
 write a comment. The button at the top puts every saved comment for the worktree into an agent's
 terminal and takes you there; press Enter to send them. Sending keeps the comments. They only go to
@@ -353,7 +360,8 @@ Removing a worktree or its repository deletes its comments and drafts. The quest
 
 1. Select a terminal belonging to an added remote project and open **Review**.
 2. Select a changed file to inspect its patch. Review includes committed branch changes
-   relative to the review base, plus working changes and untracked files.
+   relative to the review base, plus working changes and untracked files, all in one list. It
+   does not say what the base is.
 3. Click **Refresh remote diff** after changes. Use **Refresh remote project** in the sidebar
    to rediscover worktrees and refresh status. Status also polls while AgentPanel is visible;
    remote files do not use your computer's local filesystem watcher.

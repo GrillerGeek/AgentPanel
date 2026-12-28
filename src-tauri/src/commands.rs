@@ -9,7 +9,7 @@ use tauri::{AppHandle, State};
 use crate::diff;
 use crate::git;
 use crate::gh;
-use crate::model::{DiffFile, PrInfo, Repository, Worktree, WorktreeStatus};
+use crate::model::{DiffBase, DiffFile, PrInfo, Repository, Worktree, WorktreeStatus};
 use crate::store::{self, AppStore};
 
 /// On Windows, prevent a console window from flashing for the editor subprocess.
@@ -340,6 +340,16 @@ pub async fn delete_worktree(
 #[tauri::command]
 pub async fn worktree_diff(path: String) -> Result<Vec<DiffFile>, String> {
     tauri::async_runtime::spawn_blocking(move || diff::diff_files(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// What a worktree's review is compared with.
+///
+/// Off the main thread for the same reason as `worktree_diff`.
+#[tauri::command]
+pub async fn worktree_diff_base(path: String) -> Result<DiffBase, String> {
+    tauri::async_runtime::spawn_blocking(move || diff::diff_base(&path))
         .await
         .map_err(|e| e.to_string())?
 }

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useStore, selectActiveWorktreeId } from "../state/store";
-import { readDiffFiles, reviewSource } from "../lib/reviewDiff";
-import type { DiffComment, DiffFile } from "../types";
+import { readDiffBase, readDiffFiles, reviewSource } from "../lib/reviewDiff";
+import type { DiffBase, DiffComment, DiffFile } from "../types";
 import { Button } from "./Button";
 import { DetachedComments } from "./DetachedComments";
 import { DiffView } from "./DiffView";
@@ -18,6 +18,12 @@ const STATUS_MARK: Record<string, { mark: string; words: string }> = {
   deleted: { mark: "D", words: "Deleted" },
   untracked: { mark: "?", words: "New, not yet in git" },
 };
+
+function comparison({ label, commits }: DiffBase): string {
+  if (label === "HEAD") return "Uncommitted changes only";
+  const count = commits === 0 ? "no commits yet" : `${commits} commit${commits === 1 ? "" : "s"}`;
+  return `Compared with ${label}, ${count}`;
+}
 
 /** Lines added and removed. A zero is left out. */
 function LineCounts({ added, removed }: { added: number; removed: number }) {
@@ -64,6 +70,7 @@ export function DiffPanel() {
   const requestConfirm = useStore((s) => s.requestConfirm);
   /** null until the list has been read */
   const [files, setFiles] = useState<DiffFile[] | null>(null);
+  const [base, setBase] = useState<DiffBase | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped alongside every refresh triggered by a worktrees-changed event, and
   // handed down to DiffView so its open patch re-fetches too (I5) — otherwise
@@ -82,8 +89,9 @@ export function DiffPanel() {
       return;
     }
     try {
-      const next = await readDiffFiles({ path: worktreePath, remoteRepoId });
-      if (seq === reqRef.current) { setFiles(next); setError(null); }
+      const source = { path: worktreePath, remoteRepoId };
+      const [next, nextBase] = await Promise.all([readDiffFiles(source), readDiffBase(source)]);
+      if (seq === reqRef.current) { setFiles(next); setBase(nextBase); setError(null); }
     } catch (err) {
       if (seq === reqRef.current) { setError(String(err)); }
     }
@@ -95,6 +103,7 @@ export function DiffPanel() {
   // worktree's file list on screen for however long the request takes (I4).
   useEffect(() => {
     setFiles(null);
+    setBase(null);
     setError(null);
     setSelectedDiffFile(null);
   }, [activeWorktreeId, setSelectedDiffFile]);
@@ -139,6 +148,50 @@ export function DiffPanel() {
     if (confirmed) clearDiffComments(activeWorktreeId);
   };
 
+  const fileRow = (f: DiffFile) => {
+    const status = STATUS_MARK[f.status] ?? STATUS_MARK.modified;
+    return (
+      <li key={f.path}>
+        <button
+          className={`diff-file${f.path === selectedDiffFile ? " selected" : ""}`}
+          onClick={() => setSelectedDiffFile(f.path === selectedDiffFile ? null : f.path)}
+          title={f.path}
+        >
+          <span
+            className={`diff-status diff-status-${f.status}`}
+            role="img"
+            aria-label={status.words}
+            title={status.words}
+          >
+            {status.mark}
+          </span>
+          <span className="diff-file-path">{f.path}</span>
+          {remoteRepoId && f.status === "untracked" ? <span className="diff-binary">Untracked · open to inspect</span> : f.binary ? (
+            <span className="diff-binary">Binary</span>
+          ) : (
+            <LineCounts added={f.added} removed={f.removed} />
+          )}
+        </button>
+        {f.path === selectedDiffFile && worktreePath && (
+          <DiffView
+            worktreeId={activeWorktreeId}
+            path={worktreePath}
+            remoteRepoId={remoteRepoId}
+            file={f.path}
+            refreshNonce={refreshNonce}
+          />
+        )}
+      </li>
+    );
+  };
+
+  // The rows of all groups are siblings, so that a file keeps its diff and any open
+  // comment box when a commit moves it to the other group. No path starts with "/".
+  const group = (title: string, members: DiffFile[]) => (members.length === 0 ? [] : [
+    <li key={`/${title}`} className="diff-group"><h3>{title}</h3></li>,
+    ...members.map(fileRow),
+  ]);
+
   return (
     <aside className="diff-panel">
       <header className="panel-head">
@@ -157,6 +210,7 @@ export function DiffPanel() {
         </div>
       </header>
 
+      {base && <p className="diff-base">{comparison(base)}</p>}
       {error && !!files?.length && (
         <p role="alert">Couldn't refresh the changed files, so this list may be out of date: {error}</p>
       )}
@@ -168,42 +222,10 @@ export function DiffPanel() {
             : <p className="diff-empty">No changes in this worktree.</p>
       ) : (
         <ul className="diff-file-list">
-          {files.map((f) => {
-            const status = STATUS_MARK[f.status] ?? STATUS_MARK.modified;
-            return (
-              <li key={f.path}>
-                <button
-                  className={`diff-file${f.path === selectedDiffFile ? " selected" : ""}`}
-                  onClick={() => setSelectedDiffFile(f.path === selectedDiffFile ? null : f.path)}
-                  title={f.path}
-                >
-                  <span
-                    className={`diff-status diff-status-${f.status}`}
-                    role="img"
-                    aria-label={status.words}
-                    title={status.words}
-                  >
-                    {status.mark}
-                  </span>
-                  <span className="diff-file-path">{f.path}</span>
-                  {remoteRepoId && f.status === "untracked" ? <span className="diff-binary">Untracked · open to inspect</span> : f.binary ? (
-                    <span className="diff-binary">Binary</span>
-                  ) : (
-                    <LineCounts added={f.added} removed={f.removed} />
-                  )}
-                </button>
-                {f.path === selectedDiffFile && worktreePath && (
-                  <DiffView
-                    worktreeId={activeWorktreeId}
-                    path={worktreePath}
-                    remoteRepoId={remoteRepoId}
-                    file={f.path}
-                    refreshNonce={refreshNonce}
-                  />
-                )}
-              </li>
-            );
-          })}
+          {remoteRepoId ? files.map(fileRow) : [
+            ...group("Uncommitted", files.filter((f) => f.uncommitted)),
+            ...group("Committed", files.filter((f) => !f.uncommitted)),
+          ]}
         </ul>
       )}
 

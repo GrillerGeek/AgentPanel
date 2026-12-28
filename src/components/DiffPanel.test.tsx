@@ -9,7 +9,7 @@ import { forgetPane, markAgentPane, noteProgramReport, noteStarted } from "../st
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { DiffFile, RemoteTarget } from "../types";
+import type { DiffBase, DiffFile, RemoteTarget } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
@@ -17,8 +17,8 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() =
 afterEach(cleanup);
 
 const FILES: DiffFile[] = [
-  { path: "src/a.ts", status: "modified", added: 3, removed: 1, binary: false },
-  { path: "src/new.ts", status: "untracked", added: 9, removed: 0, binary: false },
+  { path: "src/a.ts", status: "modified", added: 3, removed: 1, binary: false, uncommitted: true },
+  { path: "src/new.ts", status: "untracked", added: 9, removed: 0, binary: false, uncommitted: true },
 ];
 
 function activateWorktree() {
@@ -91,11 +91,12 @@ describe("DiffPanel", () => {
   it("ignores a stale worktree_diff response that resolves after a newer one", async () => {
     let resolveSlow: (v: DiffFile[]) => void = () => {};
     const slow = new Promise<DiffFile[]>((r) => { resolveSlow = r; });
-    const FAST: DiffFile[] = [{ path: "new.ts", status: "modified", added: 1, removed: 0, binary: false }];
+    const FAST: DiffFile[] = [{ path: "new.ts", status: "modified", added: 1, removed: 0, binary: false, uncommitted: true }];
 
-    vi.mocked(invoke)
-      .mockReturnValueOnce(slow as never)          // first (older) worktree
-      .mockResolvedValueOnce(FAST as never);       // second (newer) worktree
+    vi.mocked(invoke).mockImplementation((cmd, args) => {
+      if (cmd !== "worktree_diff") return Promise.reject("not asked in this test");
+      return ((args as { path: string }).path === "/wt1" ? slow : Promise.resolve(FAST)) as never;
+    });
 
     activateWorktree();
     const { rerender } = render(<DiffPanel />);
@@ -115,7 +116,7 @@ describe("DiffPanel", () => {
     expect(await screen.findByText("new.ts")).toBeTruthy();
 
     // The older call now resolves with different data — it must be ignored.
-    resolveSlow([{ path: "STALE.ts", status: "modified", added: 9, removed: 9, binary: false }]);
+    resolveSlow([{ path: "STALE.ts", status: "modified", added: 9, removed: 9, binary: false, uncommitted: true }]);
     await waitFor(() => expect(screen.queryByText("STALE.ts")).toBeNull());
     expect(screen.getByText("new.ts")).toBeTruthy();
   });
@@ -128,7 +129,7 @@ describe("DiffPanel", () => {
 
     // Switch to a worktree whose fetch never resolves in this test.
     let neverResolve: (v: DiffFile[]) => void = () => {};
-    vi.mocked(invoke).mockReturnValueOnce(new Promise<DiffFile[]>((r) => { neverResolve = r; }) as never);
+    vi.mocked(invoke).mockReturnValue(new Promise<DiffFile[]>((r) => { neverResolve = r; }) as never);
     useStore.setState({
       worktrees: {
         r1: [
@@ -207,6 +208,102 @@ describe("a failed refresh", () => {
     expect(screen.getByRole("textbox")).toBe(box);
     expect(box).toHaveFocus();
     expect(box).toHaveValue("Half");
+  });
+});
+
+describe("the comparison", () => {
+  const remote: RemoteTarget = {
+    endpoint: { executable: "hc", session: "work" }, coreId: "c", machine: "devbox", machineId: "m", session: null,
+  };
+  const file = (path: string, uncommitted: boolean): DiffFile =>
+    ({ path, status: "modified", added: 1, removed: 0, binary: false, uncommitted });
+  const answerWith = (files: DiffFile[], base: DiffBase | null) =>
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd.endsWith("file_patch")) return "@@ -1,1 +1,1 @@\n const a = 1;\n" as never;
+      if (cmd !== "worktree_diff_base") return files as never;
+      if (!base) throw "not a git repository";
+      return base as never;
+    });
+  /** The group titles and files, in the order shown. */
+  const rows = () => within(screen.getByRole("list")).getAllByRole("listitem")
+    .map((li) => li.querySelector("h3, .diff-file-path")?.textContent);
+
+  it.each([
+    [{ label: "main", commits: 3 }, "Compared with main, 3 commits"],
+    [{ label: "main", commits: 1 }, "Compared with main, 1 commit"],
+    [{ label: "origin/main", commits: 0 }, "Compared with origin/main, no commits yet"],
+    [{ label: "HEAD", commits: 0 }, "Uncommitted changes only"],
+  ])("says what the review is compared with: %o", async (base, words) => {
+    answerWith([], base);
+    activateWorktree();
+    render(<DiffPanel />);
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith("worktree_diff_base", { path: "/wt1" });
+  });
+
+  it("shows the files without a comparison when there is none to read", async () => {
+    answerWith([file("a.ts", true)], null);
+    activateWorktree();
+    render(<DiffPanel />);
+    expect(await screen.findByText("a.ts")).toBeInTheDocument();
+    expect(screen.queryByText(/compared with|changes only/i)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("groups uncommitted files before committed ones", async () => {
+    answerWith([file("a.ts", false), file("b.ts", true), file("c.ts", false)], { label: "main", commits: 1 });
+    activateWorktree();
+    render(<DiffPanel />);
+    await screen.findByText("a.ts");
+    expect(rows()).toEqual(["Uncommitted", "b.ts", "Committed", "a.ts", "c.ts"]);
+  });
+
+  it("leaves out an empty group", async () => {
+    answerWith([file("a.ts", false)], { label: "main", commits: 1 });
+    activateWorktree();
+    render(<DiffPanel />);
+    await screen.findByText("a.ts");
+    expect(rows()).toEqual(["Committed", "a.ts"]);
+  });
+
+  it("shows remote files in one list, with no comparison", async () => {
+    answerWith([file("a.ts", false), file("b.ts", false)], { label: "main", commits: 1 });
+    activateWorktree();
+    useStore.setState({
+      worktrees: { r1: [{ id: "/wt1", repoId: "r1", path: "/wt1", name: "b", branch: "b", isPrimary: false, remote }] },
+    });
+    render(<DiffPanel />);
+    await screen.findByText("a.ts");
+    expect(rows()).toEqual(["a.ts", "b.ts"]);
+    expect(screen.queryByText(/compared with/i)).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith("worktree_diff_base", expect.anything());
+  });
+
+  it("keeps an open comment box when its file is committed", async () => {
+    let refresh = () => {};
+    vi.mocked(listen).mockImplementation(async (_, handler) => {
+      refresh = () => handler({} as never);
+      return () => {};
+    });
+    answerWith([file("a.ts", true), file("b.ts", true), file("c.ts", false)], { label: "main", commits: 1 });
+    activateWorktree();
+    useStore.setState({ diffDrafts: {} });
+    render(<DiffPanel />);
+    await userEvent.click(await screen.findByText("a.ts"));
+    await userEvent.click(await screen.findByTestId("diff-line-1"));
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox");
+    await userEvent.type(box, "Half");
+    box.setSelectionRange(2, 2);
+
+    answerWith([file("a.ts", false), file("b.ts", true), file("c.ts", false)], { label: "main", commits: 2 });
+    act(() => refresh());
+    expect(await screen.findByText("Compared with main, 2 commits")).toBeInTheDocument();
+    expect(rows()).toEqual(["Uncommitted", "b.ts", "Committed", "a.ts", "c.ts"]);
+    expect(screen.getByRole("textbox")).toBe(box);
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("Half");
+    expect(box.selectionStart).toBe(2);
+    useStore.setState({ diffDrafts: {} });
   });
 });
 
@@ -351,7 +448,7 @@ describe("review details", () => {
     await screen.findByText(files[0].path);
   };
   const file = (status: string, added: number, removed: number): DiffFile =>
-    ({ path: "a.ts", status, added, removed, binary: false });
+    ({ path: "a.ts", status, added, removed, binary: false, uncommitted: true });
 
   it("hides zero counts", async () => {
     await renderPanel([file("added", 5, 0)]);

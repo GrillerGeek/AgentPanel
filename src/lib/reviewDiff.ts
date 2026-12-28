@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DiffComment, DiffFile, TerminalTab, Worktree } from "../types";
+import type { DiffBase, DiffComment, DiffFile, TerminalTab, Worktree } from "../types";
 import { parseUnifiedDiff, type DiffHunk } from "./diffParse";
 import { placeComments } from "./placeComments";
 
@@ -28,6 +28,17 @@ export function readDiffFiles({ path, remoteRepoId }: ReviewSource): Promise<Dif
   return remoteRepoId
     ? invoke("remote_worktree_diff", { repoId: remoteRepoId, path })
     : invoke("worktree_diff", { path });
+}
+
+/** Null when there is nothing to say: for a remote worktree, a plain folder, or
+ *  when git can't tell. Never fails. */
+export async function readDiffBase({ path, remoteRepoId }: ReviewSource): Promise<DiffBase | null> {
+  if (remoteRepoId) return null;
+  try {
+    return await invoke<DiffBase>("worktree_diff_base", { path });
+  } catch {
+    return null;
+  }
 }
 
 export function readFilePatch({ path, remoteRepoId }: ReviewSource, file: string): Promise<string> {

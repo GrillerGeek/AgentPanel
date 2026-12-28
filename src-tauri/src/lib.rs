@@ -284,7 +284,7 @@ pub fn run() {
         .manage(pty::PtyManager::default())
         .manage(herdr_commands::HerdrManager::default())
         .manage(AppStore::default())
-        .manage(WatcherState::default())
+        .manage(<WatcherState>::default())
         .setup(|app| {
             // Load persisted repositories into the in-memory store.
             let handle = app.handle().clone();
@@ -327,6 +327,7 @@ pub fn run() {
             commands::worktree_status,
             commands::worktree_pr,
             commands::worktree_diff,
+            commands::worktree_diff_base,
             commands::worktree_file_patch,
             commands::worktree_files,
             commands::open_in_editor,

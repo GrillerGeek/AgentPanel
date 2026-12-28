@@ -1791,6 +1791,12 @@ kbd {
   flex: 0 0 auto;
   font-size: var(--t-xs);
 }
+.diff-base {
+  margin: 0;
+  padding: 8px 14px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
 .diff-empty,
 .diff-loading {
   padding: 12px;
@@ -2014,6 +2020,7 @@ kbd {
   padding: 8px 0;
   border-top: 1px solid var(--border);
 }
+.diff-group h3,
 .diff-gone h3 {
   margin: 0;
   padding: 4px 14px;

@@ -4,7 +4,7 @@
 //! output of `git worktree list` gives exact semantics that are stable across
 //! git versions — more reliable here than libgit2's partial worktree API.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::model::{Worktree, WorktreeStatus};
@@ -44,6 +44,13 @@ pub fn is_git_repository(path: &Path) -> bool {
         return true;
     }
     path.join("HEAD").exists() && path.join("objects").exists() && path.join("refs").exists()
+}
+
+/// The git directory shared by all worktrees of the repository that `path` is in.
+pub fn common_dir(path: &str) -> Option<PathBuf> {
+    let out = run_git(path, &["rev-parse", "--git-common-dir"]).ok()?;
+    // Relative to `path` in the main worktree.
+    Some(Path::new(path).join(out.trim_end_matches(['\r', '\n'])))
 }
 
 fn make_worktree(repo_id: &str, path: String, branch: Option<String>, is_primary: bool) -> Worktree {
