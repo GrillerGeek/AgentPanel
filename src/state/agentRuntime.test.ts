@@ -163,8 +163,7 @@ describe("noteInput", () => {
   it.each([
     ["focus", "\x1b[O"], ["the mouse", "\x1b[<35;12;7M"], ["the mouse in the old format", "\x1b[M 1!"],
     ["a cursor position", "\x1b[12;40R"], ["a colour", "\x1b]11;rgb:1a1a/1b1b/2626\x07"],
-    ["device attributes", "\x1b[?1;2c"], ["arrow keys", "\x1b[A\x1bOB"], ["Escape", "\x1b"],
-    ["a letter that is not sent", "y"],
+    ["device attributes", "\x1b[?1;2c"], ["arrow keys", "\x1b[A\x1bOB"],
   ])("leaves a question waiting after %s", (_, data) => {
     markAgentPane("p1", "claude");
     noteOutput("p1", "Continue? (y/n)");
@@ -173,10 +172,11 @@ describe("noteInput", () => {
   });
 
   it.each([
-    ["Enter", "Continue? (y/n)", ["y", "\r"]], ["Enter on a menu", "❯ 1. Yes", ["\x1b[B", "\r"]],
-    ["a digit", "❯ 1. Yes", ["2"]], ["a menu's letter", "❯ 1. Yes (y)", ["y"]],
-    ["any key", "Press any key", [" "]],
-  ])("takes %s as the answer to a question, until another is printed", (_, question, keys) => {
+    ["y and Enter", "Continue? (y/n)", ["y", "\r"]], ["a word", "Continue? (y/n)", ["y", "e", "s", "\r"]],
+    ["Enter on a menu", "❯ 1. Yes", ["\x1b[B", "\r"]], ["a digit", "❯ 1. Yes", ["2"]],
+    ["a letter", "❯ 1. Yes (p)", ["p"]], ["Space", "Press any key", [" "]],
+    ["Escape", "❯ 1. Yes", ["\x1b"]], ["Ctrl+C", "❯ 1. Yes", ["\x03"]],
+  ])("takes %s as dealing with a question, until another is printed", (_, question, keys) => {
     markAgentPane("p1", "claude");
     type("p1", "unsent");
     noteOutput("p1", question);
@@ -190,7 +190,7 @@ describe("noteInput", () => {
   it.each([
     ["\x1b[12;40R", false], ["\x1b]10;rgb:c0c0/caca/f5f5\x1b\\", false], ["\x1b[?1;2c\x1b[>0;276;0c", false],
     ["\x1b[?2026;2$y", false], ["\x1bP>|xterm.js(6.0.0)\x1b\\", false], ["\x1b[?1u", false],
-    ["x", true], ["\x1b[A", true], ["\x1b[<35;12;7M", true], ["\x1b[97;5u", true],
+    ["x", true], ["\x1b[A", true], ["\x1b[<35;12;7M", false], ["\x1b[M 1!", false], ["\x1b[97;5u", true],
   ])("output after %j is an echo: %s", (data, echo) => {
     markAgentPane("p1", "claude");
     type("p1", data);

@@ -171,7 +171,7 @@ describe("an agent that does not report", () => {
     expect(alerts()).toEqual(["claude needs your input in shop-api / main", "claude finished in shop-api / main"]);
   });
 
-  it.each([["a digit", ["1"]], ["y and Enter", ["y", "\r"]]])(
+  it.each([["a digit", ["1"]], ["y and Enter", ["y", "\r"]], ["a word", ["y", "e", "s", "\r"]]])(
     "does not take a question answered with %s for a new one when the work pauses", (_, keys) => {
       turn("p1"); // this finish uses up the Enter
       noteOutput("p1", "Do you want to proceed? (y/n)");
@@ -186,7 +186,7 @@ describe("an agent that does not report", () => {
     });
 
   it("does not finish after a menu that came before the first prompt", () => {
-    for (const keys of [["1"], ["1", "\r"], ["\r"], ["y", "\r"]]) {
+    for (const keys of [["1"], ["1", "\r"], ["\r"], ["y", "\r"], ["p"], ["y", "e", "s", "\r"], ["yes\r"], ["always\r"], ["\x1b"]]) {
       noteOutput("p1", "Do you want to trust this folder?\r\n❯ 1. Yes");
       pass(2);
       keys.forEach((key) => type("p1", key));
@@ -195,6 +195,41 @@ describe("an agent that does not report", () => {
     }
     expect(alerts()).not.toContain("claude finished in shop-api / main");
     turn("p1");
+    expect(alerts()).toContain("claude finished in shop-api / main");
+  });
+
+  it.each(["1", "p"])("follows a second question, answered with %s, after Escape on the first", (key) => {
+    type("p1", "\r");
+    noteOutput("p1", "Do you want to proceed?");
+    pass(2);
+    type("p1", "\x1b");
+    pass(3, prints("p1"));
+    noteOutput("p1", "Do you want to proceed?");
+    pass(2);
+    expect(alerts()).toEqual(Array(2).fill("claude needs your input in shop-api / main"));
+    type("p1", key);
+    noteOutput("p1", "ok");
+    pass(3, prints("p1"));
+    pass(10);
+    expect(alerts().slice(2)).toEqual(["claude finished in shop-api / main"]);
+  });
+
+  it("finishes a short answer while the mouse moves over it", () => {
+    useStore.setState({ activeTabId: "t1" });
+    type("p1", "\r");
+    pass(1, { during: () => { type("p1", "\x1b[<35;12;7M"); noteOutput("p1", "x"); } });
+    s().setActiveTab("t2");
+    pass(1, prints("p1"));
+    pass(8);
+    expect(alerts()).toEqual(["claude finished in shop-api / main"]);
+  });
+
+  it("finishes the first prompt after a menu that a digit answered", () => {
+    noteOutput("p1", "❯ 1. Yes");
+    pass(2);
+    ["1", "g", "o", "\r"].forEach((key) => type("p1", key));
+    pass(3, prints("p1"));
+    pass(6);
     expect(alerts()).toContain("claude finished in shop-api / main");
   });
 

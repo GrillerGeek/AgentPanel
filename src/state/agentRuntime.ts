@@ -75,14 +75,13 @@ export function stateIsReported(paneId: string, now: number): boolean {
   return !!(r?.externalState || (r?.reported && !reportIsStale(r, now)));
 }
 
-/** When Enter was last pressed or a question was last answered in the pane. */
+/** When Enter was last pressed or a question was last dealt with in the pane. */
 export function sentAt(paneId: string): number | undefined {
   return runtime.get(paneId)?.sentAt;
 }
 
-/** What the pane's latest output merely reacts to, if anything: a key or the
- *  mouse, or a change of focus. What follows an Enter or an answer is the agent's
- *  own work. */
+/** What the pane's latest output merely reacts to, if anything: a key or a
+ *  change of focus. What follows an Enter or an answer is the agent's own work. */
 export function echoOf(paneId: string): "typing" | "focus" | undefined {
   const r = runtime.get(paneId);
   if (!r) return undefined;
@@ -115,10 +114,10 @@ export function submittedAt(paneId: string): number | undefined {
 }
 
 const FOCUS_REPORT = /\x1b\[[IO]/;
-// What xterm sends without the user doing anything: focus, cursor position, device
+// What xterm sends that is no key: focus, the mouse, cursor position, device
 // attributes and status, window size, modes, keyboard flags, colours and version.
-const AUTOMATIC =
-  /\x1b\[(?:[IO]|[?>]?[\d;]*[Rcnt]|\?[\d;]*u|\??[\d;]*\$y)|\x1b[\]P][\s\S]*?(?:\x07|\x1b\\)/g;
+const NOT_KEYS =
+  /\x1b\[(?:[IO]|M[\s\S]{3}|<[\d;]*[Mm]|[?>]?[\d;]*[Rcnt]|\?[\d;]*u|\??[\d;]*\$y)|\x1b[\]P][\s\S]*?(?:\x07|\x1b\\)/g;
 const PASTE = /\x1b\[200~([\s\S]*?)\x1b\[201~/g;
 
 // Everything else xterm sends that starts with Escape: mouse reports in the old
@@ -130,21 +129,20 @@ const ESCAPES =
 /** The first word of a command line, without its folder. */
 const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/).pop() ?? "";
 
-// All that is typed to answer a question, as opposed to a prompt.
-const SHORT_ANSWER = /^\s*(y(es)?|no?|\d+)?\s*$/i;
-
-/** Whether a key answers the question in `text` by itself, without Enter. */
-const answersAtOnce = (key: string, text: string) =>
-  /\d/.test(key) || (/[yn]/i.test(key) && /\d\.\s/.test(text)) || (key >= " " && /press\s+any\s+key/i.test(text));
+// All that is typed to answer a question: a number or a word. After a digit that
+// answered at once, more text is a prompt.
+const ANSWER = /^\s*(\d*|[^\s\d]\S*)\s*$/;
 
 /**
  * Follow what is typed into a pane, to notice an agent being started by name and
  * to record when something is sent to a running one. `data` is what xterm sends,
  * which includes its own replies to the program; those are ignored.
  *
- * Answering an agent's question drops the output so far, so that the question is
- * not found again. It counts as sending something, except before the first prompt:
- * what follows a question at startup is no work.
+ * Any key at an agent's question deals with it, and drops the output so far, so
+ * that the question is not found again; if it is still open, the agent draws it
+ * again. Except for Escape and Ctrl+C that is an answer, which counts as sending
+ * something, but not before the first prompt: what follows a question at startup is
+ * no work.
  *
  * Known limits: only typed and pasted text is seen. A command recalled from
  * history with the arrow keys, completed with Tab, or run through an alias does
@@ -157,7 +155,7 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
   const r = entry(paneId);
   if (r.exited) return;
   if (FOCUS_REPORT.test(data)) r.focusAt = now;
-  if (data.replace(AUTOMATIC, "")) r.inputAt = now;
+  if (data.replace(NOT_KEYS, "")) r.inputAt = now;
   // A line break inside a bracketed paste is text; it doesn't submit the line.
   // Alt+Backspace deletes a word, as Ctrl+W does.
   const typed = data
@@ -165,25 +163,22 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
     .replace(/\x1b[\x7f\b]/g, "\x17")
     .replace(ESCAPES, "");
   let line = r.line ?? "";
-  let question = r.agent ? questionOnScreen(r.tail) : null;
-  const send = (prompt: boolean) => {
-    if (prompt || r.submittedAt !== undefined) r.submittedAt = now;
+  const cancel = data === "\x1b" || typed.includes("\x03");
+  if (r.agent && (cancel || /[^\x00-\x0c\x0e-\x1f\x7f]/.test(typed)) && questionOnScreen(r.tail)) {
+    r.tail = "";
     r.sentAt = now;
-    r.composing = false;
-    if (question !== null) r.tail = "";
-    question = null;
-  };
-  if (question !== null && (data === "\x1b" || data === "\x03")) r.composing = true;
+    r.answering = !cancel;
+    if (r.answering && r.submittedAt !== undefined) r.submittedAt = now;
+    line = "";
+  }
   for (const ch of typed) {
-    if (question !== null && !r.composing && data.length === 1 && answersAtOnce(ch, question)) {
-      send(false);
-      r.answered = true;
-      line = "";
-      continue;
-    }
     if (ch === "\r") {
-      if (r.agent) send(!((question !== null || r.answered) && SHORT_ANSWER.test(line)));
-      else {
+      if (r.agent) {
+        const answer = r.answering && ANSWER.test(line);
+        if (!answer || r.submittedAt !== undefined) r.submittedAt = now;
+        r.sentAt = now;
+        r.answering = false;
+      } else {
         const name = programName(line);
         const command = name && agentCommands.find((c) => programName(c) === name);
         if (command) markAgentPane(paneId, command);
@@ -193,8 +188,6 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
     else if (ch === "\x17") line = line.replace(/\S+\s*$/, ""); // Ctrl+W
     else if (ch === "\x7f" || ch === "\b") line = line.slice(0, -1);
     else if (ch >= " " && line.length < LINE_MAX) line += ch;
-    if (question !== null && ch >= " ") r.composing = true;
-    r.answered = false;
   }
   r.line = line;
 }

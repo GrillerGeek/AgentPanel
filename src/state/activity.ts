@@ -75,16 +75,14 @@ export interface PaneRuntime {
   reportedName?: string;
   /** When a prompt, or an answer after the first prompt, was last sent to the agent. */
   submittedAt?: number;
-  /** When Enter was last pressed or a question was last answered. */
+  /** When Enter was last pressed or a question was last dealt with. */
   sentAt?: number;
-  /** When a key or the mouse was last used. */
+  /** When a key was last used. */
   inputAt?: number;
   /** When the terminal last told the program that it gained or lost focus. */
   focusAt?: number;
-  /** A key just answered a question, so an Enter right after it is no prompt. */
-  answered?: boolean;
-  /** Text was typed at a question, or Escape pressed, so a key is no answer. */
-  composing?: boolean;
+  /** A key answered a question, and there was no Enter since. */
+  answering?: boolean;
   /** What has been typed since the last Enter. */
   line?: string;
   /** What Herdr says, or that the connection is lost. */
@@ -112,12 +110,12 @@ export function reportIsStale(r: PaneRuntime, now: number): boolean {
   return r.reported?.state === "running" && now - r.lastOutputAt >= REPORT_STALE_MS;
 }
 
-/** The recent text if it holds a question, or null. Agent permission prompts are
- *  multi-line boxes where the question sits several lines above the menu, so this
- *  searches more than one line. */
-export function questionOnScreen(tail: string): string | null {
+/** Whether the recent text holds a question. Agent permission prompts are multi-line
+ *  boxes where the question sits several lines above the menu, so this searches
+ *  more than one line. */
+export function questionOnScreen(tail: string): boolean {
   const text = tail.replace(ANSI, "").split(/\r?\n/).slice(-14).join("\n");
-  return AWAITING_PATTERNS.some((re) => re.test(text)) ? text : null;
+  return AWAITING_PATTERNS.some((re) => re.test(text));
 }
 
 /** Derive an agent's state from its runtime snapshot at time `now`. */
@@ -126,7 +124,7 @@ export function detectAgentState(r: PaneRuntime, now: number): AgentState {
   if (r.externalState) return r.externalState;
   if (r.reported && !reportIsStale(r, now)) return r.reported.state;
   const quietMs = now - r.lastOutputAt;
-  const promptDetected = questionOnScreen(r.tail) !== null;
+  const promptDetected = questionOnScreen(r.tail);
   // A detected prompt that has briefly settled = awaiting (even if still < the
   // running window, since the agent may repaint the prompt periodically).
   if (promptDetected && quietMs >= SETTLE_MS) return "awaiting";
