@@ -11,11 +11,17 @@
  * `term.paste()` — a different lifetime, a different purpose, and mixing the
  * two would make either one harder to reason about.
  */
-const writers = new Map<string, { write: (text: string) => void; focus?: () => void }>();
+const writers = new Map<string, { write: (text: string) => void } & PaneTerminal>();
+
+interface PaneTerminal {
+  focus?: () => void;
+  /** Undefined when the terminal can't tell. */
+  bracketedPaste?: () => boolean | undefined;
+}
 
 /** `write` must throw when the terminal can't take the text. */
-export function registerPaneWriter(paneId: string, write: (text: string) => void, focus?: () => void): void {
-  writers.set(paneId, { write, focus });
+export function registerPaneWriter(paneId: string, write: (text: string) => void, terminal: PaneTerminal = {}): void {
+  writers.set(paneId, { ...terminal, write });
 }
 
 export function unregisterPaneWriter(paneId: string): void {
@@ -40,6 +46,12 @@ export function pasteToPane(paneId: string, text: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether the program in the pane has bracketed paste on. Without it, every line
+ *  break in pasted text is an Enter. Undefined when that isn't known. */
+export function bracketedPaste(paneId: string): boolean | undefined {
+  return writers.get(paneId)?.bracketedPaste?.();
 }
 
 /** Put the keyboard focus in the pane's terminal, if it is there. */

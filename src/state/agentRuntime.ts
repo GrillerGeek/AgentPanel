@@ -16,7 +16,8 @@ let inView: ReadonlySet<string> = new Set();
 const TAIL_MAX = 2048;
 const LINE_MAX = 200;
 const ECHO_MS = 500;
-/** How long a shell may take to load before it runs the command it was sent. */
+/** How long a shell may take to load and an agent to get ready after its command was
+ *  sent, if nothing says earlier that it is. */
 const START_MS = 10_000;
 
 /** The pane's entry, added if it is new. Nothing has been printed yet, so a new
@@ -381,6 +382,20 @@ export function noteShellInFront(paneId: string, now: number): boolean {
   if (r.startedAt !== undefined && now - r.startedAt < START_MS) return false;
   forgetAgent(r);
   return true;
+}
+
+/** Whether the pane's agent was started so recently that the shell may still be
+ *  loading, or the agent not be ready, and nothing shows yet that it is. */
+export function isStarting(paneId: string, now: number): boolean {
+  const r = runtime.get(paneId);
+  if (r?.startedAt === undefined || r.reports) return false;
+  if (r.externalState !== undefined && r.externalState !== "unknown") return false;
+  return now - r.startedAt < START_MS;
+}
+
+/** Record that the pane's agent is ready for input. */
+export function noteStarted(paneId: string): void {
+  entry(paneId).startedAt = undefined;
 }
 
 /** Start over for a new connection to the same program, keeping what is known

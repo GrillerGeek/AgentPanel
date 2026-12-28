@@ -20,11 +20,12 @@ import type {
 } from "../types";
 import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
 import {
-  agentCommand, agentName, isAgentPane, isUntouched, markAgentPane, noteShellInFront, paneBusy, runningAgentState, stateIsReported,
+  agentCommand, agentName, isAgentPane, isStarting, isUntouched, markAgentPane, noteShellInFront, noteStarted, paneBusy,
+  runningAgentState, stateIsReported,
 } from "./agentRuntime";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
-import { focusPane, pasteToPane, runInPane } from "../lib/paneWriters";
+import { bracketedPaste, focusPane, pasteToPane, runInPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import { displayLabels } from "../lib/tabLabels";
 import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
@@ -1045,75 +1046,88 @@ export const useStore = create<AppState>((set, get) => ({
   setSelectedDiffFile: (file) => set({ selectedDiffFile: file }),
 
   sendReviewToAgent: async (worktreeId, paneId) => {
+    if (sendingReviews.has(worktreeId)) return;
+    sendingReviews.add(worktreeId);
     // What the user has said yes to. Each answer takes time, so everything is
     // checked again after it.
     let agreed = { unsure: false, waiting: false };
-    for (;;) {
-      const busy = await programInFront(paneId);
-      // No waiting from here to the paste, so what is checked still holds then.
-      const { diffComments, pushToast, requestConfirm, setActiveTab, syncAgentCommands } = get();
-      const comments = diffComments[worktreeId] ?? [];
-      if (comments.length === 0) {
-        pushToast("No review comments to send.", "info");
-        return;
-      }
-      const now = Date.now();
-      const target = reviewTargets(get(), worktreeId).find((t) => t.paneId === paneId);
-      if (target && busy === false && !noteShellInFront(paneId, now)) {
-        pushToast(`${target.agent ?? "The agent"} is still starting. Try again in a moment.`, "info");
-        return;
-      }
-      if (!target || busy === false) {
-        syncAgentCommands();
-        pushToast("That agent is no longer running. Your comments are still here.");
-        return;
-      }
+    try {
+      for (;;) {
+        const busy = await programInFront(paneId);
+        // No waiting from here to the paste, so what is checked still holds then.
+        const { diffComments, pushToast, requestConfirm, setActiveTab, syncAgentCommands } = get();
+        const comments = diffComments[worktreeId] ?? [];
+        if (comments.length === 0) {
+          pushToast("No review comments to send.", "info");
+          return;
+        }
+        const now = Date.now();
+        const target = reviewTargets(get(), worktreeId).find((t) => t.paneId === paneId);
+        if (isReady(paneId, busy)) noteStarted(paneId);
+        if (target && (busy === false ? !noteShellInFront(paneId, now) : isStarting(paneId, now))) {
+          pushToast(`${target.agent ?? "The agent"} is still starting. Try again in a moment.`, "info");
+          return;
+        }
+        if (!target || busy === false) {
+          syncAgentCommands();
+          pushToast("That agent is no longer running. Your comments are still here.");
+          return;
+        }
+        // Every line break would be an Enter. Where the system can't say what runs, the
+        // mode may be hidden too, so it proves nothing there.
+        if (busy && bracketedPaste(paneId) === false) {
+          pushToast(`${target.agent ?? "The agent"} isn't ready for comments yet. Your comments are still here.`, "info");
+          return;
+        }
 
-      const agent = target.agent ?? "the agent";
-      const reported = stateIsReported(paneId, now) && target.state !== "unknown";
-      const unsure = busy === null && !reported && !agreed.unsure;
-      const waiting = target.state === "awaiting" && !agreed.waiting;
-      if (unsure || waiting) {
-        const toShell = "If only its shell is left, that gets the comments instead.";
-        const confirmed = await requestConfirm(waiting ? {
-          message: `${target.agent ?? "The agent"} is waiting for an answer.`,
-          detail: "The comments could end up in its question."
-            + (unsure ? ` AgentPanel also can't tell whether ${agent} is still running in this terminal. ${toShell}` : ""),
-          confirmLabel: "Paste anyway",
-          danger: true,
-        } : {
-          message: `Is ${agent} still running in this terminal?`,
-          detail: `AgentPanel can't tell. ${toShell}`,
-          confirmLabel: "Paste comments",
-          danger: true,
-        });
-        if (!confirmed) return;
-        agreed = { unsure: agreed.unsure || unsure, waiting: agreed.waiting || waiting };
-        continue;
-      }
+        const agent = target.agent ?? "the agent";
+        const reported = stateIsReported(paneId, now) && target.state !== "unknown";
+        const unsure = busy === null && !reported && !agreed.unsure;
+        const waiting = target.state === "awaiting" && !agreed.waiting;
+        if (unsure || waiting) {
+          const toShell = "If only its shell is left, that gets the comments instead.";
+          const confirmed = await requestConfirm(waiting ? {
+            message: `${target.agent ?? "The agent"} is waiting for an answer.`,
+            detail: "The comments could end up in its question."
+              + (unsure ? ` AgentPanel also can't tell whether ${agent} is still running in this terminal. ${toShell}` : ""),
+            confirmLabel: "Paste anyway",
+            danger: true,
+          } : {
+            message: `Is ${agent} still running in this terminal?`,
+            detail: `AgentPanel can't tell. ${toShell}`,
+            confirmLabel: "Paste comments",
+            danger: true,
+          });
+          if (!confirmed) return;
+          agreed = { unsure: agreed.unsure || unsure, waiting: agreed.waiting || waiting };
+          continue;
+        }
 
-      // Inserted, not submitted (spec D6): the user reads it in the agent's own
-      // input box and presses Enter. Auto-submitting could fire a large prompt at
-      // an agent that is mid-task.
-      //
-      // Routed through term.paste() (via the pane-writer registry), NEVER
-      // pty_write directly: composeReviewPrompt is always multi-line, and a bare
-      // `\n` written straight to a PTY is Enter to readline — a raw pty_write
-      // would EXECUTE the review comments as shell commands in a plain shell
-      // pane. term.paste() consults the terminal's actual bracketed-paste mode,
-      // exactly like a real clipboard paste (see paneWriters.ts and
-      // terminalClipboard.ts's "exactly one paste pipeline"). If there's no live
-      // pane to paste into, that's an error to surface, not a fallback to write.
-      if (!pasteToPane(paneId, composeReviewPrompt(comments))) {
-        pushToast("Couldn't reach that terminal. Your comments are still here.");
+        // Inserted, not submitted (spec D6): the user reads it in the agent's own
+        // input box and presses Enter. Auto-submitting could fire a large prompt at
+        // an agent that is mid-task.
+        //
+        // Routed through term.paste() (via the pane-writer registry), NEVER
+        // pty_write directly: composeReviewPrompt is always multi-line, and a bare
+        // `\n` written straight to a PTY is Enter to readline — a raw pty_write
+        // would EXECUTE the review comments as shell commands in a plain shell
+        // pane. term.paste() consults the terminal's actual bracketed-paste mode,
+        // exactly like a real clipboard paste (see paneWriters.ts and
+        // terminalClipboard.ts's "exactly one paste pipeline"). If there's no live
+        // pane to paste into, that's an error to surface, not a fallback to write.
+        if (!pasteToPane(paneId, composeReviewPrompt(comments))) {
+          pushToast("Couldn't reach that terminal. Your comments are still here.");
+          return;
+        }
+        setActiveTab(target.tabId);
+        // Two frames: showing a tab focuses its first pane in the next one.
+        requestAnimationFrame(() => requestAnimationFrame(() => focusPane(paneId)));
+        const one = comments.length === 1;
+        pushToast(`Inserted ${comments.length} comment${one ? "" : "s"}. Press Enter in the terminal to send ${one ? "it" : "them"}.`, "info");
         return;
       }
-      setActiveTab(target.tabId);
-      // Two frames: showing a tab focuses its first pane in the next one.
-      requestAnimationFrame(() => requestAnimationFrame(() => focusPane(paneId)));
-      const one = comments.length === 1;
-      pushToast(`Inserted ${comments.length} comment${one ? "" : "s"}. Press Enter in the terminal to send ${one ? "it" : "them"}.`, "info");
-      return;
+    } finally {
+      sendingReviews.delete(worktreeId);
     }
   },
 
@@ -1315,6 +1329,8 @@ export interface ReviewTarget {
   /** what to call the agent, if known */
   agent?: string;
   state: AgentState;
+  /** it was only just started and may not be ready (see `isStarting`) */
+  starting: boolean;
 }
 
 /** The panes of a worktree that run an agent now, in the order of their tabs. A
@@ -1329,6 +1345,7 @@ export function reviewTargets(s: AppState, worktreeId: string): ReviewTarget[] {
     });
     return running.map(({ paneId, state, side }) => ({
       paneId, tabId: tab.id, label: running.length > 1 ? `${label}, ${side}` : label, agent: agentName(paneId), state,
+      starting: isStarting(paneId, now),
     }));
   });
 }
@@ -1342,6 +1359,19 @@ async function programInFront(paneId: string): Promise<boolean | null> {
   if (!pane || pane.runtime || id === undefined) return null;
   return invoke<boolean | null>("pty_foreground_busy", { id }).catch(() => null);
 }
+
+/** Whether an agent that was only just started is ready: another program than the
+ *  shell is in front, and it has bracketed paste on. Only one of the two could still
+ *  be the shell at its prompt, or a command that it runs while it loads. */
+const isReady = (paneId: string, busy: boolean | null) => busy === true && bracketedPaste(paneId) === true;
+
+/** Look whether the pane's agent, which is starting, is ready now. */
+export async function checkStarted(paneId: string): Promise<void> {
+  if (isReady(paneId, await programInFront(paneId))) noteStarted(paneId);
+}
+
+/** Worktrees with a review being sent. */
+const sendingReviews = new Set<string>();
 
 /** Ask before closing `panes` of `tab` if an agent or another program in
  *  them is busy. Resolves true when closing should go ahead. */

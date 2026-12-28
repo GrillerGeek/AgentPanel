@@ -3,8 +3,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, waitFor, cleanup, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DiffPanel } from "./DiffPanel";
+import { registerPaneWriter, unregisterPaneWriter } from "../lib/paneWriters";
 import { draftKey } from "../lib/diffDrafts";
-import { forgetPane, markAgentPane, noteProgramReport } from "../state/agentRuntime";
+import { forgetPane, markAgentPane, noteProgramReport, noteStarted } from "../state/agentRuntime";
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -316,6 +317,8 @@ describe("sending the review", () => {
     render(<DiffPanel />);
   };
   const button = (name: string) => screen.getByRole("button", { name });
+  /** Start an agent and let it get ready. */
+  const runAgent = (paneId: string, command: string) => { markAgentPane(paneId, command); noteStarted(paneId); };
 
   beforeEach(() => { sendReviewToAgent.mockReset(); runAgentInActive.mockReset(); });
   afterEach(() => {
@@ -327,14 +330,14 @@ describe("sending the review", () => {
   });
 
   it("names the only agent, also when another tab is showing", async () => {
-    markAgentPane("p2", "codex");
+    runAgent("p2", "codex");
     renderWith({ id: "t1", title: "b", panes: ["p1"] }, { id: "t2", title: "b · codex", panes: ["p2"] });
     await userEvent.click(button("Send 2 to codex"));
     expect(sendReviewToAgent).toHaveBeenCalledExactlyOnceWith("/wt1", "p2");
   });
 
   it("lets you choose between several agents by tab name and status", async () => {
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     noteProgramReport("p2", { state: "blocked", app: "codex" });
     renderWith({ id: "t1", title: "b · claude", panes: ["p1"] }, { id: "t2", title: "fix login", panes: ["p2"] });
     const send = button("Send 2 to agent");
@@ -350,8 +353,8 @@ describe("sending the review", () => {
   });
 
   it("closes the menu on Escape and returns the focus to the button", async () => {
-    markAgentPane("p1", "claude");
-    markAgentPane("p2", "claude");
+    runAgent("p1", "claude");
+    runAgent("p2", "claude");
     renderWith({ id: "t1", title: "b", panes: ["p1", "p2"] });
     await userEvent.click(button("Send 2 to agent"));
     await userEvent.keyboard("{Escape}");
@@ -368,9 +371,42 @@ describe("sending the review", () => {
     expect(runAgentInActive).toHaveBeenCalledExactlyOnceWith("claude --continue", "/wt1");
     expect(sendReviewToAgent).not.toHaveBeenCalled();
     expect(button("Starting claude…")).toBeDisabled();
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     act(() => vi.advanceTimersByTime(1100));
     expect(button("Send 2 to claude")).toBeEnabled();
+  });
+
+  it("says that the agent is starting until a program with bracketed paste on is in front", async () => {
+    vi.useFakeTimers();
+    let bracketed = false;
+    registerPaneWriter("p1", vi.fn(), { bracketedPaste: () => bracketed });
+    markAgentPane("p1", "claude");
+    renderWith({ id: "t1", title: "b", panes: ["p1"] });
+    vi.mocked(invoke).mockImplementation(async (c) => (c === "pty_foreground_busy" ? true : []) as never);
+    useStore.setState({ paneSessions: { p1: 7 } });
+    const tick = () => act(() => vi.advanceTimersByTimeAsync(1000));
+    await tick();
+    expect(button("Starting claude…")).toBeDisabled();
+    bracketed = true;
+    await tick();
+    expect(button("Send 2 to claude")).toBeEnabled();
+    unregisterPaneWriter("p1");
+  });
+
+  it("stops saying so when the start period is over", async () => {
+    vi.useFakeTimers();
+    markAgentPane("p1", "claude");
+    renderWith({ id: "t1", title: "b", panes: ["p1"] });
+    expect(button("Starting claude…")).toBeDisabled();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(button("Send 2 to claude")).toBeEnabled();
+  });
+
+  it("sends once on a double-click", async () => {
+    runAgent("p1", "claude");
+    renderWith({ id: "t1", title: "b", panes: ["p1"] });
+    await userEvent.dblClick(button("Send 2 to claude"));
+    expect(sendReviewToAgent).toHaveBeenCalledOnce();
   });
 
   it("offers to start the agent again when it did not start", async () => {
@@ -393,7 +429,7 @@ describe("sending the review", () => {
   });
 
   it("says how many drafts of this worktree are not included", () => {
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     renderWith({ id: "t1", title: "b", panes: ["p1"] });
     expect(screen.queryByText(/not included/)).toBeNull();
     act(() => useStore.setState({ diffDrafts: { [draftKey("/wt1", "a.ts", 9)]: "x", [draftKey("/wt2", "a.ts", 9)]: "y" } }));

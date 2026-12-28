@@ -69,6 +69,7 @@ export async function createGhosttyRenderer(parent: HTMLElement, options: Render
     onProgramStatus: () => ({ dispose() {} }),
     setKeyHandler: (handler) => term.attachCustomKeyEventHandler((event) => !handler(event)),
     isMouseTracking: () => term.wasmTerm?.hasMouseTracking() ?? false,
+    isBracketedPaste: () => term.wasmTerm?.hasBracketedPaste(),
     getSelection() {
       const range = selection.getRange(); if (!range) return { status: "supported", value: "" };
       const text = mapped(); return text.status === "supported" ? copyGhosttySelection(text.value, range) : text;

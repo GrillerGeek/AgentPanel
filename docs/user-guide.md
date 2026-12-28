@@ -306,11 +306,13 @@ an agent of this worktree, never to a plain shell:
 - With one agent, the button names it, such as **Send 2 to claude**, whichever tab is showing.
 - With several, **Send 2 to agent** opens a menu of their tabs and what each agent is doing.
 - With none, **Start claude to send** starts the first agent command from Settings in this worktree.
-  When the button changes to **Send 2 to claude** and the agent is ready, click it to send.
+  The button shows **Starting claude…** until the agent is ready, or for about 10 seconds if
+  AgentPanel can't tell. When it changes to **Send 2 to claude**, click it to send.
 
 If the agent is waiting for an answer, AgentPanel asks before it pastes, because the comments could
 end up in the agent's question. If neither the system nor the agent says that it still runs, as can
-happen on Windows and in Herdr terminals, AgentPanel asks you. If the agent has quit, nothing is
+happen on Windows and in Herdr terminals, AgentPanel asks you. If the agent has quit or, in a
+Local PTY terminal on macOS or Linux, does not accept pasted text as one piece yet, nothing is
 pasted and your comments stay.
 
 In **Review**:

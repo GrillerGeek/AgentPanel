@@ -290,7 +290,8 @@ export function TerminalPane({
             const restored = await term.restoreStyledHistory(saved);
             if (restored.status !== "supported") throw new Error(restored.reason);
             if (disposed || rendererFailed) return;
-            term.write("\r\n\x1b[2m── restored from your last session ──\x1b[0m\r\n");
+            // Saved text can leave bracketed paste on, which no program asked for yet.
+            term.write("\x1b[?2004l\r\n\x1b[2m── restored from your last session ──\x1b[0m\r\n");
             restoredText = true;
             setHistoryRestored(true);
           } catch (error) {
@@ -317,9 +318,9 @@ export function TerminalPane({
       });
       if (paneId) registerPaneWriter(paneId, (text) => {
         // Anything typed or pasted now is dropped (see onData below).
-        if (!connection || !ready) throw new Error("not connected");
+        if (!connection || !ready || useStore.getState().confirmState) throw new Error("not taking input");
         term.paste(text);
-      }, () => term.focus());
+      }, { focus: () => term.focus(), bracketedPaste: () => term.isBracketedPaste() });
 
       const env = runtime?.attachOnly || runtime?.target ? null : await resolveSpawnEnv(shell, terminalEnv, syncLoginPath);
       // Persist retry semantics before sending a possibly creating request.

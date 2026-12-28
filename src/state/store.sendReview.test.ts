@@ -6,7 +6,7 @@ import { registerPaneWriter, unregisterPaneWriter } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import type { HerdrRuntime, TerminalTab } from "../types";
 import {
-  forgetPane, isAgentPane, markAgentPane, noteExit, noteHerdrState, noteOutput, noteProgramReport, noteRuntimeState,
+  forgetPane, isAgentPane, markAgentPane, noteExit, noteStarted, noteHerdrState, noteOutput, noteProgramReport, noteRuntimeState,
 } from "./agentRuntime";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -20,6 +20,8 @@ const tab = (over: Partial<TerminalTab> = {}): TerminalTab =>
   ({ id: "t1", worktreeId: "/wt1", cwd: "/wt1", title: "b", panes: [{ id: "p1" }], ...over });
 const addComment = (body = "fix this") => s().addDiffComment("/wt1", { file: "a.ts", line: 4, code: "x", body });
 const send = (paneId = "p1") => s().sendReviewToAgent("/wt1", paneId);
+/** Start an agent and let it get ready. */
+const runAgent = (paneId: string, command: string) => { markAgentPane(paneId, command); noteStarted(paneId); };
 const lastToast = () => s().toasts.at(-1);
 /** What the system says about which program is in front in every terminal. */
 const inFront = (busy: boolean | null) =>
@@ -60,7 +62,7 @@ describe("reviewTargets", () => {
   it("never offers a plain shell", () => {
     noteOutput("p1", "$ ");
     expect(ids()).toEqual([]);
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     expect(ids()).toEqual(["p1"]);
   });
 
@@ -71,9 +73,9 @@ describe("reviewTargets", () => {
         tab({ id: "t2", worktreeId: "/wt2", panes: [{ id: "p3" }] }),
       ],
     });
-    markAgentPane("p2", "codex");
-    markAgentPane("p3", "claude");
-    expect(reviewTargets(s(), "/wt1")).toEqual([{ paneId: "p2", tabId: "t1", label: "b", agent: "codex", state: "idle" }]);
+    runAgent("p2", "codex");
+    runAgent("p3", "claude");
+    expect(reviewTargets(s(), "/wt1")).toEqual([{ paneId: "p2", tabId: "t1", label: "b", agent: "codex", state: "idle", starting: false }]);
   });
 
   it("names tabs as the tab bar does, and tells two agents in one tab apart", () => {
@@ -82,7 +84,7 @@ describe("reviewTargets", () => {
       worktrees: { r1: [{ id: "/wt1", repoId: "r1", path: "/wt1", name: "b", branch: "b", isPrimary: false }] },
       terminals: [tab({ panes: [{ id: "p1" }, { id: "p2" }] }), tab({ id: "t2", title: "b · claude", panes: [{ id: "p3" }] })],
     });
-    for (const id of PANES) markAgentPane(id, "claude");
+    for (const id of PANES) runAgent(id, "claude");
     expect(reviewTargets(s(), "/wt1").map((t) => t.label)).toEqual(["Terminal, left", "Terminal, right", "claude"]);
   });
 
@@ -102,7 +104,7 @@ describe("reviewTargets", () => {
     expect(ids()).toEqual(["p1"]);
     noteProgramReport("p1", { state: "clear" });
     expect(ids()).toEqual([]);
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     noteExit("p1", 0);
     expect(ids()).toEqual([]);
   });
@@ -110,7 +112,7 @@ describe("reviewTargets", () => {
 
 describe("sendReviewToAgent", () => {
   it("pastes the composed prompt, unmodified, and never writes to the terminal directly", async () => {
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     addComment();
     await send();
     expect(writerSpy).toHaveBeenCalledExactlyOnceWith(composeReviewPrompt(s().diffComments["/wt1"]));
@@ -119,7 +121,7 @@ describe("sendReviewToAgent", () => {
   });
 
   it("does not submit, says to press Enter, and keeps the comments and the panel", async () => {
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     addComment();
     addComment("and this");
     await send();
@@ -131,10 +133,10 @@ describe("sendReviewToAgent", () => {
 
   it("goes to the chosen pane, shows its tab and focuses it", async () => {
     const [write, focus] = [vi.fn(), vi.fn()];
-    registerPaneWriter("p3", write, focus);
+    registerPaneWriter("p3", write, { focus });
     useStore.setState({ terminals: [tab(), tab({ id: "t2", panes: [{ id: "p2" }, { id: "p3" }] })], paneSessions: { p1: 7, p3: 9 } });
-    markAgentPane("p1", "claude");
-    markAgentPane("p3", "codex");
+    runAgent("p1", "claude");
+    runAgent("p3", "codex");
     addComment();
     await send("p3");
     expect(write).toHaveBeenCalledOnce();
@@ -145,14 +147,14 @@ describe("sendReviewToAgent", () => {
   });
 
   it("writes nothing and says so when there are no comments", async () => {
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     await send();
     expect(writerSpy).not.toHaveBeenCalled();
     expect(lastToast()?.message).toBe("No review comments to send.");
   });
 
   it("refuses when only the shell is left in that pane, and stops counting it as an agent's", async () => {
-    markAgentPane("p1", "codex");
+    runAgent("p1", "codex");
     addComment();
     inFront(false);
     vi.setSystemTime(NOW + 60_000);
@@ -174,8 +176,103 @@ describe("sendReviewToAgent", () => {
     expect(isAgentPane("p1")).toBe(true);
   });
 
+  describe("while the agent starts", () => {
+    const STARTING = "claude is still starting. Try again in a moment.";
+    let bracketed: boolean | undefined;
+    beforeEach(() => {
+      bracketed = undefined;
+      registerPaneWriter("p1", writerSpy, { bracketedPaste: () => bracketed });
+      markAgentPane("p1", "claude");
+      addComment();
+      vi.setSystemTime(NOW + 1000);
+    });
+    const isStarting = () => reviewTargets(s(), "/wt1")[0].starting;
+
+    it.each([
+      ["a program in front, bracketed paste off", true, false],
+      ["a program in front, bracketed paste unknown", true, undefined],
+      ["the system can't say", null, true],
+    ])("does not take this for a ready agent: %s", async (_, busy, mode) => {
+      inFront(busy);
+      bracketed = mode;
+      await send();
+      expect(writerSpy).not.toHaveBeenCalled();
+      expect(s().confirmState).toBeNull();
+      expect(lastToast()?.message).toBe(STARTING);
+      expect(isStarting()).toBe(true);
+    });
+
+    it("is ready once a program in front has bracketed paste on", async () => {
+      bracketed = true;
+      await send();
+      expect(writerSpy).toHaveBeenCalledOnce();
+      expect(isStarting()).toBe(false);
+    });
+
+    it("is ready once the agent reports its status", async () => {
+      noteProgramReport("p1", { state: "idle", app: "claude" });
+      expect(isStarting()).toBe(false);
+      await send();
+      expect(writerSpy).toHaveBeenCalledOnce();
+    });
+
+    it("goes by the usual rules when the period is over", async () => {
+      vi.setSystemTime(NOW + 10_000);
+      expect(isStarting()).toBe(false);
+      await send();
+      expect(writerSpy).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("bracketed paste", () => {
+    const paste = (mode: boolean | undefined) => registerPaneWriter("p1", writerSpy, { bracketedPaste: () => mode });
+    beforeEach(() => { runAgent("p1", "claude"); addComment(); });
+
+    it("never pastes while it is off, also when the agent reports its status", async () => {
+      noteProgramReport("p1", { state: "blocked", app: "claude" });
+      paste(false);
+      await send();
+      expect(writerSpy).not.toHaveBeenCalled();
+      expect(s().confirmState).toBeNull();
+      expect(lastToast()?.message).toBe("claude isn't ready for comments yet. Your comments are still here.");
+      expect(s().diffComments["/wt1"]).toHaveLength(1);
+    });
+
+    it.each([true, undefined])("pastes when it is %s", async (mode) => {
+      paste(mode);
+      await send();
+      expect(writerSpy).toHaveBeenCalledOnce();
+    });
+
+    it("does not matter where the system can't say what runs", async () => {
+      inFront(null);
+      noteProgramReport("p1", { state: "idle" });
+      paste(false);
+      await send();
+      expect(writerSpy).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("ignores a second send while the first is pending, in that worktree only", async () => {
+    inFront(null);
+    runAgent("p1", "claude");
+    addComment();
+    const sending = send();
+    await question();
+    await send();
+    expect(s().confirmState).not.toBeNull();
+    await s().sendReviewToAgent("/wt2", "p9");
+    expect(lastToast()?.message).toBe("No review comments to send.");
+    s().resolveConfirm(true);
+    await sending;
+    expect(writerSpy).toHaveBeenCalledOnce();
+    inFront(true);
+    await send();
+    expect(writerSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses a pane that stopped being an agent", async () => {
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     addComment();
     noteExit("p1", 0);
     await send();
@@ -185,7 +282,7 @@ describe("sendReviewToAgent", () => {
 
   it("refuses a pane of another worktree", async () => {
     useStore.setState({ terminals: [tab({ worktreeId: "/wt2" })] });
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     addComment();
     await send();
     expect(writerSpy).not.toHaveBeenCalled();
@@ -194,7 +291,7 @@ describe("sendReviewToAgent", () => {
 
   it("says so when the terminal can't take the text", async () => {
     unregisterPaneWriter("p1");
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     addComment();
     await send();
     expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "pty_write")).toBe(false);
@@ -205,7 +302,7 @@ describe("sendReviewToAgent", () => {
     beforeEach(() => { inFront(null); addComment(); });
 
     it("asks, and sends nothing when declined", async () => {
-      markAgentPane("p1", "claude");
+      runAgent("p1", "claude");
       const sending = send();
       expect((await question()).message).toBe("Is claude still running in this terminal?");
       s().resolveConfirm(false);
@@ -215,7 +312,7 @@ describe("sendReviewToAgent", () => {
     });
 
     it("sends when confirmed, without asking twice", async () => {
-      markAgentPane("p1", "claude");
+      runAgent("p1", "claude");
       const sending = send();
       await question();
       s().resolveConfirm(true);
@@ -225,7 +322,7 @@ describe("sendReviewToAgent", () => {
 
     it("asks too when the system's answer fails", async () => {
       vi.mocked(invoke).mockRejectedValue("no such command");
-      markAgentPane("p1", "claude");
+      runAgent("p1", "claude");
       void send();
       expect((await question()).message).toBe("Is claude still running in this terminal?");
     });
@@ -242,7 +339,7 @@ describe("sendReviewToAgent", () => {
       noteHerdrState("p1", "idle");
       await send();
       expect(writerSpy).toHaveBeenCalledOnce();
-      markAgentPane("p1", "claude");
+      runAgent("p1", "claude");
       noteHerdrState("p1", null);
       void send();
       expect((await question()).message).toBe("Is claude still running in this terminal?");
@@ -250,7 +347,7 @@ describe("sendReviewToAgent", () => {
     });
 
     it("checks again after the answer: the agent may have quit meanwhile", async () => {
-      markAgentPane("p1", "claude");
+      runAgent("p1", "claude");
       const sending = send();
       await question();
       noteExit("p1", 0);
@@ -261,7 +358,7 @@ describe("sendReviewToAgent", () => {
     });
 
     it("puts both questions in one when the agent also waits", async () => {
-      markAgentPane("p1", "claude");
+      runAgent("p1", "claude");
       noteOutput("p1", "Do you want to proceed?");
       vi.setSystemTime(NOW + 5000);
       const sending = send();
@@ -302,7 +399,7 @@ describe("sendReviewToAgent", () => {
 
   it("asks about a question that came up while the first one was open", async () => {
     inFront(null);
-    markAgentPane("p1", "claude");
+    runAgent("p1", "claude");
     addComment();
     const sending = send();
     await question();

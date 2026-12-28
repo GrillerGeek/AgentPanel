@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import { sessionStatusText } from "../state/activity";
 import { programName } from "../state/agentRuntime";
-import { reviewTargets, useStore, type ReviewTarget } from "../state/store";
+import { checkStarted, reviewTargets, useStore, type ReviewTarget } from "../state/store";
 import { parseDraftKey } from "../lib/diffDrafts";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { Button } from "./Button";
@@ -18,9 +18,14 @@ export function SendReview({ worktreeId, count }: { worktreeId: string; count: n
   useStore((s) => s.agentStatus);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    const timer = setInterval(refresh, 1000);
+    const timer = setInterval(() => {
+      refresh();
+      for (const t of reviewTargets(useStore.getState(), worktreeId)) {
+        if (t.starting) void checkStarted(t.paneId).then(refresh);
+      }
+    }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [worktreeId]);
   const targets = reviewTargets(useStore.getState(), worktreeId);
 
   const startCommand = useStore((s) => s.settings.agentCommands[0]);
@@ -48,21 +53,23 @@ export function SendReview({ worktreeId, count }: { worktreeId: string; count: n
   const variant = count ? "primary" : "standard";
   const starts = none && count > 0 && !!startCommand;
   const agent = (targets.length === 1 && targets[0].agent) || "agent";
+  const isStarting = none ? starting : !several && targets[0].starting;
 
   return (
     <>
       {drafts > 0 && <span className="send-drafts">{drafts} draft{drafts === 1 ? "" : "s"} not included</span>}
-      {starts ? (
+      {count > 0 && isStarting ? (
+        <Button variant={variant} disabled>Starting {none ? programName(startCommand) : agent}…</Button>
+      ) : starts ? (
         <Button
           variant={variant}
-          disabled={starting}
           title={`Run "${startCommand}" in this worktree. Send the comments once it is ready.`}
           onClick={() => {
             setStarting(true);
             runAgentInActive(startCommand, worktreeId);
           }}
         >
-          {starting ? `Starting ${programName(startCommand)}…` : `Start ${programName(startCommand)} to send`}
+          Start {programName(startCommand)} to send
         </Button>
       ) : (
         <div className="send-review">
@@ -73,7 +80,10 @@ export function SendReview({ worktreeId, count }: { worktreeId: string; count: n
             title={none && count > 0 ? "Start an agent in this worktree first" : "Insert every comment into the agent's terminal"}
             aria-haspopup={several ? "menu" : undefined}
             aria-expanded={several ? choosing : undefined}
-            onClick={() => (several ? setChoosing(true) : send(targets[0].paneId))}
+            onClick={(e) => {
+              if (several) setChoosing(true);
+              else if (e.detail < 2) send(targets[0].paneId); // not again on a double-click
+            }}
           >
             Send {count || ""} to {agent}
             {several && <Icon name="down" />}
@@ -121,7 +131,7 @@ function AgentMenu({ targets, onChoose, onClose }: {
           <button key={t.paneId} type="button" role="menuitem" tabIndex={-1} onClick={() => onChoose(t.paneId)}>
             <span className={`agent-dot agent-${t.state}`} aria-hidden />
             <span className="send-menu-tab">{t.label}</span>
-            <span className="send-menu-state">{sessionStatusText(t.state)}</span>
+            <span className="send-menu-state">{t.starting ? "Starting" : sessionStatusText(t.state)}</span>
           </button>
         ))}
       </div>
