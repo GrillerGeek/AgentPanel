@@ -373,8 +373,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             <span>Agent notifications</span>
           </label>
           <small>
-            Notify (OS + in-app) when a background agent finishes or needs input. Click the in-app
-            toast to jump to that terminal.
+            Show an alert here and from your system when an agent finishes, needs your input or
+            exits, unless you are looking at its tab. Click the alert in AgentPanel to go to that
+            terminal. With this off, Sessions still shows which agents finished.
           </small>
         </div>
 

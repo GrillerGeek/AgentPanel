@@ -5,6 +5,7 @@ import {
   sortActiveSessions,
   detectAgentState,
   aggregateAgentState,
+  sessionState,
   type AgentState,
   type PaneRuntime,
 } from "./activity";
@@ -66,6 +67,10 @@ describe("sortActiveSessions (issue #14: no jumping)", () => {
       d: "running",
     };
     expect(sortActiveSessions(["a", "b", "c", "d"], states, {})).toEqual(["c", "b", "a", "d"]);
+  });
+
+  it("floats an unseen finish as it does an exit", () => {
+    expect(sortActiveSessions(["a", "b", "c"], { a: "idle", b: "finished", c: "awaiting" }, {})).toEqual(["c", "b", "a"]);
   });
 
   it("ignores the running/idle distinction — a flapping session must not move", () => {
@@ -174,5 +179,30 @@ describe("aggregateAgentState", () => {
     expect(aggregateAgentState(["idle", "exited", "running"])).toBe("exited");
     expect(aggregateAgentState(["idle", "running"])).toBe("running");
     expect(aggregateAgentState([])).toBeNull();
+  });
+});
+
+describe("sessionState", () => {
+  const state = (states: AgentState[], unseen: number[] = [0]) =>
+    sessionState(states.map((_, i) => `p${i}`), Object.fromEntries(states.map((s, i) => [`p${i}`, s])),
+      Object.fromEntries(unseen.map((i) => [`p${i}`, true as const])));
+
+  it("shows an unseen finish over idle and exited panes", () => {
+    for (const s of ["idle", "exited", "unknown"] as const) {
+      expect(state([s])).toBe("finished");
+      expect(state([s, "exited"])).toBe("finished");
+    }
+  });
+
+  it("shows what needs you, and work, over an unseen finish", () => {
+    for (const s of ["awaiting", "running", "failed", "disconnected"] as const) {
+      expect(state([s])).toBe(s);
+      expect(state(["idle", "exited", s])).toBe(s);
+    }
+  });
+
+  it("is the usual state without one", () => {
+    expect(state(["idle", "exited", "running"], [])).toBe("exited");
+    expect(state([], [])).toBeNull();
   });
 });

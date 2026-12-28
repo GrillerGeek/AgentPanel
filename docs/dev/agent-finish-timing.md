@@ -2,7 +2,7 @@
 
 Measured 2026-12-27 on macOS with Claude Code 2.1.358 and Codex CLI 0.172.0.
 
-AgentPanel now follows rule 1 below in local terminals (`src/lib/programStatus.ts`). "The app" in this document means the version before that.
+AgentPanel now follows rule 1 below in local terminals (`src/lib/programStatus.ts`), and rule 3 for agents that don't report (`src/state/finishTracker.ts`). That uses 2 s of work, not 1 s, because it samples once a second and counts output as running for 1.5 s, so one repaint can look 1 s long. "The app" in this document means the version before that.
 
 ## Conclusion
 

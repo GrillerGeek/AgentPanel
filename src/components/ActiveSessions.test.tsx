@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ActiveSessions } from "./ActiveSessions";
 import { sessionStatusText, type AgentState } from "../state/activity";
@@ -14,7 +14,7 @@ const remote: RemoteTarget = { endpoint: { executable: "hc", session: "work" }, 
 
 beforeEach(() => {
   requestCloseSession.mockReset();
-  useStore.setState({ repositories: [], worktrees: {}, terminals: [], activeTabId: null, agentStatus: {}, requestCloseSession });
+  useStore.setState({ repositories: [], worktrees: {}, terminals: [], activeTabId: null, agentStatus: {}, unseenFinished: {}, requestCloseSession });
 });
 afterEach(cleanup);
 
@@ -48,13 +48,21 @@ const session = (name: RegExp) => screen.getByRole("button", { name });
 
 describe("status in words", () => {
   it.each([["awaiting", "Needs your input"], ["running", "Working"], ["idle", "Idle"], ["exited", "Exited"],
-           ["failed", "Failed"], ["disconnected", "Disconnected"], ["unknown", "No status"], [null, "No status"]] as const)(
+           ["failed", "Failed"], ["disconnected", "Disconnected"], ["unknown", "No status"], ["finished", "Finished"], [null, "No status"]] as const)(
     "%s reads as %s", (s, text) => expect(sessionStatusText(s)).toBe(text));
 
   it("shows the status in the row and names the close button", () => {
     renderSessions({ branch: "main", repo: "shop-api", state: "awaiting" });
     expect(screen.getByText("Needs your input")).toBeVisible();
     expect(screen.getByRole("button", { name: "Close main in shop-api" })).toBeInTheDocument();
+  });
+
+  it("says Finished until the finish has been seen, in the tooltip too", () => {
+    renderSessions({ branch: "main", repo: "shop-api", state: "idle", tabs: [1, 1] });
+    act(() => useStore.setState({ unseenFinished: { "shop-api/main#0.0": true } }));
+    expect(session(/^main .* Finished$/)).toHaveAttribute("title", "shop-api / main, 2 terminals — finished");
+    act(() => useStore.getState().markSeen("shop-api/main#0"));
+    expect(session(/^main .* Idle$/)).toBeInTheDocument();
   });
 
   it("is part of each session's name, also before any status is known", () => {

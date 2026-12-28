@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import {
-  aggregateAgentState,
   agentStateLabel,
+  sessionState,
   sessionStatusText,
   sortActiveSessions,
-  type AgentState,
+  type SessionState,
 } from "../state/activity";
 import { Icon } from "./Icon";
 
@@ -22,6 +22,7 @@ export function ActiveSessions() {
   const labels = useMemo(() => worktreeLabels(repositories, worktrees), [repositories, worktrees]);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
   const agentStatus = useStore((s) => s.agentStatus);
+  const unseenFinished = useStore((s) => s.unseenFinished);
   const worktreeMru = useStore((s) => s.worktreeMru);
   const setActiveWorktree = useStore((s) => s.setActiveWorktree);
   const requestCloseSession = useStore((s) => s.requestCloseSession);
@@ -31,23 +32,20 @@ export function ActiveSessions() {
   // attention-worthy pane wins).
   const counts = new Map<string, number>();
   const order: string[] = [];
-  const stateByWorktree: Record<string, AgentState> = {};
+  const stateByWorktree: Record<string, SessionState> = {};
   for (const t of terminals) {
     if (!counts.has(t.worktreeId)) order.push(t.worktreeId);
     counts.set(t.worktreeId, (counts.get(t.worktreeId) ?? 0) + t.panes.length);
   }
   for (const wtId of order) {
-    const states = terminals
-      .filter((t) => t.worktreeId === wtId)
-      .flatMap((t) => t.panes.map((p) => agentStatus[p.id]))
-      .filter(Boolean) as AgentState[];
-    const agg = aggregateAgentState(states);
+    const panes = terminals.filter((t) => t.worktreeId === wtId).flatMap((t) => t.panes);
+    const agg = sessionState(panes.map((p) => p.id), agentStatus, unseenFinished);
     if (agg) stateByWorktree[wtId] = agg;
   }
 
   if (order.length === 0) return null;
 
-  // Attention queue: awaiting > exited > most-recently-used. Running/idle don't
+  // Attention queue: awaiting > finished or exited > most-recently-used. Running/idle don't
   // affect position — that state flaps as agents pause between output bursts and
   // sorting on it made rows jump around (issue #14).
   const sortedOrder = sortActiveSessions(order, stateByWorktree, worktreeMru);

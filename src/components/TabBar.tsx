@@ -10,7 +10,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
-import { aggregateAgentState, agentStateLabel, type AgentState } from "../state/activity";
+import { agentStateLabel, sessionState } from "../state/activity";
 import { displayLabels } from "../lib/tabLabels";
 import { Icon } from "./Icon";
 
@@ -117,6 +117,7 @@ export function TabBar({
   const runAgentInActive = useStore((s) => s.runAgentInActive);
   const agentCommands = useStore((s) => s.settings.agentCommands);
   const agentStatus = useStore((s) => s.agentStatus);
+  const unseenFinished = useStore((s) => s.unseenFinished);
   const renameTab = useStore((s) => s.renameTab);
   const setTabColor = useStore((s) => s.setTabColor);
   const editorCommand = useStore((s) => s.settings.editorCommand);
@@ -256,9 +257,7 @@ export function TabBar({
         )}
         <div className="tabs-scroll" ref={tabStrip.ref} onScroll={tabStrip.onScroll}>
           {terminals.map((t, i) => {
-            const tabState = aggregateAgentState(
-              t.panes.map((p) => agentStatus[p.id]).filter(Boolean) as AgentState[],
-            );
+            const tabState = sessionState(t.panes.map((p) => p.id), agentStatus, unseenFinished);
             const label = tabLabels[i];
             const detaches = !!(t.attachment || t.remote);
             return (

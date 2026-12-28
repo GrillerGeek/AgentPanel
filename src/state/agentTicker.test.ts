@@ -1,0 +1,256 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notify } from "../lib/notify";
+import type { TerminalTab } from "../types";
+import {
+  forgetPane, markAgentPane, noteExit, noteHerdrState, noteInput, noteOutput, noteProgramReport, noteRuntimeState,
+} from "./agentRuntime";
+import { tickAgents } from "./agentTicker";
+import { useStore } from "./store";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../lib/notify", () => ({ notify: vi.fn().mockResolvedValue(undefined) }));
+
+const START = 100_000;
+const PANES = ["p1", "p2", "p3"];
+const s = () => useStore.getState();
+const tab = (n: number): TerminalTab =>
+  ({ id: `t${n}`, worktreeId: "/wt1", cwd: "/wt1", title: `tab ${n}`, panes: [{ id: `p${n}` }] });
+const alerts = () => s().toasts.map((t) => t.message);
+const unseen = () => Object.keys(s().unseenFinished);
+const type = (paneId: string, data: string) => noteInput(paneId, data, ["claude"], Date.now());
+
+/** Let `seconds` pass, a tick at the end of each. `during` runs every 100 ms. */
+const pass = (seconds: number, { focused = true, during = () => {} } = {}) => {
+  for (let i = 0; i < seconds * 10; i++) {
+    during();
+    vi.setSystemTime(Date.now() + 100);
+    if (i % 10 === 9) tickAgents(Date.now(), focused);
+  }
+};
+const prints = (paneId: string) => ({ during: () => noteOutput(paneId, "x") });
+/** A turn of an agent that doesn't report its status, up to the finish. */
+const turn = (paneId: string, focused = true) => {
+  type(paneId, "\r");
+  pass(3, { focused, ...prints(paneId) });
+  pass(6, { focused });
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: START });
+  vi.mocked(notify).mockClear();
+  useStore.setState({
+    repositories: [{ id: "r", name: "shop-api", path: "/wt1", isGit: true, defaultBranch: null }],
+    worktrees: { r: [{ id: "/wt1", repoId: "r", path: "/wt1", name: "main", branch: "main", isPrimary: true }] },
+    terminals: [tab(1), tab(2), tab(3)],
+    activeTabId: "t3", agentStatus: {}, unseenFinished: {}, toasts: [],
+    settings: { ...s().settings, notifications: true },
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  PANES.forEach(forgetPane);
+  tickAgents(0, true); // drops what was followed about them
+});
+
+describe("an agent that reports its status", () => {
+  it("is not finished while a tool runs silently for 10 seconds", () => {
+    noteProgramReport("p1", { state: "working", app: "claude" });
+    type("p1", "fix it\r");
+    pass(3, prints("p1"));
+    pass(10);
+    expect(alerts()).toEqual([]);
+    noteOutput("p1", "done");
+    noteProgramReport("p1", { state: "done", app: "claude" });
+    pass(1);
+    expect(alerts()).toEqual(["claude finished in shop-api / main"]);
+    expect(s().toasts[0].focusTabId).toBe("t1");
+    expect(notify).toHaveBeenCalledExactlyOnceWith("AgentPanel", "claude finished in shop-api / main");
+  });
+
+  it("is never finished by timing, also when its report goes stale", () => {
+    noteProgramReport("p1", { state: "working", app: "claude" });
+    turn("p1");
+    pass(65);
+    expect(s().agentStatus.p1).toBe("idle");
+    turn("p1");
+    expect(alerts()).toEqual([]);
+    expect(unseen()).toEqual([]);
+  });
+
+  it("does not bring up a finish that was in view", () => {
+    useStore.setState({ activeTabId: "t1" });
+    noteProgramReport("p1", { state: "done" });
+    pass(1);
+    s().setActiveTab("t2");
+    pass(3);
+    expect(unseen()).toEqual([]);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("asks again each time it reports a new question", () => {
+    for (const state of ["blocked", "working", "blocked"] as const) {
+      noteProgramReport("p1", { state, app: "claude" });
+      pass(2);
+    }
+    expect(alerts()).toEqual(Array(2).fill("claude needs your input in shop-api / main"));
+  });
+});
+
+describe("an agent that does not report", () => {
+  beforeEach(() => PANES.forEach((id) => markAgentPane(id, "claude --resume")));
+
+  it("finishes once per Enter, with no repeats on later ticks", () => {
+    turn("p1");
+    expect(alerts()).toEqual(["claude finished in shop-api / main"]);
+    pass(30);
+    expect(alerts()).toHaveLength(1);
+    turn("p1");
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it("is not finished by a long prompt that was not sent", () => {
+    const typing = { during: () => { type("p1", "x"); noteOutput("p1", "x"); } };
+    pass(20, typing);
+    pass(10);
+    // Also not after an Enter that led to nothing, such as a slash command.
+    type("p1", "\r");
+    noteOutput("p1", "ok");
+    pass(8);
+    pass(20, typing);
+    pass(10);
+    expect(alerts()).toEqual([]);
+    expect(unseen()).toEqual([]);
+  });
+
+  it("finishes after a menu was answered with a digit", () => {
+    type("p1", "go\r");
+    pass(3, prints("p1"));
+    noteOutput("p1", "Do you want to proceed?");
+    pass(5);
+    expect(alerts()).toEqual(["claude needs your input in shop-api / main"]);
+    type("p1", "1");
+    noteOutput("p1", "y".repeat(2048));
+    pass(4, prints("p1"));
+    pass(6);
+    expect(alerts()).toEqual(["claude needs your input in shop-api / main", "claude finished in shop-api / main"]);
+  });
+
+  it("alerts once for a question that keeps being redrawn, and again after an answer", () => {
+    const redraw = () => { noteOutput("p1", "Do you want to proceed?"); pass(1); };
+    for (let i = 0; i < 3; i++) { redraw(); noteOutput("p1", ""); tickAgents(Date.now(), true); }
+    expect(alerts()).toHaveLength(1);
+    type("p1", "1");
+    noteOutput("p1", "");
+    tickAgents(Date.now(), true);
+    redraw();
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it("alerts for each of several that finish in the same second", () => {
+    useStore.setState({ activeTabId: null });
+    PANES.forEach((id) => type(id, "\r"));
+    pass(3, { during: () => PANES.forEach((id) => noteOutput(id, "x")) });
+    pass(20);
+    expect(s().toasts.map((t) => t.focusTabId)).toEqual(["t1", "t2", "t3"]);
+    expect(unseen()).toEqual(PANES);
+  });
+});
+
+describe("the window in the background", () => {
+  it("alerts for the active tab, until the window has focus again", () => {
+    noteProgramReport("p3", { state: "working", app: "claude" });
+    pass(1, { focused: false });
+    noteProgramReport("p3", { state: "blocked", app: "claude" });
+    pass(2, { focused: false });
+    expect(alerts()).toEqual(["claude needs your input in shop-api / main"]);
+    noteProgramReport("p3", { state: "done", app: "claude" });
+    pass(2, { focused: false });
+    expect(alerts()).toHaveLength(2);
+    expect(unseen()).toEqual(["p3"]);
+    tickAgents(Date.now(), true);
+    expect(unseen()).toEqual([]);
+  });
+});
+
+describe("Herdr", () => {
+  it("finishes once per change to done, and not on idle", () => {
+    for (const state of ["working", "idle", "working"]) { noteHerdrState("p1", state); pass(6, prints("p1")); }
+    pass(6);
+    expect(alerts()).toEqual([]);
+    noteHerdrState("p1", "done");
+    noteHerdrState("p1", "idle");
+    pass(3);
+    expect(alerts()).toEqual(["An agent finished in shop-api / main"]);
+    noteHerdrState("p1", "working");
+    noteHerdrState("p1", "done");
+    pass(1);
+    noteHerdrState("p1", "done");
+    pass(3);
+    expect(alerts()).toHaveLength(2);
+  });
+});
+
+describe("exits", () => {
+  it("alerts for a pane that ran an agent, by name", () => {
+    markAgentPane("p1", "claude");
+    noteOutput("p2", "$ ");
+    pass(2);
+    noteExit("p1", 0);
+    noteExit("p2", 0);
+    pass(3);
+    expect(alerts()).toEqual(["claude exited in shop-api / main"]);
+    expect(unseen()).toEqual([]);
+  });
+});
+
+describe("unseenFinished", () => {
+  const finish = (paneId: string) => { noteProgramReport(paneId, { state: "working" }); noteProgramReport(paneId, { state: "done" }); pass(1); };
+
+  it("is kept with notifications off, which only stops the alerts", () => {
+    s().updateSettings({ notifications: false });
+    finish("p1");
+    expect(unseen()).toEqual(["p1"]);
+    expect(alerts()).toEqual([]);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("ends when the agent works or asks again", () => {
+    noteOutput("p1", "x");
+    for (const state of ["working", "blocked"] as const) {
+      finish("p1");
+      noteProgramReport("p1", { state });
+      pass(1);
+      expect(unseen()).toEqual([]);
+    }
+  });
+
+  it("ends when the tab is shown, by any route", () => {
+    for (const show of [() => s().setActiveTab("t1"), () => s().setActiveWorktree("/wt2")]) {
+      useStore.setState({ activeTabId: "t3", terminals: [{ ...tab(1), worktreeId: "/wt2" }, tab(2), tab(3)] });
+      finish("p1");
+      finish("p2");
+      show();
+      expect(unseen()).toEqual(["p2"]);
+    }
+  });
+
+  it("leaves nothing behind for a closed pane, tab or session", async () => {
+    useStore.setState({ terminals: [{ ...tab(1), panes: [{ id: "p1" }, { id: "p2" }] }, tab(3)] });
+    finish("p1");
+    finish("p2");
+    s().closePane("t1", "p1");
+    expect(unseen()).toEqual(["p2"]);
+    pass(2);
+    expect(unseen()).toEqual(["p2"]);
+    await s().closeWorktreeTerminals("/wt1");
+    expect(unseen()).toEqual([]);
+  });
+});
+
+it("names the tab when there is no repository and branch", () => {
+  useStore.setState({ worktrees: {} });
+  noteRuntimeState("p1", "awaiting");
+  pass(1);
+  expect(alerts()).toEqual(["An agent needs your input in tab 1"]);
+});

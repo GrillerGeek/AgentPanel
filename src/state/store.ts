@@ -182,6 +182,8 @@ interface AppState {
   /** live per-pane agent state (running/idle/awaiting/exited), keyed by paneId;
    *  recomputed by a 1s ticker from agentRuntime.ts */
   agentStatus: Record<string, AgentState>;
+  /** panes whose agent finished while nobody was looking, by paneId; not saved */
+  unseenFinished: Record<string, true>;
   /** most-recently-used stamp per worktree (higher = more recent), bumped when
    *  the active worktree changes; orders the Active-terminals list (issue #14) */
   worktreeMru: Record<string, number>;
@@ -280,8 +282,10 @@ interface AppState {
   /** insert every review comment for a worktree into its active agent terminal */
   sendReviewToAgent: (worktreeId: string) => Promise<void>;
   setUpdate: (status: AppState["updateStatus"], version?: string | null) => void;
-  /** replace the derived per-pane agent-state map (called by the 1s ticker) */
-  setAgentStatus: (status: Record<string, AgentState>) => void;
+  /** replace what is known about the agents (called by the 1s ticker) */
+  setAgentStatus: (status: Record<string, AgentState>, unseenFinished: Record<string, true>) => void;
+  /** note that the user has looked at a tab */
+  markSeen: (tabId: string) => void;
   setPaneSession: (paneId: string, sessionId: number) => void;
   setPaneBinding: (paneId: string, binding: NonNullable<HerdrRuntime["binding"]>) => void;
   markRemoteAttempt: (paneId: string) => void;
@@ -326,10 +330,8 @@ function recordClosed(closed: ClosedTab[], tabs: TerminalTab[]): ClosedTab[] {
   ].slice(-CLOSED_TABS_LIMIT);
 }
 
-function withoutKey(drafts: Record<string, string>, key: string): Record<string, string> {
-  const rest = { ...drafts };
-  delete rest[key];
-  return rest;
+function without<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
 }
 
 /** What closing `panes` would interrupt: how many are busy, and what the agents
@@ -383,6 +385,7 @@ export const useStore = create<AppState>((set, get) => ({
   closedTabs: [],
   lastTabByWorktree: {},
   agentStatus: {},
+  unseenFinished: {},
   worktreeMru: {},
   notes: readNotes(),
   notesOpen: readNotesOpen(),
@@ -879,7 +882,15 @@ export const useStore = create<AppState>((set, get) => ({
         : { activeTabId: id };
     }),
 
-  setAgentStatus: (agentStatus) => set({ agentStatus }),
+  setAgentStatus: (agentStatus, unseenFinished) => set({ agentStatus, unseenFinished }),
+
+  markSeen: (tabId) =>
+    set((s) => {
+      const panes = s.terminals.find((t) => t.id === tabId)?.panes ?? [];
+      return panes.some((p) => s.unseenFinished[p.id])
+        ? { unseenFinished: without(s.unseenFinished, panes.map((p) => p.id)) }
+        : s;
+    }),
 
   setActiveWorktree: (worktreeId) =>
     set((s) => {
@@ -901,7 +912,7 @@ export const useStore = create<AppState>((set, get) => ({
         ...s.diffComments,
         [worktreeId]: [...(s.diffComments[worktreeId] ?? []), { ...draft, id: nextCommentId() }],
       },
-      diffDrafts: withoutKey(s.diffDrafts, draftKey(worktreeId, draft.file, draft.line)),
+      diffDrafts: without(s.diffDrafts, [draftKey(worktreeId, draft.file, draft.line)]),
     })),
 
   updateDiffComment: (worktreeId, id, body) => {
@@ -918,7 +929,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   setDiffDraft: (key, text) =>
     set((s) => ({
-      diffDrafts: text.trim() ? { ...s.diffDrafts, [key]: text } : withoutKey(s.diffDrafts, key),
+      diffDrafts: text.trim() ? { ...s.diffDrafts, [key]: text } : without(s.diffDrafts, [key]),
     })),
 
   removeDiffComment: (worktreeId, id) =>
@@ -1234,6 +1245,21 @@ useStore.subscribe((s) => {
     lastMruWorktree = wt;
     useStore.setState({ worktreeMru: { ...s.worktreeMru, [wt]: ++mruCounter } });
   }
+});
+
+// Showing a tab, by whatever route, marks what finished in it as seen, and a pane
+// that is gone leaves no mark behind.
+let lastShownTab: string | null = null;
+useStore.subscribe((s, before) => {
+  if (s.activeTabId !== lastShownTab) {
+    lastShownTab = s.activeTabId;
+    if (s.activeTabId) s.markSeen(s.activeTabId);
+  }
+  if (s.terminals === before.terminals) return;
+  const open = new Set(s.terminals.flatMap((t) => t.panes.map((p) => p.id)));
+  const { unseenFinished } = useStore.getState();
+  const gone = Object.keys(unseenFinished).filter((id) => !open.has(id));
+  if (gone.length) useStore.setState({ unseenFinished: without(unseenFinished, gone) });
 });
 
 // Persist open terminal tabs (ephemeral UI session) to localStorage on change.

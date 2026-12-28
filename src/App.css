@@ -425,6 +425,10 @@ body,
 .state-failed {
   color: var(--red);
 }
+.state-finished {
+  color: var(--fg-strong);
+  font-weight: 500;
+}
 
 .empty,
 .muted {
@@ -1290,7 +1294,7 @@ kbd {
   border-color: var(--accent);
 }
 
-/* ---- Agent state dots (running / idle / awaiting / exited) ---- */
+/* ---- Agent state dots (running / idle / awaiting / finished / exited) ---- */
 .agent-dot {
   flex: 0 0 auto;
   width: 8px;
@@ -1313,6 +1317,11 @@ kbd {
 }
 .agent-failed {
   background: var(--red);
+}
+/* A ring, so that it differs from the other neutral dots by shape. */
+.agent-finished {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--fg-strong);
 }
 .agent-awaiting {
   background: var(--yellow);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  agentCommand, agentName, forgetPane, isAgentPane, isPaneBusy, markAgentPane, noteExit, noteInput, noteOutput,
-  noteProgramReport, noteRuntimeState, snapshotStates, submittedAt, takeReportedDone,
+  agentCommand, agentName, exitedAgent, forgetPane, isAgentPane, isPaneBusy, markAgentPane, noteExit, noteHerdrState, noteInput,
+  noteOutput, noteProgramReport, noteReconnect, noteRuntimeState, snapshotStates, submittedAt, takeReportedDone,
 } from "./agentRuntime";
 
 const NOW = 100_000;
@@ -182,6 +182,58 @@ describe("noteExit", () => {
     expect(agentCommand("p1")).toBeUndefined();
     expect(submittedAt("p1")).toBeUndefined();
     expect(stateOf("p1")).toBe("exited");
+  });
+
+  it("keeps whether an agent ended with it, and its name", () => {
+    markAgentPane("p1", "claude --resume");
+    noteExit("p1", 0);
+    noteExit("p1", 0);
+    expect(exitedAgent("p1")).toEqual({ name: "claude" });
+    noteOutput("p2", "$ ");
+    noteExit("p2", 0);
+    expect(exitedAgent("p2")).toBeUndefined();
+  });
+
+  it("counts a pane that Herdr reports on as an agent's", () => {
+    noteHerdrState("p1", "idle");
+    noteExit("p1", 0);
+    expect(exitedAgent("p1")).toEqual({ name: undefined });
+    noteHerdrState("p2", null);
+    noteExit("p2", 0);
+    expect(exitedAgent("p2")).toBeUndefined();
+  });
+});
+
+describe("noteHerdrState", () => {
+  it("shows the state, and hands over each change to done once", () => {
+    noteHerdrState("p1", "working");
+    expect(stateOf("p1")).toBe("running");
+    noteHerdrState("p1", "done");
+    expect(stateOf("p1")).toBe("idle");
+    noteHerdrState("p1", "idle");
+    expect(takeReportedDone("p1")).toBe(true);
+    expect(takeReportedDone("p1")).toBe(false);
+    noteHerdrState("p1", "working");
+    noteHerdrState("p1", "idle");
+    expect(takeReportedDone("p1")).toBe(false);
+  });
+
+  it("does not count an agent that was already done when the terminal was attached", () => {
+    noteHerdrState("p1", "done");
+    expect(takeReportedDone("p1")).toBe(false);
+  });
+
+  it("compares with the state from before a reconnect", () => {
+    const reconnect = (state: string) => {
+      noteRuntimeState("p1", "disconnected");
+      noteReconnect("p1");
+      noteRuntimeState("p1", "unknown");
+      noteHerdrState("p1", state);
+      return takeReportedDone("p1");
+    };
+    noteHerdrState("p1", "working");
+    expect(reconnect("done")).toBe(true);
+    expect(reconnect("done")).toBe(false);
   });
 });
 

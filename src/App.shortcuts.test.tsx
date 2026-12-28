@@ -45,6 +45,13 @@ afterEach(() => {
   useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], repositories: [], worktrees: {} });
 });
 
+it("marks what finished in the active tab as seen when the window gets focus", () => {
+  forgetPanes();
+  act(() => useStore.setState({ unseenFinished: { p1: true, p2: true } }));
+  fireEvent.focus(window);
+  expect(s().unseenFinished).toEqual({});
+});
+
 describe("window layout", () => {
   it("puts banners below the terminals and toasts above the banners", () => {
     act(() => useStore.setState({ updateStatus: "ready", updateVersion: "9.9.9", toasts: [{ id: 1, kind: "info", message: "Saved" }] }));

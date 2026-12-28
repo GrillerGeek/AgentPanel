@@ -50,24 +50,34 @@ repository, how many terminals it has if there are two or more, and what its age
 | --- | --- |
 | **Needs your input** (yellow) | The agent is waiting for an answer |
 | **Working** (green) | The agent is working |
+| **Finished** | An agent finished and you have not looked at it yet |
 | **Idle** | Nothing new is happening, or no agent was started here |
 | **Exited** | The program has ended |
 | **Failed** (red) | The agent reported an error |
 | **Disconnected** | The connection is lost; reconnect to see the program |
 | **No status** | Nothing is known yet, or the program does not report it |
 
-If a session has several terminals, the row shows the one that needs you most.
+If a session has several terminals, the row shows the one that needs you most. The dot on a tab
+shows the same for that tab; point at it for the words. A ring means **Finished**. Opening the
+tab, or returning to the window while the tab is open, clears it, and so does new work there.
+
+AgentPanel also shows an alert when an agent finishes, needs your input or exits, unless you are
+looking at its tab in a window that has focus. Each alert names the agent and where it runs, and
+also comes from your system if you allow that. Click the one in AgentPanel to go to the terminal.
+**Agent notifications** in Settings turns alerts off; **Finished** still shows.
 
 Some agents, such as Claude Code, tell the terminal what they are doing. In a Local PTY terminal
 AgentPanel shows what they report, however you started them, until they quit. If an agent reports
 that it is working but prints nothing for a minute, AgentPanel stops relying on that report.
 
-For other agents AgentPanel goes by what they print. It knows one is there when you start it with
-its button or type one of the agent commands from Settings, but not when you use shell history,
-Tab completion or an alias. If you quit such an agent but keep its shell open, the terminal still
-counts as an agent's until the shell ends. The same is true of any agent that is killed instead of
-quitting; one killed while it waits for you keeps showing **Needs your input**. Other programs, such
-as a build, show **Idle** even while they print.
+For other agents AgentPanel goes by what they print. One counts as finished when it has printed
+for about 2 seconds after you pressed Enter and then stays silent for about 4, so a long silent
+step can look finished, and an answer shorter than that can be missed. It knows one is there
+when you start it with its button or type one of the agent commands from Settings, but not when
+you use shell history, Tab completion or an alias. If you quit such an agent but keep its shell
+open, the terminal still counts as an agent's until the shell ends. The same is true of any
+agent that is killed instead of quitting; one killed while it waits for you keeps showing
+**Needs your input**. Other programs, such as a build, show **Idle** even while they print.
 
 **Repositories** lists each repository with its worktrees. **primary** marks the repository's own
 folder. ↑ and ↓ count commits ahead of and behind upstream, ● counts changed files, and #

@@ -139,6 +139,12 @@ describe("TerminalPane renderer boundary", () => {
     mocks.state.terminals = []; view.unmount();
     expect(isAgentPane("pane")).toBe(false);
   });
+  it("passes on that Herdr called an agent done, which looks idle", async () => {
+    render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    const { status } = mocks.open.mock.calls[0][0];
+    status("working"); expect(snapshotStates(Date.now()).pane).toBe("running");
+    status("done"); expect(snapshotStates(Date.now()).pane).toBe("idle"); expect(takeReportedDone("pane")).toBe(true);
+  });
   it("forgets the agent when a local terminal starts a new shell", async () => {
     const view = render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
     mocks.term.onData.mock.calls[0][0]("hi\r"); expect(isAgentPane("pane")).toBe(true);

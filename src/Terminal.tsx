@@ -13,7 +13,7 @@ import {
   type ClipboardDeps,
 } from "./lib/terminalClipboard";
 import { useStore } from "./state/store";
-import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteProgramReport, noteReconnect, noteRuntimeState, reportedState } from "./state/agentRuntime";
+import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteProgramReport, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
 import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneWriter, unregisterPaneWriter } from "./lib/paneWriters";
@@ -309,7 +309,7 @@ export function TerminalPane({
       if (runtime?.target && paneId) useStore.getState().markRemoteAttempt(paneId);
       const opened = await openTerminal({
         runtime, cwd: cwd ?? "", rows: term.rows, cols: term.cols, shell, env, output,
-        status: (state) => { if (!disposed && paneId) noteRuntimeState(paneId, reportedState(state)); },
+        status: (state) => { if (!disposed && paneId) noteHerdrState(paneId, state); },
         closed: (code) => { ready = false; lost = true; if (!disposed && paneId) noteExit(paneId, code ?? undefined); },
         disconnected,
         binding: (binding) => { if (paneId) useStore.getState().setPaneBinding(paneId, binding); },

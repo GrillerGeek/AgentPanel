@@ -442,7 +442,7 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
             role="img"
             aria-label="What the symbols mean"
             title={
-              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\nUnavailable: Git's status could not be read\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
+              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\nUnavailable: Git's status could not be read\n\nDots in sessions and tabs\nyellow, pulsing: needs your input\ngreen: working\nred: failed\nring: finished, and you have not looked yet\ngray: anything else\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
             }
           >
             <Icon name="help" />

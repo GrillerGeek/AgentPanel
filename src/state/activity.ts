@@ -69,10 +69,17 @@ export interface PaneRuntime {
   reportedName?: string;
   /** When Enter was last pressed in the agent. */
   submittedAt?: number;
+  /** When something was last typed, pasted or clicked. */
+  inputAt?: number;
   /** What has been typed since the last Enter. */
   line?: string;
   /** What Herdr says, or that the connection is lost. */
   externalState?: AgentState;
+  /** The state as Herdr names it, which tells "done" from "idle". Null when it has
+   *  none, undefined before it said anything. */
+  herdrState?: string | null;
+  /** The agent has reported its status. Outlasts a `reported` that went stale. */
+  reports?: boolean;
   /** What the program in a local pane last said about itself. */
   reported?: { state: AgentState; done: boolean };
   /** It reported being done, and nobody has asked yet (see `takeReportedDone`). */
@@ -80,6 +87,8 @@ export interface PaneRuntime {
   lastOutputAt: number;
   tail: string;
   exited: boolean;
+  /** The agent that was running when the pane exited. */
+  exitedAgent?: { name?: string };
   code?: number;
 }
 
@@ -114,9 +123,26 @@ export function aggregateAgentState(states: AgentState[]): AgentState | null {
   return best;
 }
 
+/** What a tab or session shows: its panes' state, or a finish nobody has seen. */
+export type SessionState = AgentState | "finished";
+
+/** The state to show for a tab or session with these panes. An unseen finish gives
+ *  way to panes that work, need you or failed, but not to idle or exited ones. */
+export function sessionState(
+  paneIds: string[],
+  status: Record<string, AgentState>,
+  unseenFinished: Record<string, true>,
+): SessionState | null {
+  const states = paneIds.map((id) => status[id]).filter(Boolean);
+  if (!paneIds.some((id) => unseenFinished[id])) return aggregateAgentState(states);
+  const other = aggregateAgentState(states.filter((s) => s !== "idle" && s !== "unknown" && s !== "exited"));
+  return other ?? "finished";
+}
+
 /** What a session row says about its agent. */
-export function sessionStatusText(state: AgentState | null): string {
+export function sessionStatusText(state: SessionState | null): string {
   switch (state) {
+    case "finished": return "Finished";
     case "awaiting": return "Needs your input";
     case "running": return "Working";
     case "idle": return "Idle";
@@ -129,8 +155,9 @@ export function sessionStatusText(state: AgentState | null): string {
 }
 
 /** Short human label for tooltips. */
-export function agentStateLabel(state: AgentState): string {
+export function agentStateLabel(state: SessionState): string {
   switch (state) {
+    case "finished": return "finished";
     case "unknown": return "status not reported";
     case "disconnected": return "disconnected — reconnect to inspect";
     case "failed": return "agent reported an error";
@@ -151,22 +178,23 @@ export function agentStateLabel(state: AgentState): string {
  * running↔idle flaps every few seconds and must never reorder rows (issue #14).
  * Only stable, meaningful states float a session up.
  */
-const SESSION_ATTENTION_RANK: Record<AgentState, number> = {
+const SESSION_ATTENTION_RANK: Record<SessionState, number> = {
   unknown: 0, disconnected: 2, failed: 2,
   awaiting: 2,
+  finished: 1,
   exited: 1,
   running: 0,
   idle: 0,
 };
 
 /**
- * Order the "Sessions" list: sessions awaiting input first, then exited
- * (finished work to review), then everything else by most-recently-used, falling
+ * Order the "Sessions" list: sessions awaiting input first, then finished and
+ * exited ones (work to review), then everything else by most-recently-used, falling
  * back to first-appearance order so rows without an MRU stamp don't move.
  */
 export function sortActiveSessions(
   order: string[],
-  stateByWorktree: Record<string, AgentState>,
+  stateByWorktree: Record<string, SessionState>,
   mru: Record<string, number>,
 ): string[] {
   const pos = new Map(order.map((id, i) => [id, i]));

@@ -12,6 +12,7 @@ const runtime = new Map<string, PaneRuntime>();
 
 const TAIL_MAX = 2048;
 const LINE_MAX = 200;
+const ECHO_MS = 500;
 
 /** The pane's entry, added if it is new. Nothing has been printed yet, so a new
  *  entry must not count as recent output. */
@@ -53,11 +54,38 @@ export function agentName(paneId: string): string | undefined {
   return (r?.command && programName(r.command)) || r?.reportedName;
 }
 
+/** Whether the pane's agent, or Herdr for it, says what it is doing. If so, output
+ *  timing says nothing about it, even once a report is no longer believed. */
+export function reportsStatus(paneId: string): boolean {
+  const r = runtime.get(paneId);
+  return !!(r?.reports || r?.externalState);
+}
+
+/** The agent that ended when the pane exited, if it ran one. */
+export function exitedAgent(paneId: string): { name?: string } | undefined {
+  return runtime.get(paneId)?.exitedAgent;
+}
+
+/** When something was last typed, pasted or clicked in the pane. */
+export function lastInputAt(paneId: string): number | undefined {
+  return runtime.get(paneId)?.inputAt;
+}
+
+/** Whether the pane's latest output only answers a key or the mouse. What follows
+ *  an Enter is the agent's own work. */
+export function isTypingEcho(paneId: string): boolean {
+  const r = runtime.get(paneId);
+  if (r?.inputAt === undefined || r.inputAt === r.submittedAt) return false;
+  const delay = r.lastOutputAt - r.inputAt;
+  return delay >= 0 && delay < ECHO_MS;
+}
+
 /** When Enter was last pressed in the pane's agent. */
 export function submittedAt(paneId: string): number | undefined {
   return runtime.get(paneId)?.submittedAt;
 }
 
+const FOCUS_REPORT = /^\x1b\[[IO]$/;
 const PASTE = /\x1b\[200~([\s\S]*?)\x1b\[201~/g;
 
 // Everything else xterm sends that starts with Escape: mouse reports in the old
@@ -84,6 +112,7 @@ const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/)
 export function noteInput(paneId: string, data: string, agentCommands: string[], now: number): void {
   const r = entry(paneId);
   if (r.exited) return;
+  if (!FOCUS_REPORT.test(data)) r.inputAt = now;
   // A line break inside a bracketed paste is text; it doesn't submit the line.
   // Alt+Backspace deletes a word, as Ctrl+W does.
   const typed = data
@@ -123,6 +152,16 @@ export function reportedState(state: string | null): AgentState {
   }
 }
 
+/** Follow what Herdr says about a pane's agent. Each change to "done" is a finish;
+ *  the state at the first attachment is not a change. */
+export function noteHerdrState(paneId: string, state: string | null): void {
+  const r = entry(paneId);
+  if (state === "done") r.reportedDone ||= r.herdrState !== undefined && r.herdrState !== "done";
+  else if (state !== "idle") r.reportedDone = false;
+  r.herdrState = state;
+  r.externalState = reportedState(state);
+}
+
 /** Whatever agent the pane had is gone. */
 function forgetAgent(r: PaneRuntime): void {
   r.agent = false;
@@ -130,6 +169,7 @@ function forgetAgent(r: PaneRuntime): void {
   r.reportedName = undefined;
   r.submittedAt = undefined;
   r.line = undefined;
+  r.reports = undefined;
   r.reported = undefined;
   r.reportedDone = undefined;
 }
@@ -152,6 +192,7 @@ export function noteProgramReport(paneId: string, { state, app }: ProgramReport)
   if (done) r.reportedDone ||= !r.reported?.done;
   else if (state !== "idle") r.reportedDone = false;
   r.reported = { state: reportedState(state), done };
+  r.reports = true;
   r.agent = true;
   if (app) r.reportedName = app;
 }
@@ -176,11 +217,16 @@ export function noteOutput(paneId: string, text: string): void {
 }
 
 /** Mark a pane's child as exited (from the Rust `pty-exit` event). Whatever agent
- *  it ran is gone with it. */
+ *  it ran is gone with it, apart from what `exitedAgent` tells. */
 export function noteExit(paneId: string, code?: number): void {
   const r = entry(paneId);
+  if (!r.exited) {
+    const ranAgent = r.agent || reportedState(r.herdrState ?? null) !== "unknown";
+    r.exitedAgent = ranAgent ? { name: agentName(paneId) } : undefined;
+  }
   r.exited = true;
   r.code = code;
+  r.herdrState = undefined;
   forgetAgent(r);
 }
 
@@ -189,9 +235,10 @@ export function noteExit(paneId: string, code?: number): void {
 export function noteReconnect(paneId: string): void {
   const old = runtime.get(paneId);
   forgetPane(paneId);
-  if (!old?.agent) return;
+  if (!old) return;
   const r = entry(paneId);
-  r.agent = true;
+  r.herdrState = old.herdrState;
+  r.agent = old.agent;
   r.command = old.command;
   r.submittedAt = old.submittedAt;
 }
