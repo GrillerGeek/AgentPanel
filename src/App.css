@@ -2105,6 +2105,77 @@ kbd {
   white-space: nowrap;
   font-family: var(--mono);
 }
+/* ---- Commit and push, at the end of Review ---- */
+.commit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+.commit-box p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.commit-box > .btn {
+  align-self: flex-start;
+}
+.commit-files {
+  max-height: 168px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.commit-files label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ctl-row);
+  cursor: pointer;
+}
+.commit-files input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.commit-files span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+.commit-box textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.commit-warning {
+  color: var(--yellow);
+}
+/* What git or a hook printed, which can be long. */
+.commit-error {
+  max-height: 200px;
+  overflow-y: auto;
+  color: var(--red);
+  white-space: pre-wrap;
+}
+.commit-no-push {
+  color: var(--fg-muted);
+}
+.commit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .runtime-status {
   padding: 4px 8px;
   font-size: var(--t-sm);

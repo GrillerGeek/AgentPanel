@@ -11,6 +11,7 @@ import type {
   RemoteTarget,
   Pane,
   PrInfo,
+  Publish,
   Repository,
   Settings,
   TerminalTab,
@@ -177,6 +178,9 @@ function readViewedFiles(): Record<string, Record<string, string>> {
   }
 }
 
+/** Nothing typed, committed or pushed yet. */
+export const NOT_PUBLISHED: Publish = { message: "", unticked: [] };
+
 let commentSeq = 0;
 const nextCommentId = () => `c${Date.now().toString(36)}${++commentSeq}`;
 
@@ -218,6 +222,8 @@ interface AppState {
   diffDrafts: Record<string, string>;
   /** for each worktree id, the files marked as viewed, with the `patchHash` they had */
   viewedFiles: Record<string, Record<string, string>>;
+  /** commit messages, commits and pushes by worktree id; not saved */
+  publish: Record<string, Publish>;
   /** whether the diff review side panel is open (mutually exclusive with notes) */
   diffOpen: boolean;
   /** the diff file currently being read, or null for "none selected" */
@@ -308,6 +314,7 @@ interface AppState {
   setResolved: (worktreeId: string, id: string, resolved: boolean) => void;
   /** save the `patchHash` that the user marked as viewed; null unmarks the file */
   setViewed: (worktreeId: string, file: string, hash: string | null) => void;
+  setPublish: (worktreeId: string, change: Partial<Publish>) => void;
   /** open/close the diff review panel */
   toggleDiff: () => void;
   setSelectedDiffFile: (file: string | null) => void;
@@ -463,6 +470,7 @@ export const useStore = create<AppState>((set, get) => ({
   diffComments: readDiffComments(),
   diffDrafts: readDiffDrafts(),
   viewedFiles: readViewedFiles(),
+  publish: {},
   diffOpen: false,
   selectedDiffFile: null,
   updateStatus: "idle",
@@ -557,6 +565,7 @@ export const useStore = create<AppState>((set, get) => ({
       for (const wtId of wtIds) delete diffComments[wtId];
       const diffDrafts = withoutDrafts(s.diffDrafts, (d) => wtIds.has(d.worktreeId));
       const viewedFiles = without(s.viewedFiles, [...wtIds]);
+      const publish = without(s.publish, [...wtIds]);
       const activeTabId =
         s.activeTabId && terminals.some((t) => t.id === s.activeTabId)
           ? s.activeTabId
@@ -570,6 +579,7 @@ export const useStore = create<AppState>((set, get) => ({
         diffComments,
         diffDrafts,
         viewedFiles,
+        publish,
         activeTabId,
       };
     });
@@ -780,7 +790,8 @@ export const useStore = create<AppState>((set, get) => ({
         for (const wtId of removedIds) delete diffComments[wtId];
         const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
         const viewedFiles = without(s.viewedFiles, removedIds);
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles };
+        const publish = without(s.publish, removedIds);
+        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles, publish };
       });
     } catch (err) {
       get().pushToast(`Couldn't remove worktree: ${err}`);
@@ -1086,6 +1097,9 @@ export const useStore = create<AppState>((set, get) => ({
       const files = without(s.viewedFiles[worktreeId] ?? {}, [file]);
       return { viewedFiles: { ...s.viewedFiles, [worktreeId]: hash === null ? files : { ...files, [file]: hash } } };
     }),
+
+  setPublish: (worktreeId, change) =>
+    set((s) => ({ publish: { ...s.publish, [worktreeId]: { ...(s.publish[worktreeId] ?? NOT_PUBLISHED), ...change } } })),
 
   // Only one side panel at a time, so the terminal never loses two panels'
   // width (spec D8).

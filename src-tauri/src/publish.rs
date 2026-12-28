@@ -1,0 +1,453 @@
+//! Commits and pushes from the review panel.
+//!
+//! These run the user's hooks, so unlike the queries in `diff.rs` they get the
+//! environment of a terminal, and no git options that a hook would inherit.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use crate::diff;
+use crate::model::PushTarget;
+
+/// `push_target`'s errors when there is nowhere to push to, and `push_branch`'s when
+/// the remote has commits that this branch lacks. The frontend matches these texts.
+pub const NO_REMOTE: &str = "no-remote";
+pub const DETACHED_HEAD: &str = "detached-head";
+pub const PUSH_REJECTED: &str = "push-rejected";
+
+/// Run a git command that may start hooks, filters or a credential helper, with `env`
+/// as in a terminal. It gets `input` and nothing more, so it can't wait for typing.
+fn run(path: &str, args: &[&str], env: &HashMap<String, String>, input: &str) -> Result<Output, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["-C", path]).args(args).envs(env).env("GIT_TERMINAL_PROMPT", "0");
+    if args[0] == "push" {
+        // `is_behind` reads its output.
+        cmd.env("LC_ALL", "C");
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    diff::configure_no_window(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run git: {e}"))?;
+    // If git stops early, its exit code and message say why.
+    let _ = child.stdin.take().map(|mut stdin| stdin.write_all(input.as_bytes()));
+    child.wait_with_output().map_err(|e| format!("cannot run git: {e}"))
+}
+
+/// Everything git and the hooks said, unless the command succeeded. Git writes some
+/// reasons, such as "nothing to commit", to stdout.
+fn check(out: &Output, command: &str) -> Result<(), String> {
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = [&out.stderr, &out.stdout].map(|text| String::from_utf8_lossy(text).trim().to_string());
+    let said = said.iter().filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+    Err(if said.is_empty() { format!("git {command} failed") } else { said })
+}
+
+/// Commit `files` as they are on disk, and nothing else, and return the short hash.
+/// What is staged of other files stays staged.
+pub fn commit_files(path: &str, files: &[String], message: &str, env: &HashMap<String, String>) -> Result<String, String> {
+    // Without files, git would commit what is staged.
+    if files.is_empty() {
+        return Err("No files to commit.".into());
+    }
+    let chosen: HashSet<&str> = files.iter().map(String::as_str).collect();
+    // Removed from git but still in the folder: naming one would add it again, although
+    // the review lists it as deleted.
+    let on_disk = |file: &str| Path::new(path).join(file).symlink_metadata().is_ok_and(|m| !m.is_dir());
+    let listed = diff::diff_files(path)?;
+    if let Some(kept) = listed.iter().find(|f| f.status == "deleted" && chosen.contains(f.path.as_str()) && on_disk(&f.path)) {
+        return Err(format!(
+            "{} was removed from git but is still in the folder. That can't be committed here: untick it, or commit it in a terminal.",
+            kept.path
+        ));
+    }
+
+    let untracked = diff::run_git(path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let untracked: Vec<&str> = untracked.split('\0').filter(|file| chosen.contains(file)).collect();
+    // On stdin, since a command line can be too short for them. Not --literal-pathspecs:
+    // hooks inherit that, and then their own patterns match nothing.
+    let specs = |files: &[&str]| files.iter().map(|file| format!(":(literal){file}\0")).collect::<String>();
+    let from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+
+    let commit = || {
+        if !untracked.is_empty() {
+            check(&run(path, &[&["add"], &from_input[..]].concat(), env, &specs(&untracked))?, "add")?;
+        }
+        let chosen: Vec<&str> = files.iter().map(String::as_str).collect();
+        check(&run(path, &[&["commit", "-m", message], &from_input[..]].concat(), env, &specs(&chosen))?, "commit")
+    };
+    if let Err(e) = commit() {
+        if !untracked.is_empty() {
+            let added = untracked.iter().map(|file| format!("{file}\0")).collect::<String>();
+            let _ = run(path, &["update-index", "--force-remove", "-z", "--stdin"], env, &added);
+        }
+        return Err(e);
+    }
+    Ok(diff::run_git(path, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
+}
+
+/// The branch that is checked out, or `DETACHED_HEAD`.
+fn current_branch(path: &str) -> Result<String, String> {
+    match diff::run_git(path, &["symbolic-ref", "--quiet", "HEAD"]) {
+        Ok(name) => Ok(name.trim().trim_start_matches("refs/heads/").to_string()),
+        Err(e) if e.code == Some(1) => Err(DETACHED_HEAD.into()),
+        Err(e) => Err(e.message),
+    }
+}
+
+/// Where the current branch would be pushed: always to a branch of its own name, since a
+/// branch started from `origin/main` often has that as its upstream.
+pub fn push_target(path: &str) -> Result<PushTarget, String> {
+    let branch = current_branch(path)?;
+    let remotes = diff::run_git(path, &["remote"])?;
+    let remotes: Vec<&str> = remotes.lines().collect();
+    let format = "--format=%(push:remotename)%00%(upstream:remoteref)";
+    let config = diff::run_git(path, &["for-each-ref", format, &format!("refs/heads/{branch}")])?;
+    let (configured, upstream) = config.trim_end().split_once('\0').unwrap_or_default();
+    // The configured one can also be a URL, or "." for this repository.
+    let remote = [configured, "origin"]
+        .into_iter()
+        .find(|name| remotes.contains(name))
+        .or(remotes.first().copied())
+        .ok_or(NO_REMOTE)?;
+
+    let pushed = format!("refs/remotes/{remote}/{branch}");
+    let (not_pushed, all) = (format!("^{pushed}"), format!("--remotes={remote}"));
+    let ahead = if !diff::has_commits(path)? {
+        0
+    } else {
+        let known = diff::try_git(path, &["rev-parse", "--verify", "--quiet", &pushed]).is_some();
+        let without: &[&str] = if known { &[&not_pushed] } else { &["--not", &all] };
+        let count = diff::run_git(path, &[&["rev-list", "--count", "HEAD"], without, &["--"]].concat())?;
+        count.trim().parse().map_err(|_| format!("git rev-list gave no number: {count}"))?
+    };
+    Ok(PushTarget {
+        remote: remote.to_string(),
+        sets_upstream: upstream != format!("refs/heads/{branch}"),
+        branch,
+        ahead,
+    })
+}
+
+/// Whether `git push --porcelain` failed because the remote has newer commits. A branch
+/// that the remote itself refuses is "[remote rejected]".
+fn is_behind(stdout: &str) -> bool {
+    stdout.lines().any(|line| {
+        line.starts_with('!') && ["[rejected] (fetch first)", "[rejected] (non-fast-forward)"].iter().any(|why| line.contains(why))
+    })
+}
+
+/// Push the current branch to `target`, which the user confirmed, and nothing else.
+/// Never forced.
+pub fn push_branch(path: &str, target: &PushTarget, env: &HashMap<String, String>) -> Result<(), String> {
+    let PushTarget { remote, branch, sets_upstream, .. } = target;
+    if current_branch(path).as_ref() != Ok(branch) {
+        return Err(format!("{branch} is no longer checked out here, so nothing was pushed."));
+    }
+    let refspec = format!("HEAD:refs/heads/{branch}");
+    // Settings can make git push tags and submodules along.
+    let mut args = vec!["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no"];
+    if *sets_upstream {
+        args.push("--set-upstream");
+    }
+    args.extend(["--", remote, &refspec]);
+    let out = run(path, &args, env, "")?;
+    if !out.status.success() && is_behind(&String::from_utf8_lossy(&out.stdout)) {
+        return Err(PUSH_REJECTED.into());
+    }
+    check(&out, "push")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// A repository on `main` with `a.ts`, `b.ts` and `gone.ts` committed.
+    struct Repo {
+        dir: PathBuf,
+        path: String,
+    }
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.dir.parent().unwrap());
+        }
+    }
+
+    impl Repo {
+        fn new(tag: &str) -> Self {
+            let base = std::env::temp_dir().join(format!("agentpanel_publish_{tag}_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            let dir = base.join("repo");
+            fs::create_dir_all(&dir).unwrap();
+            let repo = Self { path: dir.to_string_lossy().into_owned(), dir };
+            repo.git(&["init", "-b", "main"]);
+            repo.configure();
+            for name in ["a.ts", "b.ts", "gone.ts"] {
+                repo.write(name, "one\n");
+            }
+            repo.git(&["add", "."]);
+            repo.git(&["commit", "-m", "init"]);
+            repo
+        }
+
+        /// With `main` pushed to a bare repository beside it, called `origin`.
+        fn with_remote(tag: &str) -> Self {
+            let repo = Self::new(tag);
+            git_in(repo.dir.parent().unwrap(), &["init", "--bare", "-b", "main", "origin.git"]);
+            repo.git(&["remote", "add", "origin", "../origin.git"]);
+            repo.git(&["push", "-u", "origin", "main"]);
+            repo
+        }
+
+        fn configure(&self) {
+            for (key, value) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgSign", "false")] {
+                self.git(&["config", key, value]);
+            }
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            git_in(&self.dir, args)
+        }
+
+        fn remote_git(&self, args: &[&str]) -> String {
+            git_in(&self.dir.with_file_name("origin.git"), args)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            fs::write(self.dir.join(name), text).unwrap();
+        }
+
+        fn commit(&self, name: &str) {
+            self.write(name, "work\n");
+            self.git(&["add", "."]);
+            self.git(&["commit", "-m", name]);
+        }
+
+        /// The files of the last commit, with their status letters.
+        fn committed(&self) -> String {
+            self.git(&["-c", "core.quotepath=false", "show", "--format=", "--name-status", "--no-renames", "HEAD"]).replace('\t', " ")
+        }
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(dir).args(args);
+        diff::configure_no_window(&mut cmd);
+        let out = cmd.output().expect("git should be on PATH for tests");
+        assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+    }
+
+    fn status(path: &str) -> String {
+        git_in(Path::new(path), &["status", "--porcelain"])
+    }
+
+    fn no_env() -> HashMap<String, String> {
+        HashMap::new()
+    }
+
+    #[cfg(unix)]
+    fn hook(git_dir: &Path, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let file = git_dir.join("hooks").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn commits_only_the_chosen_files() {
+        let repo = Repo::new("chosen");
+        for name in ["a.ts", "b.ts", "new.ts"] {
+            repo.write(name, "two\n");
+        }
+        repo.git(&["add", "b.ts"]);
+        let hash = commit_files(&repo.path, &["a.ts".into(), "new.ts".into()], "Add search", &no_env()).unwrap();
+        assert_eq!(status(&repo.path), "M  b.ts");
+        assert_eq!(repo.committed(), "M a.ts\nA new.ts");
+        assert_eq!(repo.git(&["log", "-1", "--format=%h %s"]), format!("{hash} Add search"));
+    }
+
+    #[test]
+    fn commits_deletions_and_files_with_special_names() {
+        let repo = Repo::new("names");
+        repo.git(&["rm", "gone.ts"]);
+        fs::remove_file(repo.dir.join("b.ts")).unwrap();
+        for name in ["[ab].ts", "-dash.ts", "with space é.ts", "staged.ts"] {
+            repo.write(name, "new\n");
+        }
+        repo.write("a.ts", "not chosen, but [ab].ts is a pattern for it\n");
+        repo.git(&["add", "staged.ts"]);
+        let files = ["gone.ts", "b.ts", "[ab].ts", "-dash.ts", "with space é.ts", "staged.ts"].map(String::from);
+        commit_files(&repo.path, &files, "- Many", &no_env()).unwrap();
+        assert_eq!(status(&repo.path), " M a.ts");
+        assert_eq!(repo.committed(), "A -dash.ts\nA [ab].ts\nD b.ts\nD gone.ts\nA staged.ts\nA with space é.ts");
+    }
+
+    #[test]
+    fn makes_the_first_commit() {
+        let repo = Repo::new("first");
+        repo.git(&["checkout", "--orphan", "fresh"]);
+        repo.git(&["rm", "-r", "--cached", "."]);
+        commit_files(&repo.path, &["a.ts".into()], "First", &no_env()).unwrap();
+        assert_eq!(status(&repo.path), "?? b.ts\n?? gone.ts");
+    }
+
+    #[test]
+    fn committing_no_files_does_not_commit_what_is_staged() {
+        let repo = Repo::new("none");
+        repo.write("b.ts", "two\n");
+        repo.git(&["add", "b.ts"]);
+        assert!(commit_files(&repo.path, &[], "Nothing", &no_env()).is_err());
+        assert_eq!(status(&repo.path), "M  b.ts");
+    }
+
+    #[test]
+    fn a_file_removed_from_git_but_kept_is_not_added_again() {
+        let repo = Repo::new("kept");
+        repo.git(&["rm", "--cached", "a.ts", "b.ts"]);
+        repo.write(".gitignore", "a.ts\n");
+        repo.write("a.ts", "secret\n");
+        let before = status(&repo.path);
+        for name in ["a.ts", "b.ts"] {
+            let err = commit_files(&repo.path, &[".gitignore".into(), name.into()], "Untrack", &no_env()).unwrap_err();
+            assert!(err.starts_with(&format!("{name} was removed from git")), "{err}");
+            assert_eq!(status(&repo.path), before);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_commit_gives_the_reason_and_leaves_the_index_as_it_was() {
+        let repo = Repo::new("hookfails");
+        hook(&repo.dir.join(".git"), "pre-commit", "echo 'lint: a.ts is wrong'; exit 1");
+        for name in ["a.ts", "b.ts", "new.ts", "staged.ts"] {
+            repo.write(name, "two\n");
+        }
+        repo.git(&["add", "b.ts", "staged.ts"]);
+        let before = status(&repo.path);
+        let files = ["a.ts", "new.ts", "staged.ts"].map(String::from);
+        assert_eq!(commit_files(&repo.path, &files, "Add", &no_env()).unwrap_err(), "lint: a.ts is wrong");
+        assert_eq!(status(&repo.path), before);
+        assert!(before.contains("?? new.ts") && before.contains("A  staged.ts"), "{before}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hooks_run_as_in_a_terminal() {
+        let repo = Repo::new("hookenv");
+        // Its own command from PATH, a pattern, and no input to wait for.
+        hook(&repo.dir.join(".git"), "pre-commit", "only-in-terminal && git diff --cached --name-only -- '*.ts' > seen; cat >> seen");
+        let bin = repo.dir.with_file_name("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::copy("/usr/bin/true", bin.join("only-in-terminal")).unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        repo.write("a.ts", "two\n");
+        commit_files(&repo.path, &["a.ts".into()], "Add", &HashMap::from([("PATH".into(), path)])).unwrap();
+        assert_eq!(fs::read_to_string(repo.dir.join("seen")).unwrap(), "a.ts\n");
+    }
+
+    #[test]
+    fn says_what_would_be_pushed_and_where() {
+        let repo = Repo::with_remote("target");
+        let target = || push_target(&repo.path).unwrap();
+        assert_eq!(target(), PushTarget { remote: "origin".into(), branch: "main".into(), sets_upstream: false, ahead: 0 });
+        repo.commit("c.ts");
+        assert_eq!(target().ahead, 1);
+
+        // Its upstream is main, but it must never be pushed there.
+        repo.git(&["checkout", "-b", "feat/search", "--track", "origin/main"]);
+        repo.commit("d.ts");
+        repo.commit("e.ts");
+        let wanted = PushTarget { remote: "origin".into(), branch: "feat/search".into(), sets_upstream: true, ahead: 2 };
+        assert_eq!(target(), wanted);
+        repo.git(&["branch", "--unset-upstream"]);
+        assert_eq!(target(), wanted);
+
+        repo.git(&["remote", "add", "fork", "../fork.git"]);
+        repo.git(&["config", "remote.pushDefault", "fork"]);
+        assert_eq!(target().remote, "fork");
+    }
+
+    #[test]
+    fn says_when_there_is_nowhere_to_push() {
+        let repo = Repo::new("nowhere");
+        assert_eq!(push_target(&repo.path).unwrap_err(), "no-remote");
+        repo.git(&["checkout", "--detach"]);
+        assert_eq!(push_target(&repo.path).unwrap_err(), "detached-head");
+        repo.git(&["checkout", "--orphan", "fresh"]);
+        repo.git(&["remote", "add", "elsewhere", "../elsewhere.git"]);
+        let target = push_target(&repo.path).unwrap();
+        assert_eq!((target.remote.as_str(), target.ahead), ("elsewhere", 0));
+    }
+
+    #[test]
+    fn pushes_only_the_branch_that_was_confirmed() {
+        let repo = Repo::with_remote("push");
+        let main = repo.git(&["rev-parse", "main"]);
+        repo.git(&["checkout", "-b", "feat/search", "--track", "origin/main"]);
+        repo.commit("c.ts");
+        repo.git(&["tag", "-a", "v1", "-m", "v1"]);
+        repo.git(&["config", "push.followTags", "true"]);
+        let target = push_target(&repo.path).unwrap();
+        push_branch(&repo.path, &target, &no_env()).unwrap();
+
+        let head = repo.git(&["rev-parse", "HEAD"]);
+        assert_eq!(
+            repo.remote_git(&["for-each-ref", "--format=%(refname) %(objectname)"]),
+            format!("refs/heads/feat/search {head}\nrefs/heads/main {main}")
+        );
+        assert_eq!(repo.git(&["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/feat/search");
+        assert_eq!(push_target(&repo.path).unwrap(), PushTarget { sets_upstream: false, ahead: 0, ..target.clone() });
+
+        repo.git(&["checkout", "-b", "other"]);
+        repo.commit("d.ts");
+        let err = push_branch(&repo.path, &target, &no_env()).unwrap_err();
+        assert_eq!(err, "feat/search is no longer checked out here, so nothing was pushed.");
+        assert_eq!(repo.remote_git(&["rev-parse", "feat/search"]), head);
+    }
+
+    #[test]
+    fn a_rejected_push_is_reported_and_never_forced() {
+        let repo = Repo::with_remote("rejected");
+        let before = repo.git(&["rev-parse", "HEAD"]);
+        repo.commit("theirs.ts");
+        repo.git(&["push", "origin", "main"]);
+        let theirs = repo.remote_git(&["rev-parse", "main"]);
+        repo.git(&["reset", "--hard", &before]);
+        repo.commit("ours.ts");
+
+        // Once with their commit known here, and once without.
+        for _ in 0..2 {
+            let target = push_target(&repo.path).unwrap();
+            assert_eq!(target.ahead, 1);
+            let err = push_branch(&repo.path, &target, &no_env()).unwrap_err();
+            assert_eq!(err, "push-rejected");
+            assert_eq!(repo.remote_git(&["rev-parse", "main"]), theirs);
+            repo.git(&["update-ref", "refs/remotes/origin/main", &before]);
+            repo.git(&["reflog", "expire", "--expire=now", "--all"]);
+            repo.git(&["gc", "--prune=now"]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_push_that_a_hook_refuses_gives_the_text_of_the_hook() {
+        let repo = Repo::with_remote("refused");
+        repo.commit("c.ts");
+        let target = push_target(&repo.path).unwrap();
+        let origin = repo.dir.with_file_name("origin.git");
+        hook(&origin, "update", "echo 'main is protected'; exit 1");
+        let err = push_branch(&repo.path, &target, &no_env()).unwrap_err();
+        assert!(err.contains("main is protected") && err.contains("[remote rejected]"), "{err}");
+
+        hook(&repo.dir.join(".git"), "pre-push", "echo 'tests failed'; exit 1");
+        let err = push_branch(&repo.path, &target, &no_env()).unwrap_err();
+        assert!(err.contains("tests failed"), "{err}");
+    }
+}

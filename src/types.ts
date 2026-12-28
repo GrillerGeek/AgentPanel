@@ -185,6 +185,31 @@ export interface DiffBase {
   commits: number;
 }
 
+/** Where pushing a worktree's branch would take it (mirrors Rust `PushTarget`). */
+export interface PushTarget {
+  remote: string;
+  /** the local branch, and the name it gets on the remote */
+  branch: string;
+  /** pushing also makes that the branch's upstream */
+  setsUpstream: boolean;
+  /** commits that aren't pushed yet, as far as is known here */
+  ahead: number;
+}
+
+/** A worktree's commit message, and its last commit or push from Review. */
+export interface Publish {
+  message: string;
+  /** uncommitted files that the user left out */
+  unticked: string[];
+  busy?: "commit" | "push";
+  /** why the last one failed */
+  error?: string;
+  /** what the last one did: the commit's short hash, or where it pushed */
+  done?: { committed: string } | { pushed: PushTarget };
+  /** how many succeeded, to refresh the review after each */
+  finished?: number;
+}
+
 /** The text a line had, and its neighbours in the new file, to find it again. */
 export interface CodeAnchor {
   /** the source text at the time of commenting, so a stale anchor still reads */

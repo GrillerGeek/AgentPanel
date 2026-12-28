@@ -10,6 +10,7 @@ mod remote_projects;
 mod remote_worktrees;
 mod model;
 mod pty;
+mod publish;
 mod scrollback;
 mod shells;
 mod store;
@@ -330,6 +331,9 @@ pub fn run() {
             commands::worktree_diff_base,
             commands::worktree_file_patch,
             commands::worktree_files,
+            commands::commit_files,
+            commands::push_target,
+            commands::push_branch,
             commands::open_in_editor,
             commands::updater_supported,
             watcher::set_watched_paths,

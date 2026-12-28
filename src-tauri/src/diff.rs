@@ -20,19 +20,19 @@ use crate::model::{DiffBase, DiffFile};
 /// The panel refreshes on every file-watcher event, so an unwrapped Command
 /// here would strobe the screen while an agent writes files.
 #[cfg(windows)]
-fn configure_no_window(cmd: &mut Command) {
+pub(crate) fn configure_no_window(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 #[cfg(not(windows))]
-fn configure_no_window(_cmd: &mut Command) {}
+pub(crate) fn configure_no_window(_cmd: &mut Command) {}
 
 /// Why a git command gave no output to use.
-struct GitError {
+pub(crate) struct GitError {
     /// git's exit code, or `None` if it didn't run or was killed.
-    code: Option<i32>,
-    message: String,
+    pub(crate) code: Option<i32>,
+    pub(crate) message: String,
 }
 
 impl From<GitError> for String {
@@ -91,13 +91,13 @@ fn checked(out: Output, args: &[&str]) -> Result<String, GitError> {
 }
 
 /// `git_output` for a command that must succeed, returning its stdout.
-fn run_git(repo: &str, args: &[&str]) -> Result<String, GitError> {
+pub(crate) fn run_git(repo: &str, args: &[&str]) -> Result<String, GitError> {
     checked(git_output(repo, args)?, args)
 }
 
 /// `run_git` for questions where "git said no" is an answer: trimmed stdout, or
 /// `None` on any failure.
-fn try_git(repo: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn try_git(repo: &str, args: &[&str]) -> Option<String> {
     run_git(repo, args).ok().map(|out| out.trim().to_string())
 }
 
@@ -113,7 +113,7 @@ fn is_work_tree(repo: &str) -> Result<bool, String> {
 }
 
 /// Whether the repository has a commit to compare with.
-fn has_commits(repo: &str) -> Result<bool, String> {
+pub(crate) fn has_commits(repo: &str) -> Result<bool, String> {
     match run_git(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
         Ok(_) => Ok(true),
         Err(e) if e.code == Some(1) => Ok(false),

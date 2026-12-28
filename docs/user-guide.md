@@ -293,7 +293,8 @@ The remote server chooses the shell and its environment. Your computer's Shell s
 PATH import, and terminal environment overrides are not forwarded. Install/configure your
 agent CLI and authenticate it on the remote machine before quick-launching it there.
 
-Remote Quick Open, local editor launch, and remote GitHub PR lookup are currently unavailable.
+Remote Quick Open, local editor launch, commit and push from **Review**, and remote GitHub PR lookup
+are currently unavailable.
 Use the remote terminal for file operations; use Git review for the supported diff workflow.
 
 ## Comment on changes
@@ -380,6 +381,34 @@ message, and an open comment is not interrupted.
 
 Removing a worktree or its repository deletes its comments and drafts. The question says how many.
 It also forgets which files were viewed.
+
+## Commit and push
+
+For a local git worktree, the end of **Review** lists the uncommitted files, all ticked. To commit:
+
+1. Untick the files to leave out. Only ticked files are committed, each as it is on disk; what is
+   staged of other files stays staged. If you haven't ticked **Viewed** for some of them, or they
+   changed since, **Review** says how many, but you can still commit.
+2. Type a message and click **Commit**. If git or a hook stops the commit, its text is shown and
+   your message stays. The message and ticks are also kept when you close **Review** or go to
+   another worktree, until AgentPanel quits.
+
+**Push** appears when the branch has commits that its remote doesn't have, as far as is known on
+this computer. It always asks first, and names the branch and the remote, such as **Push feat/search
+to origin?** If that is the default branch, the question says that the push goes straight to it. The
+branch is pushed under its own name, even if it was started from another one such as origin/main,
+and no other branches or tags are pushed. The remote is the one git is set to push the branch to, or
+else origin. Afterwards there is a button for the branch's open pull request, if the `gh` CLI finds
+one, or a reminder to open one.
+
+AgentPanel never forces a push. If the remote has newer commits, ask the agent to bring them in, then
+push again. If there is no remote, or no branch is checked out, **Review** says so instead.
+
+Hooks run with the same environment variables and PATH as a new local terminal. Nothing can ask for
+a password here: if git needs one, push from a terminal once, or set up a credential helper or SSH
+agent. A file that was removed from git but is still in the folder, and is listed as deleted, can't be
+committed here. Untick it, or commit it in a terminal. During a merge, git refuses to commit only some
+files, so finish the merge in a terminal. AgentPanel doesn't merge branches.
 
 ## Review remote Git changes
 

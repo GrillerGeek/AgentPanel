@@ -19,6 +19,7 @@ import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
+import { parseInjectedEnv, resolveSpawnEnv } from "./lib/spawnEnv";
 import type { HerdrRuntime } from "./types";
 import { openTerminal, startInitialCommand, type TerminalConnection } from "./lib/terminalRuntime";
 import { schemeBySlug, xtermThemeFor } from "./themes/apply";
@@ -36,34 +37,6 @@ function decodeBase64(b64: string): Uint8Array {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
-}
-
-/** Parse newline-separated KEY=VALUE pairs into an env map. */
-function parseInjectedEnv(raw: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
-    if (!key) continue;
-    out[key] = trimmed.slice(eq + 1);
-  }
-  return out;
-}
-
-async function resolveSpawnEnv(shell: string, terminalEnv: string, syncLoginPath: boolean) {
-  const env = parseInjectedEnv(terminalEnv);
-  if (syncLoginPath && !("PATH" in env)) {
-    try {
-      const path = await invoke<string>("detect_login_path", { shell: shell || null });
-      if (path.trim()) env.PATH = path.trim();
-    } catch {
-      // Non-macOS or login-shell detection failed: keep explicit user env only.
-    }
-  }
-  return Object.keys(env).length ? env : null;
 }
 
 function shouldShowMacPathOnboardingHint(

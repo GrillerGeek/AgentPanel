@@ -91,6 +91,19 @@ pub struct DiffBase {
     pub commits: usize,
 }
 
+/// Where pushing a worktree's branch would take it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushTarget {
+    pub remote: String,
+    /// The local branch, and the name it gets on the remote.
+    pub branch: String,
+    /// Pushing also makes that the branch's upstream.
+    pub sets_upstream: bool,
+    /// Commits that aren't pushed yet, as far as is known here.
+    pub ahead: usize,
+}
+
 #[cfg(test)]
 mod default_branch_tests {
     use super::*;

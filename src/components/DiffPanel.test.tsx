@@ -12,6 +12,8 @@ import { listen } from "@tauri-apps/api/event";
 import type { DiffBase, DiffFile, RemoteTarget } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+// Its own tests cover it in the panel too.
+vi.mock("./CommitBox", () => ({ CommitBox: () => null }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 
 afterEach(cleanup);

@@ -6,6 +6,7 @@ import { isUnsent } from "../lib/reviewProgress";
 import { useViewedFiles } from "../lib/useViewedFiles";
 import type { DiffBase, DiffComment, DiffFile } from "../types";
 import { Button } from "./Button";
+import { CommitBox } from "./CommitBox";
 import { DetachedComments } from "./DetachedComments";
 import { DiffView } from "./DiffView";
 import { SendReview } from "./SendReview";
@@ -73,6 +74,8 @@ export function DiffPanel() {
   const requestConfirm = useStore((s) => s.requestConfirm);
   const wrap = useStore((s) => s.settings.wrapDiff);
   const updateSettings = useStore((s) => s.updateSettings);
+  /** counts the commits and pushes from the box below the list */
+  const published = useStore((s) => (activeWorktreeId ? s.publish[activeWorktreeId]?.finished : undefined));
   /** null until the list has been read */
   const [files, setFiles] = useState<DiffFile[] | null>(null);
   const [base, setBase] = useState<DiffBase | null>(null);
@@ -122,7 +125,7 @@ export function DiffPanel() {
   useEffect(() => {
     if (!diffOpen) return;
     void refresh();
-  }, [diffOpen, refresh]);
+  }, [diffOpen, refresh, published]);
 
   // Reuse the existing worktree file watcher (spec R7) rather than polling.
   useEffect(() => {
@@ -273,6 +276,17 @@ export function DiffPanel() {
       )}
 
       {files && <DetachedComments key={activeWorktreeId} worktreeId={activeWorktreeId} comments={comments} files={files} />}
+      {/* Without a comparison this is a plain folder, or remote. */}
+      {files && base && worktreePath && !remoteRepoId && (
+        <CommitBox
+          key={`commit ${activeWorktreeId}`}
+          worktreeId={activeWorktreeId}
+          path={worktreePath}
+          files={files}
+          stateOf={viewed.stateOf}
+          base={base}
+        />
+      )}
     </aside>
   );
 }
