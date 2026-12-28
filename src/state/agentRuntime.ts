@@ -68,8 +68,8 @@ export function isAgentPane(paneId: string): boolean {
   return runtime.get(paneId)?.agent ?? false;
 }
 
-/** The configured command that started the pane's agent. Undefined when nobody saw
- *  it start. */
+/** The command that starts the pane's agent again: a configured one, or just the
+ *  program's name (see `commandToRemember`). Undefined when nobody saw it start. */
 export function agentCommand(paneId: string): string | undefined {
   return runtime.get(paneId)?.command;
 }
@@ -151,8 +151,34 @@ const PASTE = /\x1b\[200~([\s\S]*?)\x1b\[201~/g;
 const ESCAPES =
   /\x1b\[M[\s\S]{3}|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]P][\s\S]*?(?:\x07|\x1b\\)|\x1bO[\s\S]|\x1b[\s\S]?/g;
 
-/** The first word of a command line, without its folder. */
-export const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/).pop() ?? "";
+// The program, which can be quoted (after "&" in PowerShell), and what follows it.
+const COMMAND = /^\s*(?:&\s*)?(?:"([^"]*)"|'([^']*)'|(\S*))(.*)/;
+
+/** The program a command line starts, without its folder or Windows ending. */
+export function programName(line: string): string {
+  const [, double, single, bare] = COMMAND.exec(line) ?? [];
+  const path = double ?? single ?? bare ?? "";
+  return path.split(/[\\/]/).pop()!.replace(/\.(exe|cmd|ps1)$/i, "");
+}
+
+const programArgs = (line: string) => COMMAND.exec(line)?.[4].match(/\S+/g) ?? [];
+
+/**
+ * The command to start an agent again that was started by typing `line`, or
+ * undefined if that starts none. Prefers the configured command that was typed, then
+ * the one with the fewest arguments. Never adds an argument that wasn't typed: if
+ * every configured command has one, it is just the program's name.
+ */
+function commandToRemember(line: string, agentCommands: string[]): string | undefined {
+  const name = programName(line);
+  const sameProgram = agentCommands.filter((c) => name && programName(c) === name);
+  if (sameProgram.length === 0) return undefined;
+  const typed = programArgs(line);
+  const [plainest] = sameProgram
+    .filter((c) => programArgs(c).every((arg, i) => arg === typed[i]))
+    .sort((a, b) => programArgs(a).length - programArgs(b).length);
+  return sameProgram.find((c) => c.trim() === line.trim()) ?? plainest ?? name;
+}
 
 // All that is typed to answer a question: a number or a word. After a digit that
 // answered at once, more text is a prompt.
@@ -163,9 +189,9 @@ const ANSWER = /^\s*(\d*|[^\s\d]\S*)\s*$/;
  * to record when something is sent to a running one. `data` is what xterm sends,
  * which includes its own replies to the program; those are ignored.
  *
- * Any key at an agent's question deals with it, and drops the output so far, so
- * that the question is not found again; if it is still open, the agent draws it
- * again. Except for Escape and Ctrl+C that is an answer, which counts as sending
+ * Any key at a question deals with it, and drops the output so far, so that the
+ * question is not found again; if it is still open, the program draws it again. For
+ * an agent, except for Escape and Ctrl+C that is an answer, which counts as sending
  * something, but not before the first prompt: what follows a question at startup is
  * no work.
  *
@@ -195,12 +221,14 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
     .replace(ESCAPES, "");
   let line = r.line ?? "";
   const cancel = data === "\x1b" || typed.includes("\x03");
-  if (r.agent && (cancel || /[^\x00-\x0c\x0e-\x1f\x7f]/.test(typed)) && questionOnScreen(r.tail)) {
+  if ((cancel || /[^\x00-\x0c\x0e-\x1f\x7f]/.test(typed)) && questionOnScreen(r.tail)) {
     r.tail = "";
-    r.sentAt = now;
-    r.answering = !cancel;
-    if (r.answering && r.submittedAt !== undefined) r.submittedAt = now;
-    line = "";
+    if (r.agent) {
+      r.sentAt = now;
+      r.answering = !cancel;
+      if (r.answering && r.submittedAt !== undefined) r.submittedAt = now;
+      line = "";
+    }
   }
   for (const ch of typed) {
     if (ch === "\r") {
@@ -209,9 +237,9 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
         if (!answer || r.submittedAt !== undefined) r.submittedAt = now;
         r.sentAt = now;
         r.answering = false;
+        r.doneCounted = false;
       } else {
-        const name = programName(line);
-        const command = name && agentCommands.find((c) => programName(c) === name);
+        const command = commandToRemember(line, agentCommands);
         if (command) markAgentPane(paneId, command);
       }
       line = "";
@@ -260,9 +288,11 @@ function forgetAgent(r: PaneRuntime): void {
   r.command = undefined;
   r.reportedName = undefined;
   r.submittedAt = undefined;
+  r.answering = undefined;
   r.line = undefined;
   r.reports = undefined;
   r.reported = undefined;
+  r.doneCounted = undefined;
 }
 
 /**
@@ -279,15 +309,16 @@ export function noteProgramReport(paneId: string, { state, app }: ProgramReport)
     forgetAgent(r);
     return;
   }
-  const done = state === "done";
-  // Sending "done" again is not another finish, and going idle does not undo one.
-  const again = r.reported?.done;
-  r.reported = { state: reportedState(state), done };
+  r.reported = reportedState(state);
   r.reports = true;
   r.agent = true;
   if (app) r.reportedName = app;
-  if (done && !again) r.reportedDone = finishNow(paneId);
-  else if (!done && state !== "idle") r.reportedDone = undefined;
+  if (state === "working" || state === "blocked") r.doneCounted = false;
+  if (state === "done") {
+    // Sending "done" again is not another finish, and going idle does not undo one.
+    if (!r.doneCounted) r.reportedDone = finishNow(paneId);
+    r.doneCounted = true;
+  } else if (state !== "idle") r.reportedDone = undefined;
 }
 
 /** The finish that the pane's agent has reported since this was last asked. */

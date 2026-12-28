@@ -8,11 +8,20 @@ import {
 import { trackFinish, type FinishTrack } from "./finishTracker";
 import { useStore, worktreeLabels } from "./store";
 
+/** A question that was gone for no longer than this is the same one, drawn again. */
+const REDRAW_MS = 5000;
+/** Any output can fake a report, so a pane says no more often than this that it waits. */
+const WAITING_ALERT_GAP_MS = 10_000;
+
 /** What is followed per pane from tick to tick. */
 interface Watch {
   finish?: FinishTrack;
-  /** When something was last sent before the newest question. */
-  question?: { sentAt?: number };
+  /** The newest question: when it was last there, and when something was last sent before that. */
+  question?: { sentAt?: number; seenAt: number };
+  /** The user neither saw the newest question nor was told about it. */
+  untold?: boolean;
+  /** When the user was last told about a question. */
+  toldAt?: number;
 }
 const watches = new Map<string, Watch>();
 
@@ -52,17 +61,26 @@ function justFinished(paneId: string, watch: Watch, state: AgentState, now: numb
   return finished ? { name: agentName(paneId), seen: outputSeen(paneId) } : undefined;
 }
 
-/** Whether a question that just appeared is the last one, drawn again. Only an
- *  agent that reports its status can ask a new one with nothing sent in between. */
-function sameQuestion(paneId: string, watch: Watch, now: number): boolean {
-  if (stateIsReported(paneId, now)) return false;
+/** Whether to tell the user now that the pane waits. Each question is told once. One
+ *  that comes too soon after the last is told later, if the pane waits then. */
+function tellWaiting(
+  paneId: string, watch: Watch, { appeared, inView, now }: { appeared: boolean; inView: boolean; now: number },
+): boolean {
   const last = watch.question;
-  watch.question = { sentAt: sentAt(paneId) };
-  return last !== undefined && last.sentAt === watch.question.sentAt;
+  watch.question = { sentAt: sentAt(paneId), seenAt: now };
+  // Without reports, a question can be the last one drawn again.
+  const isNew = stateIsReported(paneId, now)
+    ? appeared
+    : !last || last.sentAt !== watch.question.sentAt || now - last.seenAt > REDRAW_MS;
+  watch.untold = !inView && (isNew || watch.untold);
+  if (!watch.untold || now - (watch.toldAt ?? -Infinity) < WAITING_ALERT_GAP_MS) return false;
+  watch.untold = false;
+  watch.toldAt = now;
+  return true;
 }
 
 const VERBS: Record<AgentAlert["kind"], string> = {
-  awaiting: "needs your input", finished: "finished", exited: "exited",
+  awaiting: "needs your input", finished: "finished", failed: "reported an error", exited: "exited",
 };
 
 /**
@@ -81,7 +99,7 @@ export function tickAgents(now: number, windowFocused: boolean): void {
 
   for (const paneId of watches.keys()) if (!(paneId in next)) watches.delete(paneId);
   const finished = new Map<string, Finish>();
-  // The states before, but with nothing new to say about some of the panes.
+  // The states before, changed where that alone does not tell what is news.
   const known = { ...prev };
   const unseen = { ...st.unseenFinished };
   for (const [paneId, state] of Object.entries(next)) {
@@ -89,11 +107,17 @@ export function tickAgents(now: number, windowFocused: boolean): void {
     watches.set(paneId, watch);
     const finish = justFinished(paneId, watch, state, now);
     if (finish && !finish.seen) finished.set(paneId, finish);
-    if (state === "awaiting" && prev[paneId] !== state && sameQuestion(paneId, watch, now)) known[paneId] = state;
+    if (state === "awaiting") {
+      const inView = windowFocused && activePanes.has(paneId);
+      if (tellWaiting(paneId, watch, { appeared: prev[paneId] !== state, inView, now })) delete known[paneId];
+      else known[paneId] = state;
+    }
     const exit = state === "exited" ? exitedAgent(paneId) : undefined;
     if (state === "exited" && !exit) known[paneId] = state;
     if (exit && !exit.seen && prev[paneId] !== state && tabByPane.has(paneId)) unseen[paneId] = true;
-    if (state === "running" || state === "awaiting") delete unseen[paneId];
+    // Without reports, a short burst of output is no work.
+    const works = state === "running" && (reportsStatus(paneId) || watch.finish?.worked);
+    if (works || state === "awaiting") delete unseen[paneId];
   }
   for (const paneId of finished.keys()) if (tabByPane.has(paneId)) unseen[paneId] = true;
   if (windowFocused) for (const paneId of activePanes) delete unseen[paneId];

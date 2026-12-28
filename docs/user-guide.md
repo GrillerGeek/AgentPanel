@@ -42,10 +42,11 @@ is not a running process or an agent conversation resumed in place.
 If an agent was running in a Local PTY terminal when you closed the app, a bar below that
 terminal says so, such as **claude stopped when AgentPanel closed**. **Start claude again** runs
 the same agent command from Settings in that terminal's shell, as a new conversation unless the
-command itself resumes one. The close button, or typing in the terminal, dismisses the bar. Until
-you do either, it comes back the next time you open AgentPanel. An agent that does not report its
-status and that you quit before closing the app can still be offered, and one that AgentPanel did
-not see start is not.
+command itself resumes one. If you typed the agent's name yourself, the button runs the matching
+command from Settings, but never with options you did not type. Point at the button to see the whole
+command. The close button, or typing in the terminal, dismisses the bar. Until you do either, it
+comes back the next time you open AgentPanel. An agent that does not report its status and that you
+quit before closing the app can still be offered, and one that AgentPanel did not see start is not.
 
 If saved text cannot be restored, the pane shows an error and **Retry**. Its saved archive
 stays untouched, and the shell does not start. Resolve the reported problem and retry, or
@@ -78,11 +79,12 @@ exited while you were not looking. Click it, or press **Ctrl+Shift+A** (**Cmd+Sh
 go to the next tab that needs you. Repeat to visit each in turn. Seeing a finish or an exit takes it
 off the count; an agent that waits or failed stays on it until that changes.
 
-AgentPanel also shows an alert when an agent finishes, needs your input or exits, unless you are
-looking at its tab in a window that has focus. Nor do you get one for a finish you just watched
-before leaving. Each alert names the agent and where it runs, and
-also comes from your system if you allow that. Click the one in AgentPanel to go to the terminal.
-**Agent notifications** in Settings turns alerts off; **Finished** still shows.
+AgentPanel also shows an alert when an agent finishes, needs your input, reports an error or exits,
+unless you are looking at its tab in a window that has focus. Nor do you get one for a finish you
+just watched before leaving. An agent that needs your input again within 10 seconds of such an alert
+gets the next one when they are over, if it still waits. Each alert names the agent and where it
+runs, and also comes from your system if you allow that. Click the one in AgentPanel to go to the
+terminal. **Agent notifications** in Settings turns alerts off; **Finished** still shows.
 
 Some agents, such as Claude Code, tell the terminal what they are doing. In a Local PTY terminal
 AgentPanel shows what they report, however you started them, until they quit. If an agent reports
@@ -90,25 +92,28 @@ that it is working but prints nothing for a minute, AgentPanel stops relying on 
 
 For other agents AgentPanel goes by what they print. One counts as finished when, after you
 pressed Enter or answered a question, it has printed for about 2 seconds without a break and
-then stays silent for about 4, so a long silent step can look finished, and an answer shorter
-than that can be missed. It knows one is there when you start it with its button or type one of
-the agent commands from Settings, but not when you use shell history, Tab completion or an
-alias. If you quit such an agent but keep its shell open, the terminal still counts as an
-agent's until the shell ends. The same is true of any agent that is killed instead of quitting;
-one killed while it waits for you keeps showing **Needs your input**. Other programs, such as a
-build, show **Idle** even while they print.
+then stays silent for about 5 to 6. A long silent step can therefore look finished; if the agent
+then works on, it counts as finished once more at the end. An answer shorter than 2 seconds can be
+missed. AgentPanel knows an agent is there when you start it with its button or type one of the
+agent commands from Settings, but not when you use shell history, Tab completion or an alias. If you
+quit such an agent but keep its shell open, the terminal still counts as an agent's until the shell
+ends. The same is true of any agent that is killed instead of quitting; one killed while it waits
+for you keeps showing **Needs your input**. Other programs, such as a build, show **Idle** even
+while they print.
 
 **Repositories** lists each repository with its worktrees, its own folder first and the rest by
 name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
 upstream, ● counts changed files, and # is the pull request, colored by its checks.
-**Unavailable** means Git's status could not be read; point at it for the reason. A narrow sidebar hides ↑ and ↓ first. Point at a row to see
-its full name and those counts, or drag the sidebar's edge to widen it.
+**Unavailable** means Git's status could not be read; point at it for the reason. A narrow sidebar
+hides ↑ and ↓ first. Point at a row to see its full name and those counts, or drag the sidebar's
+edge to widen it.
 
-Type in **Filter repositories** to find a repository or branch by name. **Needs attention** shows only
-worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks
+Type in **Filter repositories** to find a repository or branch by name. **Needs attention** shows
+only worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks
 fail. **Uncommitted** shows only those with changed files. With both on, a worktree that matches
 either is shown. Collapsed repositories are searched too. If some worktrees could not be checked, or
-not yet, an empty list says so.
+not yet, an empty list says so. It can't tell when pull request checks could not be read, because
+`gh` is missing or failed, nor does it say that those of remote repositories are not looked up.
 
 Point at a row, or move to it with Tab, to show the button at its end. It closes or detaches a
 session, removes a repository from AgentPanel, or removes a worktree; point at the button to see

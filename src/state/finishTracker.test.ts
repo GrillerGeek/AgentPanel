@@ -43,12 +43,17 @@ it("waits through a short pause in the work", () =>
   expect(play([[1000, "running"], [4000, "running"], [5000, "idle"], [8000, "idle"], [8500, "running"], [9000, "idle"], [12999, "idle"], [13000, "idle"]], 900))
     .toEqual([13000]));
 
-it("needs a newer Enter for another finish", () => {
+it("finishes once more after work without an Enter, and then needs one", () => {
+  const run = (from: number, sent?: number): [number, AgentState, number?][] =>
+    [[from, "running", sent], [from + 3000, "running"], [from + 4000, "idle"], [from + 8000, "idle"]];
+  expect(play([...run(1000), ...run(20000), ...run(40000)], 900)).toEqual([9000, 28000]);
+  expect(play([...run(1000), ...run(20000), ...run(40000, 39900)], 900)).toEqual([9000, 28000, 48000]);
+});
+
+it("does not finish once more by a repaint, nor by work after a question that got no answer", () => {
   const first: [number, AgentState][] = [[1000, "running"], [4000, "running"], [5000, "idle"], [9000, "idle"]];
-  const later: [number, AgentState, number?][] = [[20000, "running"], [24000, "running"], [25000, "idle"], [29000, "idle"]];
-  expect(play([...first, ...later], 900)).toEqual([9000]);
-  later[0][2] = 19900;
-  expect(play([...first, ...later], 900)).toEqual([9000, 29000]);
+  expect(play([...first, [20000, "running"], [21000, "idle"], [25000, "idle"]], 900)).toEqual([9000]);
+  expect(play([...first, [20000, "awaiting"], [21000, "running"], [24000, "running"], [25000, "idle"], [29000, "idle"]], 900)).toEqual([9000]);
 });
 
 it("finishes after an answered question, but not when nothing follows it", () => {

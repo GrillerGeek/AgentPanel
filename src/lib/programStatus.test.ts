@@ -15,13 +15,18 @@ describe("parseProgramReport", () => {
     expect(parseProgramReport("state=idle:later=1:state=working")).toEqual({ state: "working" });
   });
 
+  it.each([
+    ["without =", "state=working:oops"], ["that is empty", "state=working:"], ["with another kind of key", "Later-1=x:state=working"],
+    ["with an unreadable value", "state=working:later=a b\x9b"],
+  ])("skips an unknown pair %s", (_, data) => expect(parseProgramReport(data)).toEqual({ state: "working" }));
+
   it("cleans and shortens the app's name", () => {
     expect(parseProgramReport("state=idle:app=../a+b_c=1,2")).toEqual({ state: "idle", app: "..ab_c12" });
     expect(parseProgramReport(`state=idle:app=${"x".repeat(60)}`)?.app).toBe("x".repeat(40));
     expect(parseProgramReport("state=idle:app=+/+")).toEqual({ state: "idle" });
   });
 
-  it.each(["state=working:id=t1", "id=build/test:state=done", "state=clear:id=t1", "state=working:id="])(
+  it.each(["state=working:id=t1", "id=build/test:state=done", "state=clear:id=t1", "state=working:id=", "state=working:id", "state=working:ID=t1", "state=working: id =t1"])(
     "ignores a report about one tool call: %s", (data) => expect(parseProgramReport(data)).toBeNull());
 
   it.each([
@@ -31,8 +36,8 @@ describe("parseProgramReport", () => {
     ["an unknown state", "state=sleeping"],
     ["a state in capitals", "state=WORKING"],
     ["the name of an object member", "state=constructor"],
-    ["a pair without =", "state=working:oops"],
-    ["an empty pair", "state=working:"],
+    ["a known key without =", "state=working:app"],
+    ["a malformed state before a good one", "state=a b:state=working"],
     ["a space", "state=working:app=a b"],
     ["an unreadable id", "state=working:id=a b"],
     ["a control character", "state=working:msg=a\x9b"],

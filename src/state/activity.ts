@@ -71,7 +71,7 @@ export interface Finish {
 export interface PaneRuntime {
   /** An agent was started here (see `markAgentPane`). */
   agent: boolean;
-  /** The configured command that started the agent. */
+  /** The command that starts the agent again. */
   command?: string;
   /** What the agent calls itself in its reports. */
   reportedName?: string;
@@ -99,7 +99,9 @@ export interface PaneRuntime {
   /** The agent has reported its status. Outlasts a `reported` that went stale. */
   reports?: boolean;
   /** What the program in a local pane last said about itself. */
-  reported?: { state: AgentState; done: boolean };
+  reported?: AgentState;
+  /** It reported being done, and there was no work, question or Enter since. */
+  doneCounted?: boolean;
   /** It reported being done, and nobody has asked yet (see `takeReportedDone`). */
   reportedDone?: Finish;
   lastOutputAt: number;
@@ -113,7 +115,7 @@ export interface PaneRuntime {
 }
 
 export function reportIsStale(r: PaneRuntime, now: number): boolean {
-  return r.reported?.state === "running" && now - r.lastOutputAt >= REPORT_STALE_MS;
+  return r.reported === "running" && now - r.lastOutputAt >= REPORT_STALE_MS;
 }
 
 /** Whether the recent text holds a question. Agent permission prompts are multi-line
@@ -128,7 +130,7 @@ export function questionOnScreen(tail: string): boolean {
 export function detectAgentState(r: PaneRuntime, now: number): AgentState {
   if (r.exited) return "exited";
   if (r.externalState) return r.externalState;
-  if (r.reported && !reportIsStale(r, now)) return r.reported.state;
+  if (r.reported && !reportIsStale(r, now)) return r.reported;
   const quietMs = now - r.lastOutputAt;
   const promptDetected = questionOnScreen(r.tail);
   // A detected prompt that has briefly settled = awaiting (even if still < the

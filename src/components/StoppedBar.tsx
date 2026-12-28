@@ -26,7 +26,9 @@ export function StoppedBar({ paneId, connected, historyRestored, onDismiss }: {
       <span className="stopped-bar-text" role="status">
         {name} stopped when AgentPanel closed.{historyRestored && " The text above is history."}
       </span>
-      <Button disabled={!connected} onClick={() => restartAgent(paneId)}>Start {name} again</Button>
+      <Button disabled={!connected} title={`Runs ${pane.lastAgentCommand}`} onClick={() => restartAgent(paneId)}>
+        Start {name} again
+      </Button>
       <Button
         variant="quiet"
         className="stopped-bar-close"

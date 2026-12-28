@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentCommand, agentName, echoOf, exitedAgent, forgetPane, isAgentPane, isPaneBusy, isUntouched, markAgentPane, noteCommandRun, noteExit,
   noteHerdrState, noteInput, noteOutput, noteProgramReport, noteReconnect, noteRuntimeState, noteShellConnected, snapshotStates, submittedAt,
-  takeReportedDone,
+  programName, takeReportedDone,
 } from "./agentRuntime";
 
 const NOW = 100_000;
@@ -125,8 +125,32 @@ describe("noteInput", () => {
   });
 
   it("matches the first word of a configured command, or its file name", () => {
-    noteInput("p1", "claude\r", ["", "/opt/bin/claude --verbose"], NOW);
-    expect(agentCommand("p1")).toBe("/opt/bin/claude --verbose");
+    noteInput("p1", "claude\r", ["", "/opt/bin/claude"], NOW);
+    expect(agentCommand("p1")).toBe("/opt/bin/claude");
+  });
+
+  it.each([
+    ["the one that was typed", "claude --yolo", ["claude", "claude --yolo"], "claude --yolo"],
+    ["the plainest one", "claude", ["claude --yolo", "/opt/bin/claude"], "/opt/bin/claude"],
+    ["the plainest one, whatever else was typed", "claude --resume", ["claude --yolo", "claude"], "claude"],
+    ["one whose options were typed", "claude --yolo -c", ["claude --yolo"], "claude --yolo"],
+    ["only the name when no option was typed", "claude", ["/opt/bin/claude --yolo"], "claude"],
+    ["only the name when other options were typed", "claude --resume", ["claude --yolo"], "claude"],
+    ["only the name when a prompt mentions the option", 'claude "is --yolo safe"', ["claude --yolo"], "claude"],
+  ])("remembers %s", (_, line, configured, command) => {
+    noteInput("p1", line + "\r", configured, NOW);
+    expect(agentCommand("p1")).toBe(command);
+  });
+
+  it("clears an answered question in a plain shell, and still reads the line", () => {
+    type("p1", "cla");
+    noteOutput("p1", "Continue? (y/n)");
+    expect(isPaneBusy("p1", NOW + 5000)).toBe(true);
+    type("p1", "ude");
+    noteOutput("p1", "ude");
+    expect(isPaneBusy("p1", NOW + 5000)).toBe(false);
+    type("p1", "\r");
+    expect(isAgentPane("p1")).toBe(true);
   });
 
   it.each([
@@ -210,6 +234,13 @@ describe("noteInput", () => {
     expect(agentCommand("p1")).toBe("claude");
   });
 });
+
+it.each([
+  ["claude --resume", "claude"], ["/opt/bin/claude", "claude"], ["C:\\bin\\claude.exe -c", "claude"],
+  ['"C:\\Program Files\\Claude\\claude.EXE" -c', "claude"], ["'/opt/my tools/claude' -c", "claude"],
+  ['& "C:\\Program Files\\Claude\\claude.ps1"', "claude"], ["claude.Cmd", "claude"],
+  ["claude.exe.sh", "claude.exe.sh"], ["Claude", "Claude"], ['"unclosed path/claude', '"unclosed'], ["", ""],
+])("programName of %j is %j", (line, name) => expect(programName(line)).toBe(name));
 
 describe("isUntouched", () => {
   it("is false until the shell is connected, and for an unknown pane", () => {
@@ -397,6 +428,30 @@ describe("noteProgramReport", () => {
     expect(takeReportedDone("p1")).toBeDefined();
     noteProgramReport("p1", { state: "done" }); // the same finish, sent again
     expect(takeReportedDone("p1")).toBeUndefined();
+  });
+
+  it("does not count done after idle as another finish, unless something was sent or asked in between", () => {
+    const reports = (...states: ("done" | "idle" | "blocked")[]) => {
+      for (const state of states) noteProgramReport("p1", { state });
+      return !!takeReportedDone("p1");
+    };
+    expect(reports("done")).toBe(true);
+    expect(reports("idle", "done")).toBe(false);
+    type("p1", "go\r");
+    expect(reports("idle", "done")).toBe(true);
+    expect(reports("blocked", "done")).toBe(true);
+    noteProgramReport("p1", { state: "clear" });
+    expect(reports("done")).toBe(true);
+  });
+
+  it("forgets on clear that a question was being answered", () => {
+    markAgentPane("p1", "claude");
+    noteOutput("p1", "❯ 1. Yes");
+    type("p1", "1");
+    noteProgramReport("p1", { state: "clear" });
+    markAgentPane("p1", "claude");
+    type("p1", "go\r");
+    expect(submittedAt("p1")).toBe(NOW);
   });
 
   it.each(["working", "blocked", "error"] as const)("drops an unread finish on %s", (state) => {

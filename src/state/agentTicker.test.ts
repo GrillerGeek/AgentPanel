@@ -127,9 +127,58 @@ describe("an agent that reports its status", () => {
   it("asks again each time it reports a new question", () => {
     for (const state of ["blocked", "working", "blocked"] as const) {
       noteProgramReport("p1", { state, app: "claude" });
-      pass(2);
+      pass(10);
     }
     expect(alerts()).toEqual(Array(2).fill("claude needs your input in shop-api / main"));
+  });
+
+  it("alerts about waiting at most once in 10 seconds, however often its reports change", () => {
+    let blocked = false;
+    for (let i = 0; i < 30; i++) {
+      blocked = !blocked;
+      noteProgramReport("p1", { state: blocked ? "blocked" : "working", app: "claude" });
+      pass(1);
+    }
+    expect(alerts()).toEqual(Array(3).fill("claude needs your input in shop-api / main"));
+  });
+
+  it("alerts later for a question that comes too soon, unless it was dealt with or seen", () => {
+    const report = (state: "blocked" | "working") => noteProgramReport("p1", { state, app: "claude" });
+    const askTwice = () => { report("blocked"); pass(2); report("working"); pass(2); report("blocked"); pass(4); };
+    askTwice();
+    expect(alerts()).toHaveLength(1);
+    pass(4);
+    expect(alerts()).toHaveLength(2);
+    report("working");
+    pass(12);
+    askTwice();
+    report("working");
+    pass(12);
+    expect(alerts()).toHaveLength(3);
+    askTwice();
+    s().setActiveTab("t1");
+    pass(1);
+    s().setActiveTab("t3");
+    pass(12);
+    expect(alerts()).toHaveLength(4);
+  });
+
+  it("alerts once when it reports an error, until it fails again", () => {
+    const failed = "claude reported an error in shop-api / main";
+    noteProgramReport("p1", { state: "error", app: "claude" });
+    pass(5);
+    expect(alerts()).toEqual([failed]);
+    noteProgramReport("p1", { state: "working" });
+    pass(2);
+    noteProgramReport("p1", { state: "error" });
+    pass(2);
+    expect(alerts()).toEqual([failed, failed]);
+    s().setActiveTab("t1");
+    noteProgramReport("p1", { state: "working" });
+    pass(2);
+    noteProgramReport("p1", { state: "error" });
+    pass(2);
+    expect(alerts()).toHaveLength(2);
   });
 });
 
@@ -143,6 +192,35 @@ describe("an agent that does not report", () => {
     expect(alerts()).toHaveLength(1);
     turn("p1");
     expect(alerts()).toHaveLength(2);
+  });
+
+  it("finishes once more when it works again after a silent step", () => {
+    const finished = "claude finished in shop-api / main";
+    type("p1", "\r");
+    pass(3, prints("p1"));
+    pass(10);
+    expect(alerts()).toEqual([finished]);
+    expect(unseen()).toEqual(["p1"]);
+    pass(4, prints("p1"));
+    expect(unseen()).toEqual([]);
+    pass(1, prints("p1"));
+    pass(6);
+    expect(alerts()).toEqual([finished, finished]);
+    expect(unseen()).toEqual(["p1"]);
+  });
+
+  it("stays finished while it only repaints, gets focus or echoes typing", () => {
+    turn("p1");
+    for (const input of [undefined, "\x1b[I", "x"]) {
+      if (input) type("p1", input);
+      noteOutput("p1", "x");
+      pass(8);
+      expect(unseen()).toEqual(["p1"]);
+    }
+    pass(5, { during: () => { type("p1", "x"); noteOutput("p1", "x"); } });
+    pass(8);
+    expect(unseen()).toEqual(["p1"]);
+    expect(alerts()).toHaveLength(1);
   });
 
   it("is not finished by a long prompt that was not sent", () => {
@@ -203,7 +281,7 @@ describe("an agent that does not report", () => {
     noteOutput("p1", "Do you want to proceed?");
     pass(2);
     type("p1", "\x1b");
-    pass(3, prints("p1"));
+    pass(10, prints("p1"));
     noteOutput("p1", "Do you want to proceed?");
     pass(2);
     expect(alerts()).toEqual(Array(2).fill("claude needs your input in shop-api / main"));
@@ -276,8 +354,19 @@ describe("an agent that does not report", () => {
     type("p1", "1");
     noteOutput("p1", "");
     tickAgents(Date.now(), true);
+    pass(10);
     redraw();
     expect(alerts()).toHaveLength(2);
+  });
+
+  it("alerts for a new question once output has pushed the last one away", () => {
+    noteOutput("p1", "Do you want to proceed?");
+    pass(2);
+    pass(12, { during: () => noteOutput("p1", "line\r\n") });
+    expect(alerts()).toHaveLength(1);
+    noteOutput("p1", "Do you want to proceed?\r\n❯ 1. Yes");
+    pass(2);
+    expect(alerts()).toEqual(Array(2).fill("claude needs your input in shop-api / main"));
   });
 
   it("alerts for each of several that finish in the same second", () => {
@@ -321,6 +410,14 @@ describe("Herdr", () => {
     noteHerdrState("p1", "done");
     pass(3);
     expect(alerts()).toHaveLength(2);
+  });
+
+  it("alerts once for an error", () => {
+    noteHerdrState("p1", "working");
+    pass(1);
+    noteHerdrState("p1", "error");
+    pass(5);
+    expect(alerts()).toEqual(["An agent reported an error in shop-api / main"]);
   });
 });
 

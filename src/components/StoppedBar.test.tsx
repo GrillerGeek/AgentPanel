@@ -55,6 +55,7 @@ describe("StoppedBar", () => {
     restoreWith({ paneIds: ["p1"], agentCommands: { p1: "/opt/bin/claude --verbose" } });
     render(bar());
     expect(screen.getByRole("status")).toHaveTextContent(/^claude stopped/);
+    expect(screen.getByRole("button", { name: "Start claude again" })).toHaveAttribute("title", "Runs /opt/bin/claude --verbose");
     await userEvent.click(screen.getByRole("button", { name: "Start claude again" }));
     expect(ran).toEqual(["/opt/bin/claude --verbose"]);
     expect(agentCommand("p1")).toBe("/opt/bin/claude --verbose");
