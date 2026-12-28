@@ -454,11 +454,16 @@ describe("sendReviewToAgent", () => {
       expect(sent()).not.toContain(NOTE);
     });
 
-    it("does the same for all when the list of files can't be read", async () => {
+    it("still reads each patch when the list of files can't be read", async () => {
       backend(null);
+      patches["left.ts"] = "";
       comment("a.ts", 4, "two()");
+      comment("b.ts", 5, "x()");
+      comment("left.ts", null, "");
       await send();
-      expect(sent()).toBe(composeReviewPrompt(s().diffComments["/wt1"]));
+      expect(sent()).toContain("  line 9: two()\n");
+      expect(sent()).toContain("  line 5: x()\n");
+      expect(sent()).toContain(`  (whole file) ${NOTE}\n    -> fix left.ts`);
     });
 
     it("asks the remote computer about a remote worktree", async () => {

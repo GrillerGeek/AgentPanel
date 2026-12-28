@@ -320,8 +320,9 @@ In **Review**:
 - Save with **Add comment** or Ctrl+Enter (Cmd+Enter also works on macOS).
 - Text you have not saved is kept as a draft for that line or file. It is still there after you
   click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
-  open that place again, or click **Edit** if the draft is listed by itself, to continue. **Cancel** deletes the draft. Drafts are not sent; the top of
-  **Review** says how many there are, such as **1 draft not included**.
+  open that place again, or click **Edit** if the draft is listed by itself, to continue.
+  **Cancel** deletes the draft. Drafts are not sent; the top of **Review** says how many there
+  are, such as **1 draft not included**.
 - **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
   until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
   comment.
@@ -332,10 +333,12 @@ In **Review**:
 Comments and drafts stay with their code. When lines are added or removed above it, they move
 along, and the agent gets the line number at the time you send. If the code itself has changed, or
 AgentPanel can't tell which of several equal lines it was, the comment is shown above the file's
-diff with its original code, under **The code has changed since these comments**. Comments on files
-that have no changes any more are at the end of the list, under **No longer in this diff**. You can
-still edit and delete all of these. They are sent too, with a note that the code has changed since. If
-AgentPanel can't read a file's diff when you send, its comments go with their saved line and code.
+diff with its original code, under **The code has changed since these comments**. **Other drafts**
+there are those for which AgentPanel doesn't know that, such as a draft from an older version on a
+line that the diff doesn't show. Comments on files that have no changes any more are at the end of
+the list, under **No longer in this diff**. You can still edit and delete all of these. The
+comments are sent too, with a note that the code has changed since. If AgentPanel can't read a
+file's diff when you send, its comments go with their saved line and code.
 
 If the changes can't be read, **Review** shows what git reported. **No changes in this worktree.**
 means that there are none, or that the folder is not a git repository. Before a local repository's

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useStore, selectActiveWorktreeId } from "../state/store";
-import { newCommentDrafts } from "../lib/diffDrafts";
 import { readDiffFiles, reviewSource } from "../lib/reviewDiff";
 import type { DiffComment, DiffFile } from "../types";
 import { Button } from "./Button";
@@ -61,13 +60,10 @@ export function DiffPanel() {
   const setSelectedDiffFile = useStore((s) => s.setSelectedDiffFile);
   const comments = useStore((s) => (activeWorktreeId && s.diffComments[activeWorktreeId]) || NO_COMMENTS);
   const commentCount = comments.length;
-  const drafts = useStore((s) => s.diffDrafts);
   const clearDiffComments = useStore((s) => s.clearDiffComments);
   const requestConfirm = useStore((s) => s.requestConfirm);
   /** null until the list has been read */
   const [files, setFiles] = useState<DiffFile[] | null>(null);
-  // The open editor among the comments on files that have left the diff.
-  const [openEditor, setOpenEditor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped alongside every refresh triggered by a worktrees-changed event, and
   // handed down to DiffView so its open patch re-fetches too (I5) — otherwise
@@ -133,11 +129,6 @@ export function DiffPanel() {
 
   if (!diffOpen || !activeWorktreeId) return null;
 
-  const gone = ({ file }: { file: string }) => files !== null && !files.some((f) => f.path === file);
-  const goneComments = comments.filter(gone);
-  const goneDrafts = newCommentDrafts(drafts, activeWorktreeId, openEditor).filter(gone);
-  const goneFiles = [...new Set([...goneComments, ...goneDrafts].map((c) => c.file))];
-
   const clearComments = async () => {
     const confirmed = await requestConfirm({
       message: `Delete ${commentCount} review comment${commentCount === 1 ? "" : "s"}?`,
@@ -172,7 +163,9 @@ export function DiffPanel() {
       {!files?.length ? (
         error
           ? <p role="alert">{remoteActive ? "Remote diff unavailable" : "Couldn't read the changes"}: {error}</p>
-          : <p className="diff-empty">No changes in this worktree.</p>
+          : files === null && worktreePath
+            ? <p className="diff-loading">Loading changes…</p>
+            : <p className="diff-empty">No changes in this worktree.</p>
       ) : (
         <ul className="diff-file-list">
           {files.map((f) => {
@@ -214,23 +207,7 @@ export function DiffPanel() {
         </ul>
       )}
 
-      {goneFiles.length > 0 && (
-        <section className="diff-gone" aria-labelledby="diff-gone-title">
-          <h3 id="diff-gone-title">No longer in this diff</h3>
-          {goneFiles.map((file) => (
-            <div key={file}>
-              <div className="diff-gone-file" title={file}>{file}</div>
-              <DetachedComments
-                worktreeId={activeWorktreeId}
-                comments={goneComments.filter((c) => c.file === file)}
-                drafts={goneDrafts.filter((d) => d.file === file)}
-                openEditor={openEditor}
-                setOpenEditor={setOpenEditor}
-              />
-            </div>
-          ))}
-        </section>
-      )}
+      {files && <DetachedComments key={activeWorktreeId} worktreeId={activeWorktreeId} comments={comments} files={files} />}
     </aside>
   );
 }

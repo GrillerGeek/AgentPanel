@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../state/store";
 import { hunkTitle, parseUnifiedDiff } from "../lib/diffParse";
 import { draftKey, newCommentDrafts, placeDrafts } from "../lib/diffDrafts";
@@ -6,7 +7,7 @@ import { anchorAt, newSideLines, placeComments } from "../lib/placeComments";
 import { readFilePatch } from "../lib/reviewDiff";
 import type { DiffComment } from "../types";
 import { Button } from "./Button";
-import { DetachedComments, OldPlace } from "./DetachedComments";
+import { OldPlace } from "./DetachedComments";
 import { DraftComment } from "./DraftComment";
 import { SavedComment } from "./SavedComment";
 
@@ -24,7 +25,8 @@ const EMPTY_COMMENTS: DiffComment[] = [];
  * the surrounding context instead, or use the file-level comment.
  *
  * Each comment and draft is shown where its code is now (see `placeComments`).
- * Those whose code has changed are above the diff, with the code they were about.
+ * Those whose code has changed are above the diff, with the code they were about. If
+ * the diff can't be read, all are listed that way under the error.
  *
  * `worktreeId` and `path` are deliberately separate: `worktreeId` keys the
  * comment store (matching `notes`, `terminals`, etc. everywhere else in the
@@ -61,8 +63,15 @@ export function DiffView({
   // The draft key of the one open editor. A key names a line, the whole file or
   // a saved comment being edited, so no two editors can both read as open.
   const [openEditor, setOpenEditor] = useState<string | null>(null);
+  // An editor takes the focus when it appears, so don't bring one back later.
+  const [editorSource, setEditorSource] = useState(source);
+  if (editorSource !== source) {
+    setEditorSource(source);
+    setOpenEditor(null);
+  }
   const comments = useStore((s) => s.diffComments[worktreeId] ?? EMPTY_COMMENTS);
-  const drafts = useStore((s) => s.diffDrafts);
+  // Not their texts, so typing doesn't render the whole diff again.
+  const draftKeys = useStore(useShallow((s) => Object.keys(s.diffDrafts)));
 
   useEffect(() => {
     let cancelled = false;
@@ -82,40 +91,42 @@ export function DiffView({
     };
   }, [source, path, file, refreshNonce, remoteRepoId]);
 
-  const fileComments = comments.filter((c) => c.file === file);
-  const fileDrafts = newCommentDrafts(drafts, worktreeId, openEditor).filter((d) => d.file === file);
+  const unread = current === null;
+  const lines = useMemo(() => newSideLines(hunks), [hunks]);
+  const fileComments = useMemo(() => comments.filter((c) => c.file === file), [comments, file]);
+  const placedComments = useMemo(
+    () => placeComments(fileComments.filter((c) => c.line !== null), hunks),
+    [fileComments, hunks],
+  );
+  const placedDrafts = useMemo(
+    () => placeDrafts(newCommentDrafts(draftKeys, worktreeId, openEditor).filter((d) => d.file === file && d.line !== null), hunks),
+    [draftKeys, worktreeId, openEditor, file, hunks],
+  );
+
+  if (unread && error === null) return <p className="diff-loading">Loading diff…</p>;
+
   const editing = { worktreeId, openEditor, setOpenEditor };
-
-  if (!current) {
-    if (error === null) return <p className="diff-loading">Loading diff…</p>;
-    return (
-      <>
-        <p role="alert">{remoteRepoId ? "Remote patch unavailable" : "Couldn't read this diff"}: {error}</p>
-        <DetachedComments comments={fileComments} drafts={fileDrafts} {...editing} />
-      </>
-    );
-  }
-
   const fileKey = draftKey(worktreeId, file, null);
   const toggleEditor = (key: string) => setOpenEditor(openEditor === key ? null : key);
 
   // Every comment and draft on a line, with the line its code is on now.
-  const lines = newSideLines(hunks);
   const items = [
-    ...placeComments(fileComments.filter((c) => c.line !== null), hunks).map(({ comment, line }) => ({
+    ...placedComments.map(({ comment, line, status }) => ({
       key: draftKey(worktreeId, file, comment.line, comment.id),
       isDraft: false,
       savedLine: comment.line,
       code: comment.code,
       line,
+      outdated: status === "outdated",
       node: <SavedComment key={comment.id} comment={comment} {...editing} />,
     })),
-    ...placeDrafts(fileDrafts.filter((d) => d.line !== null), hunks).map(({ key, line: savedLine, anchor, placed }) => ({
+    ...placedDrafts.map(({ key, line: savedLine, anchor, placed, outdated }) => ({
       key,
       isDraft: true,
       savedLine,
       code: anchor?.code,
       line: placed,
+      outdated,
       node: (
         <DraftComment
           key={key}
@@ -128,7 +139,7 @@ export function DiffView({
       ),
     })),
   ];
-  const outdated = items.filter((i) => i.line === null);
+  const unplaced = items.filter((i) => i.line === null);
 
   // The open editor must stay mounted when a refresh moves its code, or it would lose
   // its caret, and take the focus back from elsewhere. So everything below is one flat
@@ -137,12 +148,27 @@ export function DiffView({
   const open = items.find((i) => i.key === openEditor);
   const editor = open && <Fragment key={`editor-${open.key}`}>{open.node}</Fragment>;
 
+  const withOldPlace = (list: typeof items) => list.flatMap((i) => [
+    <div key={i.key} className="diff-detached">
+      <OldPlace line={i.savedLine} code={i.code} />
+      {i !== open && i.node}
+    </div>,
+    i === open && editor,
+  ]);
+  const titled = (title: string, list: typeof items) =>
+    list.length === 0 ? [] : [<p key={title} className="diff-unplaced-title">{title}</p>, ...withOldPlace(list)];
+
   return (
     <div className="diff-view">
-      {error !== null && <p role="alert">Couldn't refresh this diff, so it may be out of date: {error}</p>}
+      {error !== null && (
+        <p role="alert">
+          {!unread ? "Couldn't refresh this diff, so it may be out of date"
+            : remoteRepoId ? "Remote patch unavailable" : "Couldn't read this diff"}: {error}
+        </p>
+      )}
       <div className="diff-file-comment">
         <Button onClick={() => toggleEditor(fileKey)}>Comment on this file</Button>
-        {drafts[fileKey] !== undefined && <span className="diff-draft-mark">Draft</span>}
+        {draftKeys.includes(fileKey) && <span className="diff-draft-mark">Draft</span>}
 
         {fileComments.filter((c) => c.line === null).map((c) => <SavedComment key={c.id} comment={c} {...editing} />)}
 
@@ -152,28 +178,25 @@ export function DiffView({
       </div>
 
       {[
-        outdated.length > 0 && <p key="outdated" className="diff-outdated-title">The code has changed since these comments</p>,
-        ...outdated.flatMap((i) => [
-          <div key={i.key} className="diff-detached">
-            <OldPlace line={i.savedLine} code={i.code} />
-            {i !== open && i.node}
-          </div>,
-          i === open && editor,
+        // Without the diff, nothing is known about where they belong.
+        ...(unread ? withOldPlace(unplaced) : [
+          ...titled("The code has changed since these comments", unplaced.filter((i) => i.outdated)),
+          ...titled("Other drafts", unplaced.filter((i) => !i.outdated)),
         ]),
-        hunks.length === 0 && (
+        !unread && hunks.length === 0 && (
           <p key="empty" className="diff-empty">{binary ? "Binary file — no text diff." : "Nothing to show for this file."}</p>
         ),
         // Lines are keyed by number, so that they stay when a refresh changes the
         // hunks around them. The other rows are keyed by version, so React never
         // moves a line past them.
         ...hunks.flatMap((hunk, hi) => [
-          <div className="diff-hunk-header" key={`${current.version}-${hi}`}>{hunkTitle(hunk.header)}</div>,
+          <div className="diff-hunk-header" key={`${current?.version}-${hi}`}>{hunkTitle(hunk.header)}</div>,
           ...hunk.lines.flatMap((line, li) => {
             const no = line.newNo;
             const here = no === null ? [] : items.filter((i) => i.line === no);
             const draft = here.find((i) => i.isDraft);
             return [
-              <div key={no === null ? `${current.version}-${hi}-${li}` : `line-${no}`}>
+              <div key={no === null ? `${current?.version}-${hi}-${li}` : `line-${no}`}>
                 <div
                   className={`diff-row diff-row-${line.kind}`}
                   data-testid={no === null ? undefined : `diff-line-${no}`}
@@ -183,7 +206,7 @@ export function DiffView({
                 >
                   <span className="diff-lineno diff-lineno-old">{line.oldNo ?? ""}</span>
                   <span className="diff-lineno diff-lineno-new">{line.newNo ?? ""}</span>
-                  {draft && drafts[draft.key] !== undefined && <span className="diff-draft-mark">Draft</span>}
+                  {draft && draftKeys.includes(draft.key) && <span className="diff-draft-mark">Draft</span>}
                   <code className="diff-text">{line.text}</code>
                 </div>
 

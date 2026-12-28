@@ -1,5 +1,8 @@
-import type { NewCommentDraft } from "../lib/diffDrafts";
-import type { DiffComment } from "../types";
+import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { newCommentDrafts, parseDraftKey } from "../lib/diffDrafts";
+import { useStore } from "../state/store";
+import type { DiffComment, DiffFile } from "../types";
 import { DraftComment } from "./DraftComment";
 import { SavedComment } from "./SavedComment";
 
@@ -13,35 +16,51 @@ export function OldPlace({ line, code = "" }: { line: number | null; code?: stri
   );
 }
 
-/** One file's comments and drafts without its diff, each with its original code. */
-export function DetachedComments({
-  worktreeId,
-  comments,
-  drafts,
-  openEditor,
-  setOpenEditor,
-}: {
+/**
+ * The comments and drafts on files that are not among `files`, each with its
+ * original code.
+ *
+ * An editor takes the focus when it appears, so it must be forgotten when it goes
+ * out of sight. Unmounting does that; mount one of these per worktree.
+ */
+export function DetachedComments({ worktreeId, comments, files }: {
   worktreeId: string;
   comments: DiffComment[];
-  drafts: NewCommentDraft[];
-  openEditor: string | null;
-  setOpenEditor: (key: string | null) => void;
+  files: DiffFile[];
 }) {
+  const [openEditor, setOpenEditor] = useState<string | null>(null);
+  const draftKeys = useStore(useShallow((s) => Object.keys(s.diffDrafts)));
+
+  const inDiff = new Set(files.map((f) => f.path));
+  const openFile = openEditor === null ? undefined : parseDraftKey(openEditor)?.file;
+  if (openFile !== undefined && inDiff.has(openFile)) setOpenEditor(null);
+
+  const goneComments = comments.filter((c) => !inDiff.has(c.file));
+  const goneDrafts = newCommentDrafts(draftKeys, worktreeId, openEditor).filter((d) => !inDiff.has(d.file));
+  const goneFiles = [...new Set([...goneComments, ...goneDrafts].map((c) => c.file))];
+  if (goneFiles.length === 0) return null;
+
   const editing = { worktreeId, openEditor, setOpenEditor };
   return (
-    <>
-      {comments.map((c) => (
-        <div key={c.id} className="diff-detached">
-          <OldPlace line={c.line} code={c.code} />
-          <SavedComment comment={c} {...editing} />
+    <section className="diff-gone" aria-labelledby="diff-gone-title">
+      <h3 id="diff-gone-title">No longer in this diff</h3>
+      {goneFiles.map((file) => (
+        <div key={file}>
+          <div className="diff-gone-file" title={file}>{file}</div>
+          {goneComments.filter((c) => c.file === file).map((c) => (
+            <div key={c.id} className="diff-detached">
+              <OldPlace line={c.line} code={c.code} />
+              <SavedComment comment={c} {...editing} />
+            </div>
+          ))}
+          {goneDrafts.filter((d) => d.file === file).map(({ key, line, anchor }) => (
+            <div key={key} className="diff-detached">
+              <OldPlace line={line} code={anchor?.code} />
+              <DraftComment draftKey={key} place={{ file, line, code: "", ...anchor }} {...editing} />
+            </div>
+          ))}
         </div>
       ))}
-      {drafts.map(({ key, file, line, anchor }) => (
-        <div key={key} className="diff-detached">
-          <OldPlace line={line} code={anchor?.code} />
-          <DraftComment draftKey={key} place={{ file, line, code: "", ...anchor }} {...editing} />
-        </div>
-      ))}
-    </>
+    </section>
   );
 }

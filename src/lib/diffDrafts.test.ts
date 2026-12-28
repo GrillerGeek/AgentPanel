@@ -35,9 +35,7 @@ describe("draftKey", () => {
 describe("newCommentDrafts", () => {
   it("lists one worktree's drafts of new comments by place, with the open one even while blank", () => {
     const open = draftKey("w", "a", 2, { code: "x" });
-    const drafts = {
-      [draftKey("w", "b", 1)]: "3", [draftKey("w", "a", 9)]: "2", [draftKey("other", "a", 1)]: "no", [draftKey("w", "a", 1, "c1")]: "an edit",
-    };
+    const drafts = [draftKey("w", "b", 1), draftKey("w", "a", 9), draftKey("other", "a", 1), draftKey("w", "a", 1, "c1")];
     expect(newCommentDrafts(drafts, "w", open).map((d) => [d.file, d.line])).toEqual([["a", 2], ["a", 9], ["b", 1]]);
     expect(newCommentDrafts(drafts, "w", draftKey("w", "a", 1, "c1"))).toHaveLength(2);
   });
@@ -46,7 +44,7 @@ describe("newCommentDrafts", () => {
 describe("placeDrafts", () => {
   const hunks = parseUnifiedDiff("@@ -4,2 +4,2 @@\n one\n two\n");
   const place = (...keys: string[]) =>
-    placeDrafts(newCommentDrafts(Object.fromEntries(keys.map((k) => [k, "x"])), "w", null), hunks).map((d) => d.placed);
+    placeDrafts(newCommentDrafts(keys, "w", null), hunks).map((d) => d.placed);
 
   it("follows the code, and finds none for code that changed", () => {
     expect(place(draftKey("w", "a", 1, { code: "two" }))).toEqual([5]);
@@ -59,5 +57,10 @@ describe("placeDrafts", () => {
 
   it("puts one draft on a line, so none is hidden behind another", () => {
     expect(place(draftKey("w", "a", 1, { code: "two" }), draftKey("w", "a", 5))).toEqual([5, null]);
+  });
+
+  it("calls only code that was looked for outdated", () => {
+    const drafts = [draftKey("w", "a", 1, { code: "gone" }), draftKey("w", "a", 2, { code: "two" }), draftKey("w", "a", 5), draftKey("w", "a", 80)];
+    expect(placeDrafts(newCommentDrafts(drafts, "w", null), hunks).map((d) => d.outdated)).toEqual([true, false, false, false]);
   });
 });

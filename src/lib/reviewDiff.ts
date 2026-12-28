@@ -44,20 +44,17 @@ export type CommentedHunks = Map<string, DiffHunk[] | null>;
 export async function readCommentedHunks(source: ReviewSource | null, comments: DiffComment[]): Promise<CommentedHunks> {
   const hunks: CommentedHunks = new Map();
   if (!source || comments.length === 0) return hunks;
-  let listed: Set<string>;
-  try {
-    listed = new Set((await readDiffFiles(source)).map((f) => f.path));
-  } catch {
-    return hunks;
-  }
+  const listed = await readDiffFiles(source).then((files) => new Set(files.map((f) => f.path)), () => null);
   // One at a time: remote Git takes only a few queries at once.
   for (const file of new Set(comments.map((c) => c.file))) {
-    if (!listed.has(file)) {
+    if (listed && !listed.has(file)) {
       hunks.set(file, null);
       continue;
     }
     try {
-      hunks.set(file, parseUnifiedDiff(await readFilePatch(source, file)));
+      const patch = await readFilePatch(source, file);
+      // Without the list, an empty patch is the sign that the file left the diff.
+      hunks.set(file, listed || patch ? parseUnifiedDiff(patch) : null);
     } catch {
       // Left out, so its comments keep their saved line and code.
     }
@@ -69,15 +66,18 @@ export async function readCommentedHunks(source: ReviewSource | null, comments: 
  *  has changed. Those keep their saved line. */
 export function locateComments(comments: DiffComment[], hunks: CommentedHunks): { located: DiffComment[]; outdated: Set<string> } {
   const outdated = new Set<string>();
-  const located = comments.map((comment) => {
-    const fileHunks = hunks.get(comment.file);
-    if (fileHunks === undefined) return comment;
-    const placed = fileHunks && placeComments([comment], fileHunks)[0];
-    if (!placed || placed.status === "outdated") {
-      outdated.add(comment.id);
-      return comment;
+  const lines = new Map<string, number | null>();
+  for (const [file, fileHunks] of hunks) {
+    const own = comments.filter((c) => c.file === file);
+    if (!fileHunks) {
+      for (const c of own) outdated.add(c.id);
+      continue;
     }
-    return placed.status === "moved" ? { ...comment, line: placed.line } : comment;
-  });
+    for (const { comment, line, status } of placeComments(own, fileHunks)) {
+      if (status === "outdated") outdated.add(comment.id);
+      if (status === "moved") lines.set(comment.id, line);
+    }
+  }
+  const located = comments.map((c) => (lines.has(c.id) ? { ...c, line: lines.get(c.id) ?? null } : c));
   return { located, outdated };
 }

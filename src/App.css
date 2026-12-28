@@ -2004,7 +2004,7 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.diff-view > .diff-outdated-title {
+.diff-view > .diff-unplaced-title {
   margin: 0;
   padding: 6px 14px 2px;
   font-size: var(--t-xs);

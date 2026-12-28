@@ -53,6 +53,18 @@ describe("DiffPanel", () => {
     expect(screen.getByText("-1")).toBeTruthy();
   });
 
+  it("says that it is loading until the first answer", async () => {
+    let answer: (files: DiffFile[]) => void = () => {};
+    vi.mocked(invoke).mockReturnValue(new Promise<DiffFile[]>((r) => { answer = r; }) as never);
+    activateWorktree();
+    render(<DiffPanel />);
+    expect(screen.getByText("Loading changes…")).toBeInTheDocument();
+    expect(screen.queryByText(/no changes/i)).toBeNull();
+    await act(async () => answer([]));
+    expect(screen.getByText(/no changes/i)).toBeInTheDocument();
+    expect(screen.queryByText("Loading changes…")).toBeNull();
+  });
+
   it("shows a calm empty state when nothing changed", async () => {
     vi.mocked(invoke).mockResolvedValue([]);
     activateWorktree();
@@ -245,6 +257,43 @@ describe("comments on files that left the diff", () => {
     act(() => state().setDiffDraft(draft, "Again"));
     await userEvent.click(group().getByRole("button", { name: "Delete draft" }));
     expect(group().queryByText("Again")).toBeNull();
+  });
+
+  it.each<[string, (files: (next: DiffFile[]) => void) => Promise<void>]>([
+    ["another worktree was shown", async () => {
+      const { terminals } = state();
+      act(() => useStore.setState({
+        worktrees: { r1: ["/wt1", "/wt2"].map((id) => ({ id, repoId: "r1", path: id, name: "b", branch: "b", isPrimary: false })) },
+        terminals: [...terminals, { id: "t2", worktreeId: "/wt2", cwd: "/wt2", title: "c", panes: [{ id: "p2" }] }],
+        activeTabId: "t2",
+      }));
+      await screen.findByText("Elsewhere");
+      act(() => useStore.setState({ activeTabId: "t1" }));
+    }],
+    ["its file was back in the diff", async (refreshWith) => {
+      refreshWith([...FILES, { ...FILES[0], path: "src/gone.ts" }]);
+      await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
+      refreshWith(FILES);
+    }],
+    ["the panel was closed", async () => {
+      act(() => useStore.setState({ diffOpen: false }));
+      act(() => useStore.setState({ diffOpen: true }));
+    }],
+  ])("does not open a comment box again after %s", async (_, leaveAndReturn) => {
+    let refresh = () => {};
+    vi.mocked(listen).mockImplementation(async (_, handler) => {
+      refresh = () => handler({} as never);
+      return () => {};
+    });
+    await renderPanel();
+    await userEvent.click(group().getByRole("button", { name: "Edit draft" }));
+    expect(group().getByRole("textbox")).toHaveFocus();
+    await leaveAndReturn((next) => {
+      vi.mocked(invoke).mockResolvedValue(next);
+      act(() => refresh());
+    });
+    expect(await screen.findByText("Half")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("says nothing about the files when the list can't be read", async () => {

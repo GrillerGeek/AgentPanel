@@ -57,11 +57,10 @@ export interface NewCommentDraft extends DraftAnchor {
   key: string;
 }
 
-/** The drafts of new comments in a worktree, by file and line. The one being
- *  written, `openKey`, is included while it is still blank. */
-export function newCommentDrafts(drafts: Record<string, string>, worktreeId: string, openKey: string | null): NewCommentDraft[] {
-  const keys = new Set([...Object.keys(drafts), ...(openKey === null ? [] : [openKey])]);
-  return [...keys]
+/** The drafts of new comments in a worktree among `draftKeys`, by file and line. The
+ *  one being written, `openKey`, is included while it is still blank. */
+export function newCommentDrafts(draftKeys: string[], worktreeId: string, openKey: string | null): NewCommentDraft[] {
+  return [...new Set(openKey === null ? draftKeys : [...draftKeys, openKey])]
     .flatMap((key) => {
       const anchor = parseDraftKey(key);
       return anchor && anchor.worktreeId === worktreeId && anchor.commentId === undefined ? [{ key, ...anchor }] : [];
@@ -69,21 +68,29 @@ export function newCommentDrafts(drafts: Record<string, string>, worktreeId: str
     .sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0) || (a.key < b.key ? -1 : 1));
 }
 
-/** Where the code of each draft on a line of one file is now, by the rules of
- *  `placeComments`; null if it is outdated. */
-export function placeDrafts<T extends DraftAnchor>(drafts: T[], hunks: DiffHunk[]): (T & { placed: number | null })[] {
+/** A draft, and where its code is now. */
+export interface PlacedDraft extends NewCommentDraft {
+  /** the new-side line to show it on, or null for none */
+  placed: number | null;
+  /** its code has changed; not known of a draft saved without its code */
+  outdated: boolean;
+}
+
+/** Find the code of the drafts on lines of one file, by the rules of `placeComments`. */
+export function placeDrafts(drafts: NewCommentDraft[], hunks: DiffHunk[]): PlacedDraft[] {
   const lines = newSideLines(hunks);
+  const anchored = drafts.flatMap(({ key, file, line, anchor }) => (anchor ? [{ id: key, file, line, body: "", ...anchor }] : []));
+  const found = new Map(placeComments(anchored, hunks).map((p) => [p.comment.id, p]));
   const taken = new Set<number>();
   return drafts.map((draft) => {
-    const { file, line, anchor } = draft;
+    const { key, line } = draft;
+    const place = found.get(key);
     // Without its code, all there is to go by is the number.
-    let placed = anchor
-      ? placeComments([{ id: "", file, line, body: "", ...anchor }], hunks)[0].line
-      : line !== null && lines.has(line) ? line : null;
+    let placed = place ? place.line : line !== null && lines.has(line) ? line : null;
     // A line opens one draft, so a second one there must be shown elsewhere.
     if (placed !== null && taken.has(placed)) placed = null;
     if (placed !== null) taken.add(placed);
-    return { ...draft, placed };
+    return { ...draft, placed, outdated: place?.status === "outdated" };
   });
 }
 

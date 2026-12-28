@@ -6,10 +6,15 @@ import { DiffView } from "./DiffView";
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
 import { draftKey } from "../lib/diffDrafts";
+import { placeComments } from "../lib/placeComments";
 import type { DiffComment } from "../types";
 
 const platform = vi.hoisted(() => ({ mac: false }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("../lib/placeComments", async (original) => {
+  const real = await original<typeof import("../lib/placeComments")>();
+  return { ...real, placeComments: vi.fn(real.placeComments) };
+});
 vi.mock("../lib/platform", async (original) => ({
   ...(await original<typeof import("../lib/platform")>()),
   get IS_MAC() { return platform.mac; },
@@ -296,6 +301,37 @@ describe("refreshing an open diff", () => {
     }
   });
 
+  const onLine: DiffComment = { id: "c1", file: "src/a.ts", line: 11, code: "const b = 2;", body: "Why?" };
+  it.each<[string, DiffComment[], Record<string, string>, string]>([
+    ["an edit", [onLine], {}, "Edit comment"],
+    ["an edit of a comment on the file", [{ ...onLine, line: null, code: "" }], {}, "Edit comment"],
+    ["a draft", [], { [draftKey(WORKTREE_ID, "src/a.ts", 11, { code: "const b = 2;" })]: "Why?" }, "Edit draft"],
+  ])("keeps the box of %s that was opened before the diff could be read", async (_, comments, diffDrafts, name) => {
+    useStore.setState({ diffComments: { [WORKTREE_ID]: comments }, diffDrafts });
+    vi.mocked(invoke).mockRejectedValueOnce("offline");
+    const { rerender } = render(view(0));
+    await userEvent.click(await screen.findByRole("button", { name }));
+    await userEvent.type(box(), " Really");
+    const before = box();
+    before.setSelectionRange(2, 2);
+    rerender(view(1));
+    await screen.findByText("const a = 1;");
+    expect(box()).toBe(before);
+    expect(before).toHaveFocus();
+    expect(before.selectionStart).toBe(2);
+  });
+
+  it("does not open the comment box again when its file comes back", async () => {
+    const { rerender } = render(view(0));
+    await userEvent.click(await screen.findByTestId("diff-line-11"));
+    await userEvent.type(box(), "Half");
+    rerender(view(0, { file: "src/b.ts" }));
+    await screen.findByText("const a = 1;");
+    rerender(view(0));
+    await screen.findByText("const a = 1;");
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
   it("does not take focus from elsewhere, or refill an emptied edit", async () => {
     useStore.setState({
       diffComments: { [WORKTREE_ID]: [{ id: "c1", file: "src/a.ts", line: 10, code: "const a = 1;", body: "Original" }] },
@@ -508,6 +544,40 @@ describe("comments whose code moved or changed", () => {
     await userEvent.click(button("Add comment"));
     expect(saved()).toEqual([{ id: expect.any(String), file: "src/a.ts", line: 13, code: "const b = 2;", before: "const a = 1;", body: "Half" }]);
     expect(drafts()).toEqual({});
+  });
+
+  it("does not say that the code changed for drafts where it can't know", async () => {
+    const key = (line: number, code?: string) => draftKey(WORKTREE_ID, "src/a.ts", line, code === undefined ? undefined : { code });
+    await show(CHANGED, { diffDrafts: { [key(10, "const a = 1;")]: "First", [key(10)]: "Second", [key(80)]: "Old" } });
+    expect(screen.queryByText(OUTDATED)).toBeNull();
+    const title = screen.getByText("Other drafts");
+    for (const text of [screen.getByText("Old"), screen.queryByText("Second") ?? screen.getByText("First")])
+      expect(title.compareDocumentPosition(text)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("tells outdated drafts from the others", async () => {
+    await show(CHANGED, { diffDrafts: { [oldDraft]: "Changed", [draftKey(WORKTREE_ID, "src/a.ts", 80)]: "Old" } });
+    const texts = [OUTDATED, "Changed", "Other drafts", "Old"].map((t) => screen.getByText(t));
+    for (const [i, el] of texts.slice(1).entries())
+      expect(texts[i].compareDocumentPosition(el)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("does not look for the code again while you type", async () => {
+    await show(MOVED, { comments: [comment], diffDrafts: { [oldDraft]: "Half" } });
+    await userEvent.click(screen.getByTestId("diff-line-13"));
+    vi.mocked(placeComments).mockClear();
+    await userEvent.type(box(), " done");
+    expect(Object.values(drafts())).toEqual(["Half done"]);
+    expect(placeComments).not.toHaveBeenCalled();
+  });
+
+  it("looks for the code of all comments at once, and of all drafts", async () => {
+    vi.mocked(placeComments).mockClear();
+    await show(MOVED, {
+      comments: [comment, { ...comment, id: "c2" }],
+      diffDrafts: { [oldDraft]: "Half", [draftKey(WORKTREE_ID, "src/a.ts", 10, { code: "const a = 1;" })]: "x" },
+    });
+    for (const [list] of vi.mocked(placeComments).mock.calls) expect(list).toHaveLength(2);
   });
 
   it("opens and saves an outdated draft with its original code", async () => {
