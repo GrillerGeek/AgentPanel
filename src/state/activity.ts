@@ -1,4 +1,4 @@
-import type { Worktree, WorktreeStatus } from "../types";
+import type { Worktree } from "../types";
 
 /**
  * Per-agent lifecycle state: what the agent reports about itself, or else derived
@@ -10,11 +10,13 @@ export type AgentState = "running" | "idle" | "awaiting" | "exited" | "unknown" 
 
 /** Higher = more deserving of your attention; used to aggregate panes. */
 const AGENT_STATE_RANK: Record<AgentState, number> = {
-  awaiting: 3,
+  awaiting: 5,
+  failed: 4,
+  disconnected: 3,
   exited: 2,
   running: 1,
   idle: 0,
-  unknown: 0, disconnected: 3, failed: 2,
+  unknown: 0,
 };
 
 // Strip ANSI / escape sequences so prompt matching works on plain text. Each
@@ -60,7 +62,7 @@ const AWAITING_PATTERNS: RegExp[] = [
   /\b1\.\s*yes\b/i,
 ];
 
-/** An agent's finish: what to call the agent, and whether the user saw it. */
+/** An agent's finish or exit: what to call the agent, and whether the user saw it. */
 export interface Finish {
   name?: string;
   seen: boolean;
@@ -102,7 +104,7 @@ export interface PaneRuntime {
   tail: string;
   exited: boolean;
   /** The agent that was running when the pane exited. */
-  exitedAgent?: { name?: string };
+  exitedAgent?: Finish;
   code?: number;
 }
 
@@ -145,14 +147,15 @@ export function aggregateAgentState(states: AgentState[]): AgentState | null {
 export type SessionState = AgentState | "finished";
 
 /** The state to show for a tab or session with these panes. An unseen finish gives
- *  way to panes that work, need you or failed, but not to idle or exited ones. */
+ *  way to panes that work, need you or failed, but not to idle or exited ones. An
+ *  exit nobody has seen still shows as an exit. */
 export function sessionState(
   paneIds: string[],
   status: Record<string, AgentState>,
   unseenFinished: Record<string, true>,
 ): SessionState | null {
   const states = paneIds.map((id) => status[id]).filter(Boolean);
-  if (!paneIds.some((id) => unseenFinished[id])) return aggregateAgentState(states);
+  if (!paneIds.some((id) => unseenFinished[id] && status[id] !== "exited")) return aggregateAgentState(states);
   const other = aggregateAgentState(states.filter((s) => s !== "idle" && s !== "unknown" && s !== "exited"));
   return other ?? "finished";
 }
@@ -190,72 +193,39 @@ export function agentStateLabel(state: SessionState): string {
   }
 }
 
-/**
- * Attention rank for the "Sessions" list. Deliberately collapses
- * running/idle into one bucket: an agent's output naturally comes in bursts, so
- * running↔idle flaps every few seconds and must never reorder rows (issue #14).
- * Only stable, meaningful states float a session up.
- */
-const SESSION_ATTENTION_RANK: Record<SessionState, number> = {
-  unknown: 0, disconnected: 2, failed: 2,
-  awaiting: 2,
-  finished: 1,
-  exited: 1,
-  running: 0,
-  idle: 0,
-};
+/** Whether the user has something to do or look at: an agent that waits, failed, or
+ *  finished or exited unseen, or a pull request whose checks fail. */
+export function needsAttention({ state, unseenFinished, checks }: {
+  state: AgentState | null;
+  unseenFinished: boolean;
+  /** `PrInfo.checks` */
+  checks?: string;
+}): boolean {
+  return state === "awaiting" || state === "failed" || unseenFinished || checks === "failing";
+}
 
-/**
- * Order the "Sessions" list: sessions awaiting input first, then finished and
- * exited ones (work to review), then everything else by most-recently-used, falling
- * back to first-appearance order so rows without an MRU stamp don't move.
- */
-export function sortActiveSessions(
-  order: string[],
-  stateByWorktree: Record<string, SessionState>,
-  mru: Record<string, number>,
-): string[] {
-  const pos = new Map(order.map((id, i) => [id, i]));
-  return [...order].sort((a, b) => {
-    const ra = stateByWorktree[a] ? SESSION_ATTENTION_RANK[stateByWorktree[a]] : 0;
-    const rb = stateByWorktree[b] ? SESSION_ATTENTION_RANK[stateByWorktree[b]] : 0;
-    if (ra !== rb) return rb - ra;
-    const ma = mru[a] ?? 0;
-    const mb = mru[b] ?? 0;
-    if (ma !== mb) return mb - ma;
-    return (pos.get(a) ?? 0) - (pos.get(b) ?? 0);
-  });
+/** Whether an agent in any of these panes needs the user. Asked per pane, because
+ *  the one state a tab or session shows can hide another pane's. */
+export function panesNeedAttention(
+  paneIds: string[],
+  status: Record<string, AgentState>,
+  unseenFinished: Record<string, true>,
+): boolean {
+  return paneIds.some((id) => needsAttention({ state: status[id] ?? null, unseenFinished: !!unseenFinished[id] }));
 }
 
 /**
- * Sidebar activity ranking. Higher score sorts higher, so the worktrees
- * most likely to need attention float to the top.
- *
- * Signals available today: an open terminal (an agent is likely running here)
- * and dirty-file count. Live agent state layers on top in the sidebar sort.
+ * The order of the "Sessions" list, given the worktree of each open tab: where a
+ * worktree's first tab is. An agent's state changes every few seconds, so rows must
+ * never move for it (issue #14), nor for being used.
  */
-export function worktreeActivityScore(wt: Worktree, hasTerminal: boolean, dirty: number): number {
-  if (hasTerminal && dirty > 0) return 4; // active agent with uncommitted work
-  if (hasTerminal) return 3; // terminal open (agent likely running)
-  if (dirty > 0) return 2; // uncommitted changes, no terminal
-  if (wt.isPrimary) return 1; // main worktree anchor
-  return 0; // idle
+export function sortActiveSessions(order: string[]): string[] {
+  return [...new Set(order)];
 }
 
-/**
- * Stable activity sort: by score desc, then primary-first, then name — so
- * equal-activity rows don't jitter as statuses poll.
- */
-export function sortWorktrees(
-  worktrees: Worktree[],
-  openWorktreeIds: Set<string>,
-  statuses: Record<string, WorktreeStatus>,
-): Worktree[] {
-  return [...worktrees].sort((a, b) => {
-    const sa = worktreeActivityScore(a, openWorktreeIds.has(a.id), statuses[a.id]?.dirty ?? 0);
-    const sb = worktreeActivityScore(b, openWorktreeIds.has(b.id), statuses[b.id]?.dirty ?? 0);
-    if (sa !== sb) return sb - sa;
-    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
+/** The order of a repository's worktrees: its own folder, then by name. Rows never
+ *  move for terminals or edits. */
+export function sortWorktrees(worktrees: Worktree[]): Worktree[] {
+  return [...worktrees].sort((a, b) =>
+    a.isPrimary !== b.isPrimary ? (a.isPrimary ? -1 : 1) : a.name.localeCompare(b.name));
 }

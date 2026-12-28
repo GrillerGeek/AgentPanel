@@ -66,7 +66,7 @@ const VERBS: Record<AgentAlert["kind"], string> = {
 };
 
 /**
- * Work out what every agent is doing, note which ones finished unseen, and alert
+ * Work out what every agent is doing, note which ones finished or exited unseen, and alert
  * about what the user can't see. Runs once a second, also while the window is
  * hidden, and touches the store only when something changed.
  */
@@ -90,7 +90,9 @@ export function tickAgents(now: number, windowFocused: boolean): void {
     const finish = justFinished(paneId, watch, state, now);
     if (finish && !finish.seen) finished.set(paneId, finish);
     if (state === "awaiting" && prev[paneId] !== state && sameQuestion(paneId, watch, now)) known[paneId] = state;
-    if (state === "exited" && !exitedAgent(paneId)) known[paneId] = state;
+    const exit = state === "exited" ? exitedAgent(paneId) : undefined;
+    if (state === "exited" && !exit) known[paneId] = state;
+    if (exit && !exit.seen && prev[paneId] !== state && tabByPane.has(paneId)) unseen[paneId] = true;
     if (state === "running" || state === "awaiting") delete unseen[paneId];
   }
   for (const paneId of finished.keys()) if (tabByPane.has(paneId)) unseen[paneId] = true;

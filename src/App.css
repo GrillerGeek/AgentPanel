@@ -316,6 +316,23 @@ body,
   text-overflow: ellipsis;
 }
 
+.needs-you {
+  flex: 0 0 auto;
+  height: var(--ctl-row);
+  padding: 0 8px;
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--yellow);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.needs-you:hover {
+  background: var(--bg-hover);
+}
+
 .repo-list {
   flex: 1 1 auto;
   overflow-y: auto;

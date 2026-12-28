@@ -61,6 +61,12 @@ If a session has several terminals, the row shows the one that needs you most. T
 shows the same for that tab; point at it for the words. A ring means **Finished**. Opening the
 tab, or returning to the window while the tab is open, clears it, and so does new work there.
 
+Sessions stay in the order of their first tabs, whatever their agents do. The heading says how many
+need you, such as **2 need you**: those with an agent that needs your input, failed, or finished or
+exited while you were not looking. Click it, or press **Ctrl+Shift+A** (**Cmd+Shift+A** on macOS), to
+go to the next tab that needs you. Repeat to visit each in turn. Seeing a finish or an exit takes it
+off the count; an agent that waits or failed stays on it until that changes.
+
 AgentPanel also shows an alert when an agent finishes, needs your input or exits, unless you are
 looking at its tab in a window that has focus. Nor do you get one for a finish you just watched
 before leaving. Each alert names the agent and where it runs, and
@@ -81,11 +87,17 @@ agent's until the shell ends. The same is true of any agent that is killed inste
 one killed while it waits for you keeps showing **Needs your input**. Other programs, such as a
 build, show **Idle** even while they print.
 
-**Repositories** lists each repository with its worktrees. **primary** marks the repository's own
-folder. ↑ and ↓ count commits ahead of and behind upstream, ● counts changed files, and #
-is the pull request, colored by its checks. **Unavailable** means Git's status could not be
-read; point at it for the reason. A narrow sidebar hides ↑ and ↓ first. Point at a row to see
+**Repositories** lists each repository with its worktrees, its own folder first and the rest by
+name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
+upstream, ● counts changed files, and # is the pull request, colored by its checks.
+**Unavailable** means Git's status could not be read; point at it for the reason. A narrow sidebar hides ↑ and ↓ first. Point at a row to see
 its full name and those counts, or drag the sidebar's edge to widen it.
+
+Type in **Filter repositories** to find a repository or branch by name. **Needs attention** shows only
+worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks
+fail. **Uncommitted** shows only those with changed files. With both on, a worktree that matches
+either is shown. Collapsed repositories are searched too. If some worktrees could not be checked, or
+not yet, an empty list says so.
 
 Point at a row, or move to it with Tab, to show the button at its end. It closes or detaches a
 session, removes a repository from AgentPanel, or removes a worktree; point at the button to see

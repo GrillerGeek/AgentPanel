@@ -333,6 +333,28 @@ describe("exits", () => {
     noteExit("p2", 0);
     pass(3);
     expect(alerts()).toEqual(["claude exited in shop-api / main"]);
+    expect(unseen()).toEqual(["p1"]);
+  });
+
+  it("marks an agent's exit as unseen once, until the tab is shown", () => {
+    markAgentPane("p1", "claude");
+    pass(1);
+    noteExit("p1", 0);
+    pass(1);
+    expect(unseen()).toEqual(["p1"]);
+    s().setActiveTab("t1");
+    s().setActiveTab("t3");
+    pass(3);
+    expect(unseen()).toEqual([]);
+  });
+
+  it("does not mark an exit the user saw before leaving within the second", () => {
+    markAgentPane("p1", "claude");
+    s().setActiveTab("t1");
+    pass(1);
+    noteExit("p1", 0);
+    s().setActiveTab("t3");
+    pass(3);
     expect(unseen()).toEqual([]);
   });
 });

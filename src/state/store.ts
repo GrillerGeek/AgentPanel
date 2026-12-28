@@ -18,7 +18,7 @@ import type {
   Worktree,
   WorktreeStatus,
 } from "../types";
-import { aggregateAgentState, agentStateLabel, type AgentState } from "./activity";
+import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
 import { paneBusy } from "./agentRuntime";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
@@ -182,11 +182,8 @@ interface AppState {
   /** live per-pane agent state (running/idle/awaiting/exited), keyed by paneId;
    *  recomputed by a 1s ticker from agentRuntime.ts */
   agentStatus: Record<string, AgentState>;
-  /** panes whose agent finished while nobody was looking, by paneId; not saved */
+  /** panes whose agent finished or exited while nobody was looking, by paneId; not saved */
   unseenFinished: Record<string, true>;
-  /** most-recently-used stamp per worktree (higher = more recent), bumped when
-   *  the active worktree changes; orders the Active-terminals list (issue #14) */
-  worktreeMru: Record<string, number>;
   /** per-session notes, keyed by worktree id (= path); shared by a worktree's tabs */
   notes: Record<string, string>;
   /** whether the notes side panel is open (global toggle) */
@@ -264,6 +261,9 @@ interface AppState {
   /** make a worktree the active one (its tabs fill the tab bar), returning to the
    *  tab last used in it */
   setActiveWorktree: (worktreeId: string) => void;
+  /** go to the next tab with an agent that needs the user, in the order of the
+   *  session list, and start over after the last; does nothing if there is none */
+  goToNextWaiting: () => void;
   /** set (replace) the note text for a worktree */
   setNote: (worktreeId: string, text: string) => void;
   /** open/close the notes side panel */
@@ -386,7 +386,6 @@ export const useStore = create<AppState>((set, get) => ({
   lastTabByWorktree: {},
   agentStatus: {},
   unseenFinished: {},
-  worktreeMru: {},
   notes: readNotes(),
   notesOpen: readNotesOpen(),
   diffComments: readDiffComments(),
@@ -892,6 +891,19 @@ export const useStore = create<AppState>((set, get) => ({
         : s;
     }),
 
+  goToNextWaiting: () => {
+    const { terminals, activeTabId, agentStatus, unseenFinished } = get();
+    const tabs = sortActiveSessions(terminals.map((t) => t.worktreeId))
+      .flatMap((wt) => terminals.filter((t) => t.worktreeId === wt));
+    const after = tabs.findIndex((t) => t.id === activeTabId) + 1;
+    const next = [...tabs.slice(after), ...tabs.slice(0, after)]
+      .find((t) => panesNeedAttention(t.panes.map((p) => p.id), agentStatus, unseenFinished));
+    if (!next) return;
+    get().setActiveTab(next.id);
+    // Showing a tab does this too, but not for the one that is already shown.
+    get().markSeen(next.id);
+  },
+
   setActiveWorktree: (worktreeId) =>
     set((s) => {
       const tabs = s.terminals.filter((t) => t.worktreeId === worktreeId);
@@ -1232,20 +1244,6 @@ export function sessionName(
     ?? tabs.find((t) => t.remote)?.title
     ?? "terminal";
 }
-
-// Bump the active worktree's MRU stamp whenever it changes. A subscriber (rather
-// than edits at every activeTabId mutation site) catches all paths — tab clicks,
-// session clicks, opens, closes — in one place. The module-level guard makes the
-// re-entrant notification from setState a no-op.
-let lastMruWorktree: string | null = null;
-let mruCounter = 0;
-useStore.subscribe((s) => {
-  const wt = selectActiveWorktreeId(s);
-  if (wt && wt !== lastMruWorktree) {
-    lastMruWorktree = wt;
-    useStore.setState({ worktreeMru: { ...s.worktreeMru, [wt]: ++mruCounter } });
-  }
-});
 
 // Showing a tab, by whatever route, marks what finished in it as seen, and a pane
 // that is gone leaves no mark behind.

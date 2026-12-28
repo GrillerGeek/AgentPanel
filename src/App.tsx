@@ -12,6 +12,7 @@ import { NotesPanel } from "./components/NotesPanel";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { TelemetryBanner } from "./components/TelemetryBanner";
 import { useStore } from "./state/store";
+import { sortActiveSessions } from "./state/activity";
 import { tickAgents } from "./state/agentTicker";
 import { applyTheme, schemeBySlug } from "./themes/apply";
 import { runBenchmark } from "./lib/bench";
@@ -323,7 +324,7 @@ function App() {
 
       // Jump across worktrees (sessions), not just tabs.
       if (action === "nextSession" || action === "prevSession") {
-        const order = [...new Set(terminals.map((tt) => tt.worktreeId))];
+        const order = sortActiveSessions(terminals.map((tt) => tt.worktreeId));
         if (order.length > 1) {
           take();
           const cur = terminals.find((tt) => tt.id === activeTabId)?.worktreeId ?? "";
@@ -337,7 +338,11 @@ function App() {
         return;
       }
 
-      if (action === "newTerminal" && activeTabId) {
+      if (action === "nextWaiting") {
+        // Taken even when nothing needs you, so it never reaches the shell.
+        take();
+        st.goToNextWaiting();
+      } else if (action === "newTerminal" && activeTabId) {
         take();
         st.duplicateActiveTerminal();
       } else if (action === "closeTerminal" && activeTabId) {

@@ -226,7 +226,7 @@ describe("noteExit", () => {
     markAgentPane("p1", "claude --resume");
     noteExit("p1", 0);
     noteExit("p1", 0);
-    expect(exitedAgent("p1")).toEqual({ name: "claude" });
+    expect(exitedAgent("p1")).toEqual({ name: "claude", seen: false });
     noteOutput("p2", "$ ");
     noteExit("p2", 0);
     expect(exitedAgent("p2")).toBeUndefined();
@@ -235,7 +235,7 @@ describe("noteExit", () => {
   it("counts a pane that Herdr reports on as an agent's", () => {
     noteHerdrState("p1", "idle");
     noteExit("p1", 0);
-    expect(exitedAgent("p1")).toEqual({ name: undefined });
+    expect(exitedAgent("p1")).toEqual({ name: undefined, seen: false });
     noteHerdrState("p2", null);
     noteExit("p2", 0);
     expect(exitedAgent("p2")).toBeUndefined();

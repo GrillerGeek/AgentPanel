@@ -1,15 +1,16 @@
 import { describe, it, expect } from "vitest";
 import {
-  worktreeActivityScore,
   sortWorktrees,
   sortActiveSessions,
   detectAgentState,
   aggregateAgentState,
+  needsAttention,
+  panesNeedAttention,
   sessionState,
   type AgentState,
   type PaneRuntime,
 } from "./activity";
-import type { Worktree, WorktreeStatus } from "../types";
+import type { Worktree } from "../types";
 
 function wt(id: string, opts: Partial<Worktree> = {}): Worktree {
   return {
@@ -23,91 +24,32 @@ function wt(id: string, opts: Partial<Worktree> = {}): Worktree {
   };
 }
 
-describe("worktreeActivityScore", () => {
-  const w = wt("a");
-  it("ranks terminal+dirty highest, then terminal, then dirty, then primary, then idle", () => {
-    expect(worktreeActivityScore(w, true, 3)).toBe(4);
-    expect(worktreeActivityScore(w, true, 0)).toBe(3);
-    expect(worktreeActivityScore(w, false, 2)).toBe(2);
-    expect(worktreeActivityScore(wt("a", { isPrimary: true }), false, 0)).toBe(1);
-    expect(worktreeActivityScore(w, false, 0)).toBe(0);
+describe("list order", () => {
+  it("never moves rows for state or edits", () => {
+    const wts = [wt("b"), wt("a"), wt("main", { isPrimary: true })];
+    expect(sortWorktrees(wts).map((w) => w.name)).toEqual(["main", "a", "b"]);
+    expect(sortActiveSessions(["x", "y"])).toEqual(["x", "y"]);
+  });
+
+  it("lists a session once, where its first tab is", () => {
+    expect(sortActiveSessions(["b", "a", "b", "c", "a"])).toEqual(["b", "a", "c"]);
   });
 });
 
-describe("sortWorktrees", () => {
-  it("floats active/dirty worktrees above idle ones", () => {
-    const list = [wt("idle"), wt("dirty"), wt("running")];
-    const openIds = new Set(["running"]); // worktree ids with an open terminal
-    const statuses: Record<string, WorktreeStatus> = {
-      dirty: { branch: "dirty", dirty: 2, ahead: 0, behind: 0, lastCommit: null },
-    };
-    const sorted = sortWorktrees(list, openIds, statuses);
-    expect(sorted.map((w) => w.id)).toEqual(["running", "dirty", "idle"]);
-  });
+describe("needsAttention", () => {
+  it.each([
+    [{ state: "awaiting", unseenFinished: false }, true], [{ state: "idle", unseenFinished: true }, true],
+    [{ state: "failed", unseenFinished: false }, true], [{ state: null, unseenFinished: false, checks: "failing" }, true],
+    [{ state: "running", unseenFinished: false }, false], [{ state: null, unseenFinished: false }, false],
+    [{ state: "exited", unseenFinished: true }, true], [{ state: "exited", unseenFinished: false }, false],
+    [{ state: "disconnected", unseenFinished: false }, false], [{ state: "unknown", unseenFinished: false }, false],
+    [{ state: "idle", unseenFinished: false, checks: "pending" }, false],
+  ] as const)("%o needs attention: %s", (i, want) => expect(needsAttention(i)).toBe(want));
 
-  it("keeps a stable name order for equal activity", () => {
-    const list = [wt("c"), wt("a"), wt("b")];
-    const sorted = sortWorktrees(list, new Set(), {});
-    expect(sorted.map((w) => w.id)).toEqual(["a", "b", "c"]);
-  });
-
-  it("puts the primary above other idle worktrees", () => {
-    const list = [wt("feature"), wt("main", { isPrimary: true })];
-    const sorted = sortWorktrees(list, new Set(), {});
-    expect(sorted[0].id).toBe("main");
-  });
-});
-
-describe("sortActiveSessions (issue #14: no jumping)", () => {
-  it("floats awaiting above exited, and exited above running/idle", () => {
-    const states: Record<string, AgentState> = {
-      a: "idle",
-      b: "exited",
-      c: "awaiting",
-      d: "running",
-    };
-    expect(sortActiveSessions(["a", "b", "c", "d"], states, {})).toEqual(["c", "b", "a", "d"]);
-  });
-
-  it("floats an unseen finish as it does an exit", () => {
-    expect(sortActiveSessions(["a", "b", "c"], { a: "idle", b: "finished", c: "awaiting" }, {})).toEqual(["c", "b", "a"]);
-  });
-
-  it("ignores the running/idle distinction — a flapping session must not move", () => {
-    const mru = { a: 3, b: 2, c: 1 };
-    const before = sortActiveSessions(
-      ["a", "b", "c"],
-      { a: "idle", b: "running", c: "idle" },
-      mru,
-    );
-    // b's agent goes quiet (running -> idle), a's agent prints (idle -> running):
-    const after = sortActiveSessions(
-      ["a", "b", "c"],
-      { a: "running", b: "idle", c: "idle" },
-      mru,
-    );
-    expect(after).toEqual(before);
-  });
-
-  it("orders non-attention sessions by most-recently-used", () => {
-    const states: Record<string, AgentState> = { a: "idle", b: "running", c: "idle" };
-    expect(sortActiveSessions(["a", "b", "c"], states, { a: 1, b: 5, c: 3 })).toEqual([
-      "b",
-      "c",
-      "a",
-    ]);
-  });
-
-  it("breaks ties within an attention bucket by most-recently-used", () => {
-    const states: Record<string, AgentState> = { a: "awaiting", b: "awaiting", c: "idle" };
-    expect(sortActiveSessions(["a", "b", "c"], states, { a: 1, b: 2 })).toEqual(["b", "a", "c"]);
-  });
-
-  it("falls back to first-appearance order when MRU is missing", () => {
-    const states: Record<string, AgentState> = { a: "idle", b: "idle", c: "idle" };
-    expect(sortActiveSessions(["a", "b", "c"], states, {})).toEqual(["a", "b", "c"]);
-    // A session with no recorded state (no panes reported yet) also keeps its place.
-    expect(sortActiveSessions(["a", "b"], {}, {})).toEqual(["a", "b"]);
+  it("looks at every pane, so one can't hide another", () => {
+    expect(panesNeedAttention(["a", "b"], { a: "disconnected", b: "awaiting" }, {})).toBe(true);
+    expect(panesNeedAttention(["a", "b"], { a: "running", b: "idle" }, { b: true })).toBe(true);
+    expect(panesNeedAttention(["a"], { a: "running", b: "awaiting" }, {})).toBe(false);
   });
 });
 
@@ -177,6 +119,8 @@ describe("aggregateAgentState", () => {
   it("returns the most attention-worthy state", () => {
     expect(aggregateAgentState(["idle", "running", "awaiting"])).toBe("awaiting");
     expect(aggregateAgentState(["idle", "exited", "running"])).toBe("exited");
+    expect(aggregateAgentState(["disconnected", "awaiting"])).toBe("awaiting");
+    expect(aggregateAgentState(["exited", "disconnected", "failed"])).toBe("failed");
     expect(aggregateAgentState(["idle", "running"])).toBe("running");
     expect(aggregateAgentState([])).toBeNull();
   });
@@ -188,10 +132,16 @@ describe("sessionState", () => {
       Object.fromEntries(unseen.map((i) => [`p${i}`, true as const])));
 
   it("shows an unseen finish over idle and exited panes", () => {
-    for (const s of ["idle", "exited", "unknown"] as const) {
+    for (const s of ["idle", "unknown"] as const) {
       expect(state([s])).toBe("finished");
       expect(state([s, "exited"])).toBe("finished");
     }
+  });
+
+  it("shows an unseen exit as an exit", () => {
+    expect(state(["exited"])).toBe("exited");
+    expect(state(["exited", "idle"])).toBe("exited");
+    expect(state(["exited", "idle"], [0, 1])).toBe("finished");
   });
 
   it("shows what needs you, and work, over an unseen finish", () => {

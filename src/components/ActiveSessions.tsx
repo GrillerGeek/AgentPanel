@@ -1,7 +1,9 @@
 import { useMemo } from "react";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
+import { IS_MAC } from "../lib/platform";
 import {
   agentStateLabel,
+  panesNeedAttention,
   sessionState,
   sessionStatusText,
   sortActiveSessions,
@@ -23,40 +25,44 @@ export function ActiveSessions() {
   const activeWorktreeId = useStore(selectActiveWorktreeId);
   const agentStatus = useStore((s) => s.agentStatus);
   const unseenFinished = useStore((s) => s.unseenFinished);
-  const worktreeMru = useStore((s) => s.worktreeMru);
   const setActiveWorktree = useStore((s) => s.setActiveWorktree);
+  const goToNextWaiting = useStore((s) => s.goToNextWaiting);
   const requestCloseSession = useStore((s) => s.requestCloseSession);
 
-  // Distinct worktrees with terminals, in first-appearance order, with terminal
-  // counts (a split tab has two) and an aggregated agent state (most
-  // attention-worthy pane wins).
+  // Distinct worktrees with terminals, with terminal counts (a split tab has two)
+  // and an aggregated agent state (most attention-worthy pane wins).
+  const order = sortActiveSessions(terminals.map((t) => t.worktreeId));
   const counts = new Map<string, number>();
-  const order: string[] = [];
   const stateByWorktree: Record<string, SessionState> = {};
-  for (const t of terminals) {
-    if (!counts.has(t.worktreeId)) order.push(t.worktreeId);
-    counts.set(t.worktreeId, (counts.get(t.worktreeId) ?? 0) + t.panes.length);
-  }
+  let needYou = 0;
   for (const wtId of order) {
-    const panes = terminals.filter((t) => t.worktreeId === wtId).flatMap((t) => t.panes);
-    const agg = sessionState(panes.map((p) => p.id), agentStatus, unseenFinished);
+    const paneIds = terminals.filter((t) => t.worktreeId === wtId).flatMap((t) => t.panes.map((p) => p.id));
+    counts.set(wtId, paneIds.length);
+    const agg = sessionState(paneIds, agentStatus, unseenFinished);
     if (agg) stateByWorktree[wtId] = agg;
+    if (panesNeedAttention(paneIds, agentStatus, unseenFinished)) needYou++;
   }
+  const needYouText = `${needYou} ${needYou === 1 ? "needs" : "need"} you`;
 
   if (order.length === 0) return null;
-
-  // Attention queue: awaiting > finished or exited > most-recently-used. Running/idle don't
-  // affect position — that state flaps as agents pause between output bursts and
-  // sorting on it made rows jump around (issue #14).
-  const sortedOrder = sortActiveSessions(order, stateByWorktree, worktreeMru);
 
   return (
     <div className="sessions">
       <div className="sidebar-header">
         <span>Sessions</span>
+        {needYou > 0 && (
+          <button
+            className="needs-you"
+            aria-label={`${needYouText}: go to the next one`}
+            title={`Go to the next one (${IS_MAC ? "Cmd" : "Ctrl"}+Shift+A)`}
+            onClick={goToNextWaiting}
+          >
+            {needYouText}
+          </button>
+        )}
       </div>
       <div className="session-list">
-        {sortedOrder.map((worktreeId) => {
+        {order.map((worktreeId) => {
           const remoteTab = terminals.find((t) => t.worktreeId === worktreeId && t.remote);
           const imported = terminals.find((t) => t.worktreeId === worktreeId && t.attachment);
           const detaches = !!(imported || remoteTab);

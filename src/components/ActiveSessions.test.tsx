@@ -111,3 +111,53 @@ describe("row", () => {
     expect(session(/^claude/)).toHaveAttribute("title", "claude\nbuildbox / agentpanel / /x");
   });
 });
+
+describe("what needs you", () => {
+  const heading = () => screen.queryByRole("button", { name: /needs? you/ });
+
+  it("counts sessions, not terminals", () => {
+    renderSessions(
+      { branch: "a", repo: "r", state: "awaiting", tabs: [2, 1] },
+      { branch: "b", repo: "r", state: "failed" },
+      { branch: "c", repo: "r", state: "idle" },
+      { branch: "d", repo: "r", state: "disconnected" },
+    );
+    act(() => useStore.setState((s) => ({ agentStatus: { ...s.agentStatus, "r/a#0.1": "awaiting", "r/a#1.0": "awaiting" } })));
+    expect(heading()).toHaveTextContent("2 need you");
+    act(() => useStore.setState({ unseenFinished: { "r/c#0.0": true } }));
+    expect(heading()).toHaveTextContent("3 need you");
+  });
+
+  it("says what a click does, and is not there when nothing needs you", () => {
+    renderSessions({ branch: "a", repo: "r", state: "awaiting" });
+    expect(heading()).toHaveAccessibleName("1 needs you: go to the next one");
+    act(() => useStore.setState({ agentStatus: { "r/a#0.0": "running" } }));
+    expect(heading()).toBeNull();
+  });
+
+  it("goes to each tab in list order, wraps, and drops a finish once seen", async () => {
+    // Opened in turn: a, b, a again. The list shows a's tabs together.
+    renderSessions({ branch: "a", repo: "r", tabs: [1, 1] }, { branch: "b", repo: "r" }, { branch: "c", repo: "r" });
+    const [a0, a1, b, c] = useStore.getState().terminals;
+    act(() => useStore.setState({
+      terminals: [a0, b, a1, c], activeTabId: a0.id,
+      agentStatus: { "r/a#1.0": "awaiting", "r/b#0.0": "idle", "r/c#0.0": "awaiting" },
+      unseenFinished: { "r/b#0.0": true },
+    }));
+    expect(heading()).toHaveTextContent("3 need you");
+    const visited = [];
+    for (let i = 0; i < 4; i++) {
+      await userEvent.click(heading()!);
+      visited.push(useStore.getState().activeTabId);
+    }
+    expect(visited).toEqual([a1.id, b.id, c.id, a1.id]);
+    expect(heading()).toHaveTextContent("2 need you");
+  });
+
+  it("keeps rows where they are when their state changes or they are used", () => {
+    renderSessions({ branch: "a", repo: "r", state: "idle" }, { branch: "b", repo: "r", state: "idle" });
+    const rows = () => screen.getAllByRole("button", { name: /^[ab] r/ }).map((el) => el.textContent![0]);
+    act(() => useStore.setState({ agentStatus: { "r/b#0.0": "awaiting" }, activeTabId: "r/b#0" }));
+    expect(rows()).toEqual(["a", "b"]);
+  });
+});

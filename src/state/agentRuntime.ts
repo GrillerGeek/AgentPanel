@@ -65,7 +65,7 @@ export function reportsStatus(paneId: string): boolean {
 }
 
 /** The agent that ended when the pane exited, if it ran one. */
-export function exitedAgent(paneId: string): { name?: string } | undefined {
+export function exitedAgent(paneId: string): Finish | undefined {
   return runtime.get(paneId)?.exitedAgent;
 }
 
@@ -99,6 +99,7 @@ export function setPanesInView(paneIds: ReadonlySet<string>): void {
     if (!r) continue;
     r.outputSeen = true;
     if (r.reportedDone) r.reportedDone.seen = true;
+    if (r.exitedAgent) r.exitedAgent.seen = true;
   }
 }
 
@@ -281,7 +282,7 @@ export function noteExit(paneId: string, code?: number): void {
   const r = entry(paneId);
   if (!r.exited) {
     const ranAgent = r.agent || reportedState(r.herdrState ?? null) !== "unknown";
-    r.exitedAgent = ranAgent ? { name: agentName(paneId) } : undefined;
+    r.exitedAgent = ranAgent ? finishNow(paneId) : undefined;
     // The exit says it all.
     if (ranAgent) r.reportedDone = undefined;
   }

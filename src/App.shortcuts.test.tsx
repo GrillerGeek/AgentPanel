@@ -116,6 +116,35 @@ describe("Settings from the palette", () => {
   });
 });
 
+describe("Ctrl+Shift+A", () => {
+  // fireEvent returns false when the key was consumed
+  const press = () => fireEvent.keyDown(window, { key: "A", ctrlKey: true, shiftKey: true });
+  const waiting = () => {
+    const tab = s().terminals[0];
+    act(() => useStore.setState({
+      terminals: [tab, { ...tab, id: "t2", worktreeId: "/wt2", panes: [{ id: "p3" }] }], agentStatus: { p3: "awaiting" },
+    }));
+  };
+
+  it("goes to the tab that needs you", () => {
+    waiting();
+    expect(press()).toBe(false);
+    expect(s().activeTabId).toBe("t2");
+  });
+
+  it("stays put when nothing needs you, and keeps the key from the terminal", () => {
+    expect(press()).toBe(false);
+    expect(s().activeTabId).toBe("t1");
+  });
+
+  it("does nothing behind an open dialog, like the other tab shortcuts", () => {
+    waiting();
+    act(() => void s().requestConfirm({ message: "Remove?" }));
+    press();
+    expect(s().activeTabId).toBe("t1");
+  });
+});
+
 describe("closing from the window", () => {
   it("asks on Ctrl+W when an agent is working", () => {
     fireEvent.keyDown(window, { key: "w", ctrlKey: true });
