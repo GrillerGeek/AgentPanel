@@ -6,6 +6,7 @@ import { DiffView } from "./DiffView";
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
 import { draftKey } from "../lib/diffDrafts";
+import type { DiffComment } from "../types";
 
 const platform = vi.hoisted(() => ({ mac: false }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -80,7 +81,7 @@ describe("DiffView", () => {
 
     const stored = useStore.getState().diffComments[WORKTREE_ID];
     expect(stored).toHaveLength(1);
-    expect(stored[0]).toMatchObject({ file: "src/a.ts", line: 11, code: "const b = 2;", body: "too clever" });
+    expect(stored[0]).toMatchObject({ file: "src/a.ts", line: 11, code: "const b = 2;", before: "const a = 1;", body: "too clever" });
   });
 
   it("will not add an empty comment", async () => {
@@ -98,6 +99,16 @@ describe("DiffView", () => {
     expect(await screen.findByText("existing")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /delete comment/i }));
     expect(useStore.getState().diffComments[WORKTREE_ID]).toHaveLength(0);
+  });
+
+  it("shows the error, not an empty diff, when the first load fails, and still the comments", async () => {
+    useStore.setState({ diffComments: { [WORKTREE_ID]: [{ id: "c1", file: "src/a.ts", line: 11, code: "const b = 2;", body: "existing" }] } });
+    vi.mocked(invoke).mockRejectedValue("index file corrupt");
+    renderDiffView();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read this diff: index file corrupt");
+    expect(screen.queryByText(/nothing to show/i)).toBeNull();
+    expect(screen.getByText("existing")).toBeInTheDocument();
+    expect(screen.queryByText("The code has changed since these comments")).toBeNull();
   });
 
   it("shows a message instead of an empty pane when the patch is empty", async () => {
@@ -261,6 +272,30 @@ describe("refreshing an open diff", () => {
     expect(before.selectionStart).toBe(3);
   });
 
+  it("moves an open comment box with its line, without taking its focus or caret", async () => {
+    const lineOf = (el: HTMLElement) => el.closest(".diff-comment-editor")!.previousElementSibling!.querySelector("[data-testid]")?.getAttribute("data-testid");
+    vi.mocked(invoke).mockResolvedValue("@@ -10,4 +10,4 @@\n const a = 1;\n+const b = 2;\n x\n y\n");
+    const { rerender } = render(view(0));
+    await userEvent.click(await screen.findByTestId("diff-line-11"));
+    await userEvent.type(box(), "Half");
+    const before = box();
+    before.setSelectionRange(2, 2);
+    expect(lineOf(before)).toBe("diff-line-11");
+    // Down past lines that stay, away as outdated, and back up again.
+    for (const [nonce, patch, line] of [
+      [1, "@@ -10,2 +10,4 @@\n const a = 1;\n+new\n+more\n+const b = 2;\n", "diff-line-13"],
+      [2, "@@ -10,2 +10,4 @@\n const a = 1;\n+new\n+more\n+const c = 2;\n", undefined],
+      [3, PATCH, "diff-line-11"],
+    ] as const) {
+      vi.mocked(invoke).mockResolvedValue(patch);
+      rerender(view(nonce));
+      await waitFor(() => expect(lineOf(box())).toBe(line));
+      expect(box()).toBe(before);
+      expect(before).toHaveFocus();
+      expect(before.selectionStart).toBe(2);
+    }
+  });
+
   it("does not take focus from elsewhere, or refill an emptied edit", async () => {
     useStore.setState({
       diffComments: { [WORKTREE_ID]: [{ id: "c1", file: "src/a.ts", line: 10, code: "const a = 1;", body: "Original" }] },
@@ -407,5 +442,112 @@ describe("saving with the keyboard", () => {
     platform.mac = mac;
     fireEvent.keyDown(await open(), { key: "Enter", ...keys });
     expect(count()).toBe(saved);
+  });
+});
+
+describe("comments whose code moved or changed", () => {
+  const MOVED = "@@ -10,2 +10,4 @@\n+top\n+more\n const a = 1;\n+const b = 2;\n";
+  const CHANGED = "@@ -10,1 +10,2 @@\n const a = 1;\n+const b = 3;\n";
+  const OUTDATED = "The code has changed since these comments";
+  const comment: DiffComment = { id: "c1", file: "src/a.ts", line: 11, code: "const b = 2;", before: "const a = 1;", body: "Why?" };
+  const oldDraft = draftKey(WORKTREE_ID, "src/a.ts", 11, { code: "const b = 2;", before: "const a = 1;" });
+  const saved = () => useStore.getState().diffComments[WORKTREE_ID];
+  const drafts = () => useStore.getState().diffDrafts;
+  const box = () => screen.getByRole("textbox");
+  const button = (name: string) => screen.getByRole("button", { name });
+  const show = async (patch: string, state: { comments?: DiffComment[]; diffDrafts?: Record<string, string> }) => {
+    vi.mocked(invoke).mockResolvedValue(patch);
+    useStore.setState({ diffComments: { [WORKTREE_ID]: state.comments ?? [] }, diffDrafts: state.diffDrafts ?? {} });
+    renderDiffView();
+    await screen.findByText("const a = 1;");
+  };
+
+  it("shows a comment below its code, and leaves the saved one as it is", async () => {
+    await show(MOVED, { comments: [comment] });
+    expect(within(screen.getByTestId("diff-line-13").parentElement!).getByText("Why?")).toBeInTheDocument();
+    expect(screen.queryByText(OUTDATED)).toBeNull();
+    expect(saved()).toEqual([comment]);
+  });
+
+  it("shows an outdated comment above the diff with its original code", async () => {
+    await show(CHANGED, { comments: [comment] });
+    const old = screen.getByText("const b = 2;");
+    expect(screen.getByText(OUTDATED).compareDocumentPosition(old)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(old.compareDocumentPosition(screen.getByTestId("diff-line-10"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText("Line 11")).toBeInTheDocument();
+    expect(screen.getByText("Why?")).toBeInTheDocument();
+  });
+
+  it("edits and deletes an outdated comment", async () => {
+    await show(CHANGED, { comments: [comment] });
+    await userEvent.click(button("Edit comment"));
+    await userEvent.type(box(), " Really");
+    await userEvent.click(button("Save comment"));
+    expect(saved()).toEqual([{ ...comment, body: "Why? Really" }]);
+    await userEvent.click(button("Delete comment"));
+    expect(saved()).toEqual([]);
+    expect(screen.queryByText(OUTDATED)).toBeNull();
+  });
+
+  it("shows outdated comments when the diff has no text left", async () => {
+    vi.mocked(invoke).mockResolvedValue("Binary files a/src/a.ts and b/src/a.ts differ\n");
+    useStore.setState({ diffComments: { [WORKTREE_ID]: [comment, { ...comment, id: "c2", line: null, code: "", body: "All of it" }] } });
+    renderDiffView();
+    expect(await screen.findByText("Binary file — no text diff.")).toBeInTheDocument();
+    expect(screen.getByText("Why?")).toBeInTheDocument();
+    expect(screen.getByText("All of it")).toBeInTheDocument();
+  });
+
+  it("opens a draft on the line its code moved to, and saves it there", async () => {
+    await show(MOVED, { diffDrafts: { [oldDraft]: "Half" } });
+    expect(within(screen.getByTestId("diff-line-13")).getByText("Draft")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("diff-line-11"));
+    expect(box()).toHaveValue("");
+    await userEvent.click(screen.getByTestId("diff-line-13"));
+    expect(box()).toHaveValue("Half");
+    await userEvent.click(button("Add comment"));
+    expect(saved()).toEqual([{ id: expect.any(String), file: "src/a.ts", line: 13, code: "const b = 2;", before: "const a = 1;", body: "Half" }]);
+    expect(drafts()).toEqual({});
+  });
+
+  it("opens and saves an outdated draft with its original code", async () => {
+    await show(CHANGED, { diffDrafts: { [oldDraft]: "Half" } });
+    expect(screen.getByText(OUTDATED)).toBeInTheDocument();
+    expect(screen.getByText("Half")).toBeInTheDocument();
+    await userEvent.click(button("Edit draft"));
+    await userEvent.type(box(), " done");
+    await userEvent.click(button("Add comment"));
+    expect(saved()).toEqual([{ ...comment, id: expect.any(String), body: "Half done" }]);
+    expect(drafts()).toEqual({});
+  });
+
+  it("keeps an outdated draft open while its text is empty, and discards it on Cancel", async () => {
+    await show(CHANGED, { diffDrafts: { [oldDraft]: "Half" } });
+    await userEvent.click(button("Edit draft"));
+    await userEvent.clear(box());
+    await userEvent.type(box(), "New");
+    expect(drafts()).toEqual({ [oldDraft]: "New" });
+    await userEvent.click(button("Cancel"));
+    expect(drafts()).toEqual({});
+    expect(screen.queryByText(OUTDATED)).toBeNull();
+  });
+
+  it("deletes an outdated draft without opening it", async () => {
+    await show(CHANGED, { diffDrafts: { [oldDraft]: "Half" } });
+    await userEvent.click(button("Delete draft"));
+    expect(drafts()).toEqual({});
+  });
+
+  it("shows drafts from an older version by their line number", async () => {
+    await show(CHANGED, {
+      diffDrafts: { [draftKey(WORKTREE_ID, "src/a.ts", 10)]: "On ten", [draftKey(WORKTREE_ID, "src/a.ts", 80)]: "On eighty" },
+    });
+    expect(screen.getByText("Line 80")).toBeInTheDocument();
+    expect(screen.getByText("On eighty")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("diff-line-10"));
+    expect(box()).toHaveValue("On ten");
+    await userEvent.click(button("Add comment"));
+    expect(saved()[0]).toMatchObject({ line: 10, code: "const a = 1;", after: "const b = 3;" });
+    expect(Object.values(drafts())).toEqual(["On eighty"]);
   });
 });

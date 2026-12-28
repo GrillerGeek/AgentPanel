@@ -397,6 +397,91 @@ describe("sendReviewToAgent", () => {
     });
   });
 
+  describe("finding the code again", () => {
+    const FILES = ["a.ts", "b.ts"];
+    let patches: Record<string, string>;
+    /** Answers as the backend does; a file without a patch can't be read. */
+    const backend = (files: string[] | null = FILES) =>
+      vi.mocked(invoke).mockImplementation(async (c, args) => {
+        if (c === "pty_foreground_busy") return true;
+        if (c.endsWith("worktree_diff")) {
+          if (!files) throw "index file corrupt";
+          return files.map((path) => ({ path, status: "modified", added: 1, removed: 0, binary: false }));
+        }
+        const patch = patches[(args as { file: string }).file];
+        if (patch === undefined) throw "too large";
+        return patch;
+      });
+    const comment = (file: string, line: number | null, code: string) =>
+      s().addDiffComment("/wt1", { file, line, code, body: "fix " + (code || file) });
+    const sent = () => writerSpy.mock.calls.at(-1)![0] as string;
+    const NOTE = "(the code has changed since this comment)";
+
+    beforeEach(() => {
+      patches = { "a.ts": "@@ -8,1 +8,2 @@\n one()\n+two()\n" };
+      backend();
+      useStore.setState({ worktrees: { r1: [{ id: "/wt1", repoId: "r1", path: "/real/wt1", name: "b", branch: "b", isPrimary: false }] } });
+      runAgent("p1", "claude");
+    });
+
+    it("sends the line the code is on now, and marks code that changed", async () => {
+      comment("a.ts", 4, "two()");
+      comment("a.ts", 8, "gone()");
+      const before = s().diffComments;
+      await send();
+      expect(sent()).toContain("  line 9: two()\n");
+      expect(sent()).toContain(`  line 8 ${NOTE}: gone()\n`);
+      expect(invoke).toHaveBeenCalledWith("worktree_file_patch", { path: "/real/wt1", file: "a.ts" });
+      expect(s().diffComments).toBe(before);
+    });
+
+    it("marks comments on a file that left the diff, but not one on a whole file that is in it", async () => {
+      comment("gone.ts", 4, "two()");
+      comment("gone.ts", null, "");
+      comment("a.ts", null, "");
+      await send();
+      expect(sent()).toContain(`  line 4 ${NOTE}: two()\n`);
+      expect(sent()).toContain(`  (whole file) ${NOTE}\n    -> fix gone.ts`);
+      expect(sent()).toContain("  (whole file)\n    -> fix a.ts");
+    });
+
+    it("sends a comment as it was saved, unmarked, when its patch can't be read", async () => {
+      comment("b.ts", 4, "x()");
+      comment("a.ts", 4, "two()");
+      await send();
+      expect(sent()).toContain("  line 4: x()\n");
+      expect(sent()).toContain("  line 9: two()\n");
+      expect(sent()).not.toContain(NOTE);
+    });
+
+    it("does the same for all when the list of files can't be read", async () => {
+      backend(null);
+      comment("a.ts", 4, "two()");
+      await send();
+      expect(sent()).toBe(composeReviewPrompt(s().diffComments["/wt1"]));
+    });
+
+    it("asks the remote computer about a remote worktree", async () => {
+      const remote = { endpoint: { executable: "hc", session: "work" }, coreId: "c", machine: "devbox", machineId: "m", session: null };
+      useStore.setState({ worktrees: { r1: [{ ...s().worktrees.r1[0], remote }] } });
+      comment("a.ts", 4, "two()");
+      await send();
+      expect(invoke).toHaveBeenCalledWith("remote_worktree_file_patch", { repoId: "r1", path: "/real/wt1", file: "a.ts" });
+      expect(sent()).toContain("  line 9: two()\n");
+    });
+
+    it("looks again after a question, since the agent may have edited meanwhile", async () => {
+      noteProgramReport("p1", { state: "blocked", app: "claude" });
+      comment("a.ts", 4, "two()");
+      const sending = send();
+      await question();
+      patches["a.ts"] = "@@ -20,1 +20,1 @@\n+two()\n";
+      s().resolveConfirm(true);
+      await sending;
+      expect(sent()).toContain("  line 20: two()\n");
+    });
+  });
+
   it("asks about a question that came up while the first one was open", async () => {
     inFront(null);
     runAgent("p1", "claude");

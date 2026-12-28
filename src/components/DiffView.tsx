@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useStore } from "../state/store";
 import { hunkTitle, parseUnifiedDiff } from "../lib/diffParse";
-import { draftKey } from "../lib/diffDrafts";
+import { draftKey, newCommentDrafts, placeDrafts } from "../lib/diffDrafts";
+import { anchorAt, newSideLines, placeComments } from "../lib/placeComments";
+import { readFilePatch } from "../lib/reviewDiff";
 import type { DiffComment } from "../types";
 import { Button } from "./Button";
-import { CommentEditor } from "./CommentEditor";
+import { DetachedComments, OldPlace } from "./DetachedComments";
+import { DraftComment } from "./DraftComment";
 import { SavedComment } from "./SavedComment";
 
 // Stable reference for "no comments yet": a fresh `[]` on every selector call
@@ -20,6 +22,9 @@ const EMPTY_COMMENTS: DiffComment[] = [];
  * in the agent's current file, so it is the one the agent can act on. Deleted
  * lines have no new-side number and are therefore not commentable — comment on
  * the surrounding context instead, or use the file-level comment.
+ *
+ * Each comment and draft is shown where its code is now (see `placeComments`).
+ * Those whose code has changed are above the diff, with the code they were about.
  *
  * `worktreeId` and `path` are deliberately separate: `worktreeId` keys the
  * comment store (matching `notes`, `terminals`, etc. everywhere else in the
@@ -57,13 +62,11 @@ export function DiffView({
   // a saved comment being edited, so no two editors can both read as open.
   const [openEditor, setOpenEditor] = useState<string | null>(null);
   const comments = useStore((s) => s.diffComments[worktreeId] ?? EMPTY_COMMENTS);
-  const addDiffComment = useStore((s) => s.addDiffComment);
   const drafts = useStore((s) => s.diffDrafts);
 
   useEffect(() => {
     let cancelled = false;
-    void invoke<string>(remoteRepoId ? "remote_worktree_file_patch" : "worktree_file_patch",
-      remoteRepoId ? { repoId: remoteRepoId, path, file } : { path, file })
+    void readFilePatch({ path, remoteRepoId }, file)
       .then((patch) => {
         if (cancelled) return;
         setLoaded((prev) => prev?.source === source && prev.patch === patch
@@ -80,94 +83,117 @@ export function DiffView({
   }, [source, path, file, refreshNonce, remoteRepoId]);
 
   const fileComments = comments.filter((c) => c.file === file);
-  const wholeFileComments = fileComments.filter((c) => c.line === null);
+  const fileDrafts = newCommentDrafts(drafts, worktreeId, openEditor).filter((d) => d.file === file);
+  const editing = { worktreeId, openEditor, setOpenEditor };
+
+  if (!current) {
+    if (error === null) return <p className="diff-loading">Loading diff…</p>;
+    return (
+      <>
+        <p role="alert">{remoteRepoId ? "Remote patch unavailable" : "Couldn't read this diff"}: {error}</p>
+        <DetachedComments comments={fileComments} drafts={fileDrafts} {...editing} />
+      </>
+    );
+  }
 
   const fileKey = draftKey(worktreeId, file, null);
   const toggleEditor = (key: string) => setOpenEditor(openEditor === key ? null : key);
 
-  const savedComment = (c: DiffComment) => (
-    <SavedComment
-      key={c.id}
-      worktreeId={worktreeId}
-      comment={c}
-      openEditor={openEditor}
-      setOpenEditor={setOpenEditor}
-    />
-  );
+  // Every comment and draft on a line, with the line its code is on now.
+  const lines = newSideLines(hunks);
+  const items = [
+    ...placeComments(fileComments.filter((c) => c.line !== null), hunks).map(({ comment, line }) => ({
+      key: draftKey(worktreeId, file, comment.line, comment.id),
+      isDraft: false,
+      savedLine: comment.line,
+      code: comment.code,
+      line,
+      node: <SavedComment key={comment.id} comment={comment} {...editing} />,
+    })),
+    ...placeDrafts(fileDrafts.filter((d) => d.line !== null), hunks).map(({ key, line: savedLine, anchor, placed }) => ({
+      key,
+      isDraft: true,
+      savedLine,
+      code: anchor?.code,
+      line: placed,
+      node: (
+        <DraftComment
+          key={key}
+          draftKey={key}
+          place={placed === null
+            ? { file, line: savedLine, code: "", ...anchor }
+            : { file, line: placed, ...anchorAt(lines, placed) }}
+          {...editing}
+        />
+      ),
+    })),
+  ];
+  const outdated = items.filter((i) => i.line === null);
 
-  if (!current) {
-    if (error === null) return <p className="diff-loading">Loading diff…</p>;
-    if (remoteRepoId) return <p role="alert">Remote patch unavailable: {error}</p>;
-    return <p className="diff-empty">Nothing to show for this file.</p>;
-  }
-  const staleNotice = error !== null && (
-    <p role="alert">Couldn't refresh this diff, so it may be out of date: {error}</p>
-  );
-  if (binary) return <>{staleNotice}<p className="diff-empty">Binary file — no text diff.</p></>;
-  if (hunks.length === 0) return <>{staleNotice}<p className="diff-empty">Nothing to show for this file.</p></>;
+  // The open editor must stay mounted when a refresh moves its code, or it would lose
+  // its caret, and take the focus back from elsewhere. So everything below is one flat
+  // list, with the editor as an item of its own. React can then move it, and gives it
+  // back its focus and caret if it had them.
+  const open = items.find((i) => i.key === openEditor);
+  const editor = open && <Fragment key={`editor-${open.key}`}>{open.node}</Fragment>;
 
   return (
     <div className="diff-view">
-      {staleNotice}
+      {error !== null && <p role="alert">Couldn't refresh this diff, so it may be out of date: {error}</p>}
       <div className="diff-file-comment">
         <Button onClick={() => toggleEditor(fileKey)}>Comment on this file</Button>
         {drafts[fileKey] !== undefined && <span className="diff-draft-mark">Draft</span>}
 
-        {wholeFileComments.map(savedComment)}
+        {fileComments.filter((c) => c.line === null).map((c) => <SavedComment key={c.id} comment={c} {...editing} />)}
 
         {openEditor === fileKey && (
-          <CommentEditor
-            key={fileKey}
-            draftKey={fileKey}
-            label="Comment on this file"
-            saveLabel="Add comment"
-            onSave={(body) => addDiffComment(worktreeId, { file, line: null, code: "", body })}
-            onClose={() => setOpenEditor(null)}
-          />
+          <DraftComment key={fileKey} draftKey={fileKey} place={{ file, line: null, code: "" }} {...editing} />
         )}
       </div>
 
-      {/* One flat list, with commentable lines keyed by number: an open editor
-          then stays mounted when a refresh changes the hunks around it. The other
-          rows are keyed by version, so React never moves a line past them, which
-          would take the editor's focus. */}
-      {hunks.flatMap((hunk, hi) => [
-        <div className="diff-hunk-header" key={`${current.version}-${hi}`}>{hunkTitle(hunk.header)}</div>,
-        ...hunk.lines.map((line, li) => {
-          const anchored = line.newNo;
-          const lineKey = anchored === null ? null : draftKey(worktreeId, file, anchored);
-          const lineComments = fileComments.filter((c) => c.line === anchored && anchored !== null);
-          return (
-            <div key={anchored === null ? `${current.version}-${hi}-${li}` : `line-${anchored}`}>
-              <div
-                className={`diff-row diff-row-${line.kind}`}
-                data-testid={anchored === null ? undefined : `diff-line-${anchored}`}
-                onClick={() => {
-                  if (lineKey !== null) toggleEditor(lineKey);
-                }}
-              >
-                <span className="diff-lineno diff-lineno-old">{line.oldNo ?? ""}</span>
-                <span className="diff-lineno diff-lineno-new">{line.newNo ?? ""}</span>
-                {lineKey !== null && drafts[lineKey] !== undefined && <span className="diff-draft-mark">Draft</span>}
-                <code className="diff-text">{line.text}</code>
-              </div>
+      {[
+        outdated.length > 0 && <p key="outdated" className="diff-outdated-title">The code has changed since these comments</p>,
+        ...outdated.flatMap((i) => [
+          <div key={i.key} className="diff-detached">
+            <OldPlace line={i.savedLine} code={i.code} />
+            {i !== open && i.node}
+          </div>,
+          i === open && editor,
+        ]),
+        hunks.length === 0 && (
+          <p key="empty" className="diff-empty">{binary ? "Binary file — no text diff." : "Nothing to show for this file."}</p>
+        ),
+        // Lines are keyed by number, so that they stay when a refresh changes the
+        // hunks around them. The other rows are keyed by version, so React never
+        // moves a line past them.
+        ...hunks.flatMap((hunk, hi) => [
+          <div className="diff-hunk-header" key={`${current.version}-${hi}`}>{hunkTitle(hunk.header)}</div>,
+          ...hunk.lines.flatMap((line, li) => {
+            const no = line.newNo;
+            const here = no === null ? [] : items.filter((i) => i.line === no);
+            const draft = here.find((i) => i.isDraft);
+            return [
+              <div key={no === null ? `${current.version}-${hi}-${li}` : `line-${no}`}>
+                <div
+                  className={`diff-row diff-row-${line.kind}`}
+                  data-testid={no === null ? undefined : `diff-line-${no}`}
+                  onClick={() => {
+                    if (no !== null) toggleEditor(draft?.key ?? draftKey(worktreeId, file, no, anchorAt(lines, no)));
+                  }}
+                >
+                  <span className="diff-lineno diff-lineno-old">{line.oldNo ?? ""}</span>
+                  <span className="diff-lineno diff-lineno-new">{line.newNo ?? ""}</span>
+                  {draft && drafts[draft.key] !== undefined && <span className="diff-draft-mark">Draft</span>}
+                  <code className="diff-text">{line.text}</code>
+                </div>
 
-              {lineComments.map(savedComment)}
-
-              {lineKey !== null && openEditor === lineKey && (
-                <CommentEditor
-                  key={lineKey}
-                  draftKey={lineKey}
-                  label="Comment on this line"
-                  saveLabel="Add comment"
-                  onSave={(body) => addDiffComment(worktreeId, { file, line: anchored, code: line.text, body })}
-                  onClose={() => setOpenEditor(null)}
-                />
-              )}
-            </div>
-          );
-        }),
-      ])}
+                {here.filter((i) => !i.isDraft && i !== open).map((i) => i.node)}
+              </div>,
+              no !== null && open?.line === no && editor,
+            ];
+          }),
+        ]),
+      ]}
     </div>
   );
 }

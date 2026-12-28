@@ -27,8 +27,9 @@ import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
 import { bracketedPaste, focusPane, pasteToPane, runInPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
+import { locateComments, readCommentedHunks, reviewSource } from "../lib/reviewDiff";
 import { displayLabels } from "../lib/tabLabels";
-import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
+import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
 import { deletedText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
@@ -286,7 +287,8 @@ interface AppState {
   setSelectedDiffFile: (file: string | null) => void;
   /** insert every review comment for a worktree into the terminal of one of its
    *  `reviewTargets`, and go there. Asks first if the agent waits for an answer, or
-   *  if nothing says that it still runs. The comments stay. */
+   *  if nothing says that it still runs. Gives the lines that the code is on now, and
+   *  says which code has changed. The comments stay. */
   sendReviewToAgent: (worktreeId: string, paneId: string) => Promise<void>;
   setUpdate: (status: AppState["updateStatus"], version?: string | null) => void;
   /** replace what is known about the agents (called by the 1s ticker) */
@@ -1003,7 +1005,6 @@ export const useStore = create<AppState>((set, get) => ({
         ...s.diffComments,
         [worktreeId]: [...(s.diffComments[worktreeId] ?? []), { ...draft, id: nextCommentId() }],
       },
-      diffDrafts: without(s.diffDrafts, [draftKey(worktreeId, draft.file, draft.line)]),
     })),
 
   updateDiffComment: (worktreeId, id, body) => {
@@ -1053,6 +1054,8 @@ export const useStore = create<AppState>((set, get) => ({
     let agreed = { unsure: false, waiting: false };
     try {
       for (;;) {
+        // Read again after each answer, since the agent may have edited meanwhile.
+        const hunks = await readCommentedHunks(reviewSource(get(), worktreeId), get().diffComments[worktreeId] ?? []);
         const busy = await programInFront(paneId);
         // No waiting from here to the paste, so what is checked still holds then.
         const { diffComments, pushToast, requestConfirm, setActiveTab, syncAgentCommands } = get();
@@ -1115,7 +1118,8 @@ export const useStore = create<AppState>((set, get) => ({
         // exactly like a real clipboard paste (see paneWriters.ts and
         // terminalClipboard.ts's "exactly one paste pipeline"). If there's no live
         // pane to paste into, that's an error to surface, not a fallback to write.
-        if (!pasteToPane(paneId, composeReviewPrompt(comments))) {
+        const { located, outdated } = locateComments(comments, hunks);
+        if (!pasteToPane(paneId, composeReviewPrompt(located, outdated))) {
           pushToast("Couldn't reach that terminal. Your comments are still here.");
           return;
         }

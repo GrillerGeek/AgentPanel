@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, cleanup, act } from "@testing-library/react";
+import { render, screen, waitFor, cleanup, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DiffPanel } from "./DiffPanel";
 import { registerPaneWriter, unregisterPaneWriter } from "../lib/paneWriters";
@@ -60,11 +60,12 @@ describe("DiffPanel", () => {
     expect(await screen.findByText(/no changes/i)).toBeTruthy();
   });
 
-  it("shows a calm empty state when the command fails, and pushes no error toast", async () => {
+  it("shows the error, not an empty state, when the command fails, and pushes no toast", async () => {
     vi.mocked(invoke).mockRejectedValue("boom");
     activateWorktree();
     render(<DiffPanel />);
-    await waitFor(() => expect(screen.getByText(/no changes/i)).toBeTruthy());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read the changes: boom");
+    expect(screen.queryByText(/no changes/i)).toBeNull();
     expect(useStore.getState().toasts).toHaveLength(0);
   });
 
@@ -194,6 +195,65 @@ describe("a failed refresh", () => {
     expect(screen.getByRole("textbox")).toBe(box);
     expect(box).toHaveFocus();
     expect(box).toHaveValue("Half");
+  });
+});
+
+describe("comments on files that left the diff", () => {
+  const TITLE = "No longer in this diff";
+  const gone = { id: "c1", file: "src/gone.ts", line: 4, code: "old()", body: "Rename it" };
+  const draft = draftKey("/wt1", "src/gone.ts", 7, { code: "x()", before: "w()" });
+  const group = () => within(screen.getByRole("region", { name: TITLE }));
+  const state = () => useStore.getState();
+  const renderPanel = async () => {
+    activateWorktree();
+    useStore.setState({
+      diffComments: { "/wt1": [gone, { ...gone, id: "c2", file: "src/a.ts", body: "Still there" }] },
+      diffDrafts: { [draft]: "Half", [draftKey("/wt2", "src/gone.ts", 1)]: "Elsewhere" },
+    });
+    render(<DiffPanel />);
+    await screen.findByText("src/a.ts");
+  };
+  beforeEach(() => void vi.mocked(invoke).mockResolvedValue(FILES));
+  afterEach(() => useStore.setState({ diffDrafts: {} }));
+
+  it("lists them at the end with their code, and no others", async () => {
+    await renderPanel();
+    expect(group().getByText("src/gone.ts")).toBeInTheDocument();
+    for (const text of ["Line 4", "old()", "Rename it", "Line 7", "x()", "Half"]) expect(group().getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText("Still there")).toBeNull();
+    expect(screen.queryByText("Elsewhere")).toBeNull();
+  });
+
+  it("edits and deletes a comment there", async () => {
+    await renderPanel();
+    await userEvent.click(group().getByRole("button", { name: "Edit comment" }));
+    await userEvent.type(group().getByRole("textbox"), "!");
+    await userEvent.click(group().getByRole("button", { name: "Save comment" }));
+    expect(state().diffComments["/wt1"][0]).toEqual({ ...gone, body: "Rename it!" });
+    await userEvent.click(group().getByRole("button", { name: "Delete comment" }));
+    expect(state().diffComments["/wt1"].map((c) => c.id)).toEqual(["c2"]);
+  });
+
+  it("opens, saves and discards a draft there", async () => {
+    await renderPanel();
+    await userEvent.click(group().getByRole("button", { name: "Edit draft" }));
+    await userEvent.type(group().getByRole("textbox"), " done");
+    await userEvent.click(group().getByRole("button", { name: "Add comment" }));
+    expect(state().diffComments["/wt1"].at(-1)).toMatchObject({ file: "src/gone.ts", line: 7, code: "x()", before: "w()", body: "Half done" });
+    expect(state().diffDrafts).not.toHaveProperty([draft]);
+
+    act(() => state().setDiffDraft(draft, "Again"));
+    await userEvent.click(group().getByRole("button", { name: "Delete draft" }));
+    expect(group().queryByText("Again")).toBeNull();
+  });
+
+  it("says nothing about the files when the list can't be read", async () => {
+    vi.mocked(invoke).mockRejectedValue("offline");
+    activateWorktree();
+    useStore.setState({ diffComments: { "/wt1": [gone] } });
+    render(<DiffPanel />);
+    await screen.findByRole("alert");
+    expect(screen.queryByText(TITLE)).toBeNull();
   });
 });
 

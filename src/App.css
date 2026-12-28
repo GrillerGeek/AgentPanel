@@ -1979,6 +1979,55 @@ kbd {
 .diff-file-comment .diff-comment-editor {
   margin-left: 0;
 }
+/* A comment away from its line, below the code it was about. */
+.diff-detached {
+  padding: 4px 14px;
+}
+.diff-detached .diff-comment,
+.diff-detached .diff-comment-editor {
+  margin-left: 0;
+  margin-right: 0;
+}
+.diff-view > .diff-detached + .diff-comment-editor {
+  margin: 0 14px 8px;
+}
+.diff-old-place {
+  display: flex;
+  gap: 8px;
+  color: var(--fg-muted);
+  font-family: var(--ui);
+  font-size: var(--t-xs);
+}
+.diff-old-place code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-view > .diff-outdated-title {
+  margin: 0;
+  padding: 6px 14px 2px;
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+}
+.diff-gone {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.diff-gone h3 {
+  margin: 0;
+  padding: 4px 14px;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.diff-gone-file {
+  padding: 4px 14px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
 .runtime-status {
   padding: 4px 8px;
   font-size: var(--t-sm);

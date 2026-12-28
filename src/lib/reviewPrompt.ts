@@ -7,13 +7,14 @@ import type { DiffComment } from "../types";
  * re-opening the same file once per comment. Each anchored comment cites both
  * the line number and the source text: the number may be stale if the agent
  * has edited since, and the text is what makes the comment recoverable when it
- * is.
+ * is. Comments whose id is in `outdated` say that their code has changed, so
+ * the agent doesn't trust the line number.
  *
  * No trailing newline — this is written straight into the agent's input box
  * (see the store's sendReviewToAgent), and a trailing newline there reads as a
  * blank line, or on some CLIs submits early.
  */
-export function composeReviewPrompt(comments: DiffComment[]): string {
+export function composeReviewPrompt(comments: DiffComment[], outdated: ReadonlySet<string> = new Set()): string {
   if (comments.length === 0) return "";
 
   const byFile = new Map<string, DiffComment[]>();
@@ -32,13 +33,14 @@ export function composeReviewPrompt(comments: DiffComment[]): string {
   for (const [file, list] of byFile) {
     parts.push(`${file}:`);
     for (const comment of list) {
+      const note = outdated.has(comment.id) ? " (the code has changed since this comment)" : "";
       if (comment.line === null) {
-        parts.push("  (whole file)");
+        parts.push(`  (whole file)${note}`);
       } else {
         const code = comment.code.trim();
         // `code` is the diff line's text, which is legitimately empty when the
         // comment anchors to a blank line — don't emit a dangling colon.
-        parts.push(code ? `  line ${comment.line}: ${code}` : `  line ${comment.line}`);
+        parts.push(`  line ${comment.line}${note}${code ? `: ${code}` : ""}`);
       }
       parts.push(`    -> ${comment.body.trim()}`);
     }

@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore, selectActiveWorktreeId } from "../state/store";
-import type { DiffFile } from "../types";
+import { newCommentDrafts } from "../lib/diffDrafts";
+import { readDiffFiles, reviewSource } from "../lib/reviewDiff";
+import type { DiffComment, DiffFile } from "../types";
 import { Button } from "./Button";
+import { DetachedComments } from "./DetachedComments";
 import { DiffView } from "./DiffView";
 import { SendReview } from "./SendReview";
+
+// One reference for "none", since zustand compares selected values by identity.
+const NO_COMMENTS: DiffComment[] = [];
 
 /** Short marker shown before a file's path, and what it means. */
 const STATUS_MARK: Record<string, { mark: string; words: string }> = {
@@ -39,36 +44,30 @@ function LineCounts({ added, removed }: { added: number; removed: number }) {
  * so every session-switch path drives it for free, and renders nothing when
  * closed or when no worktree is active.
  *
- * No failure shows a toast: an unreadable diff is a normal condition (plain
- * folder, no commits yet), and the panel refreshes on every file-watcher event,
- * so a toast here would spam. A first load that fails lands on the empty state;
- * a refresh that fails keeps the list, and any open comment, and says so.
+ * No failure shows a toast: the panel refreshes on every file-watcher event, so a
+ * toast here would spam. A first load that fails shows the error in place of the
+ * list; a refresh that fails keeps the list, and any open comment, and says so.
+ *
+ * Comments on files that have left the diff are listed at the end, since they are
+ * sent with the rest.
  */
 export function DiffPanel() {
   const diffOpen = useStore((s) => s.diffOpen);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
-  // The active tab tracks a worktree by id, but every Rust `worktree_*`
-  // command wants a filesystem path. Those coincide for a real git worktree
-  // (git.rs sets id = path) but not for a plain folder, whose id is
-  // `"folder:" + path" — resolve the actual worktree so the right value goes
-  // out, matching every other caller (store.ts's status/PR refreshers).
-  const worktreePath = useStore((s) =>
-    activeWorktreeId
-      ? (Object.values(s.worktrees).flat().find((w) => w.id === activeWorktreeId)?.path ??
-          s.terminals.find((t) => t.worktreeId === activeWorktreeId && t.remote)?.cwd ?? null)
-      : null,
-  );
-  const remoteRepoId = useStore((s) => Object.values(s.worktrees).flat().find((w) => w.id === activeWorktreeId && w.remote)?.repoId ??
-    s.terminals.find((t) => t.worktreeId === activeWorktreeId && t.remote)?.repoId);
+  const worktreePath = useStore((s) => (activeWorktreeId ? reviewSource(s, activeWorktreeId)?.path : undefined));
+  const remoteRepoId = useStore((s) => (activeWorktreeId ? reviewSource(s, activeWorktreeId)?.remoteRepoId : undefined));
   const remoteActive = useStore((s) => !!s.terminals.find((t) => t.id === s.activeTabId)?.remote) || !!remoteRepoId;
   const selectedDiffFile = useStore((s) => s.selectedDiffFile);
   const setSelectedDiffFile = useStore((s) => s.setSelectedDiffFile);
-  const commentCount = useStore(
-    (s) => (activeWorktreeId ? s.diffComments[activeWorktreeId]?.length ?? 0 : 0),
-  );
+  const comments = useStore((s) => (activeWorktreeId && s.diffComments[activeWorktreeId]) || NO_COMMENTS);
+  const commentCount = comments.length;
+  const drafts = useStore((s) => s.diffDrafts);
   const clearDiffComments = useStore((s) => s.clearDiffComments);
   const requestConfirm = useStore((s) => s.requestConfirm);
-  const [files, setFiles] = useState<DiffFile[]>([]);
+  /** null until the list has been read */
+  const [files, setFiles] = useState<DiffFile[] | null>(null);
+  // The open editor among the comments on files that have left the diff.
+  const [openEditor, setOpenEditor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped alongside every refresh triggered by a worktrees-changed event, and
   // handed down to DiffView so its open patch re-fetches too (I5) — otherwise
@@ -77,18 +76,17 @@ export function DiffPanel() {
   const reqRef = useRef(0);
 
   const refresh = useCallback(async () => {
-    if (!worktreePath || (remoteActive && !remoteRepoId)) {
-      if (remoteActive) setError("Remote project identity is unavailable; add the repository again.");
-      return;
-    }
     // Overlapping refreshes are normal here: the panel re-fetches on every
     // worktrees-changed event AND on worktree switch. Ignore any response that
     // is no longer the newest request, or a slow older call can land last and
     // show the wrong worktree's files.
     const seq = ++reqRef.current;
+    if (!worktreePath) {
+      if (remoteActive) setError("Remote project identity is unavailable; add the repository again.");
+      return;
+    }
     try {
-      const next = await invoke<DiffFile[]>(remoteRepoId ? "remote_worktree_diff" : "worktree_diff",
-        remoteRepoId ? { repoId: remoteRepoId, path: worktreePath } : { path: worktreePath });
+      const next = await readDiffFiles({ path: worktreePath, remoteRepoId });
       if (seq === reqRef.current) { setFiles(next); setError(null); }
     } catch (err) {
       if (seq === reqRef.current) { setError(String(err)); }
@@ -100,7 +98,7 @@ export function DiffPanel() {
   // Without this, switching worktrees on a large repo leaves the old
   // worktree's file list on screen for however long the request takes (I4).
   useEffect(() => {
-    setFiles([]);
+    setFiles(null);
     setError(null);
     setSelectedDiffFile(null);
   }, [activeWorktreeId, setSelectedDiffFile]);
@@ -135,6 +133,11 @@ export function DiffPanel() {
 
   if (!diffOpen || !activeWorktreeId) return null;
 
+  const gone = ({ file }: { file: string }) => files !== null && !files.some((f) => f.path === file);
+  const goneComments = comments.filter(gone);
+  const goneDrafts = newCommentDrafts(drafts, activeWorktreeId, openEditor).filter(gone);
+  const goneFiles = [...new Set([...goneComments, ...goneDrafts].map((c) => c.file))];
+
   const clearComments = async () => {
     const confirmed = await requestConfirm({
       message: `Delete ${commentCount} review comment${commentCount === 1 ? "" : "s"}?`,
@@ -163,12 +166,12 @@ export function DiffPanel() {
         </div>
       </header>
 
-      {error && files.length > 0 && (
+      {error && !!files?.length && (
         <p role="alert">Couldn't refresh the changed files, so this list may be out of date: {error}</p>
       )}
-      {files.length === 0 ? (
-        error && remoteActive
-          ? <p role="alert">Remote diff unavailable: {error}</p>
+      {!files?.length ? (
+        error
+          ? <p role="alert">{remoteActive ? "Remote diff unavailable" : "Couldn't read the changes"}: {error}</p>
           : <p className="diff-empty">No changes in this worktree.</p>
       ) : (
         <ul className="diff-file-list">
@@ -209,6 +212,24 @@ export function DiffPanel() {
             );
           })}
         </ul>
+      )}
+
+      {goneFiles.length > 0 && (
+        <section className="diff-gone" aria-labelledby="diff-gone-title">
+          <h3 id="diff-gone-title">No longer in this diff</h3>
+          {goneFiles.map((file) => (
+            <div key={file}>
+              <div className="diff-gone-file" title={file}>{file}</div>
+              <DetachedComments
+                worktreeId={activeWorktreeId}
+                comments={goneComments.filter((c) => c.file === file)}
+                drafts={goneDrafts.filter((d) => d.file === file)}
+                openEditor={openEditor}
+                setOpenEditor={setOpenEditor}
+              />
+            </div>
+          ))}
+        </section>
       )}
     </aside>
   );

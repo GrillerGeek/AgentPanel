@@ -50,6 +50,20 @@ describe("composeReviewPrompt", () => {
     expect(composeReviewPrompt([c({})]).endsWith("\n")).toBe(false);
   });
 
+  it("tells the agent about outdated comments", () => {
+    expect(composeReviewPrompt([c({ id: "c1", line: 4 })], new Set(["c1"]))).toContain("(the code has changed since this comment)");
+  });
+
+  it("marks only the outdated ones, also those on a whole file", () => {
+    const out = composeReviewPrompt(
+      [c({ id: "c1", line: 4, code: "old" }), c({ id: "c2", line: 5, code: "same" }), c({ id: "c3", line: null })],
+      new Set(["c1", "c3"]),
+    );
+    expect(out).toContain("  line 4 (the code has changed since this comment): old\n");
+    expect(out).toContain("  line 5: same\n");
+    expect(out).toContain("  (whole file) (the code has changed since this comment)\n");
+  });
+
   it("omits the colon when the anchored line's source text is blank", () => {
     const out = composeReviewPrompt([c({ line: 42, code: "   ", body: "why is this blank?" })]);
     expect(out).toContain("line 42");

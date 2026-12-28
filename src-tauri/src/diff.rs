@@ -27,31 +27,65 @@ fn configure_no_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn configure_no_window(_cmd: &mut Command) {}
 
-/// Run `git -C <repo> <args...>`, returning trimmed stdout on success and
-/// `None` on any failure (git missing, non-zero exit, non-UTF-8 path).
-///
-/// Deliberately not `Result`: every caller here treats "git said no" as
-/// "there is nothing to show", never as an error to surface (spec R8).
+/// Why a git command gave no output to use.
+struct GitError {
+    /// git's exit code, or `None` if it didn't run or was killed.
+    code: Option<i32>,
+    message: String,
+}
+
+impl From<GitError> for String {
+    fn from(e: GitError) -> String {
+        e.message
+    }
+}
+
+/// Run `git -C <repo> <args...>`, returning stdout exactly as git wrote it: a
+/// patch can end in a blank line that belongs to it.
 ///
 /// `-c core.quotepath=false` disables git's default of quoting non-ASCII
 /// filenames in output (e.g. `café.ts` -> `"caf\303\251.ts"`, literal quotes
 /// and all) — everything from `--numstat` to `ls-files --others` goes through
 /// here, and the reported path is exactly what the UI shows and what a later
-/// `diff_file_patch` call is asked to look up.
-fn try_git(repo: &str, args: &[&str]) -> Option<String> {
+/// `diff_file_patch` call is asked to look up. `LC_ALL=C` keeps messages in
+/// English, since `is_work_tree` reads one.
+fn run_git(repo: &str, args: &[&str]) -> Result<String, GitError> {
     let mut cmd = Command::new("git");
-    cmd.args(["-c", "core.quotepath=false", "-C", repo]).args(args);
+    cmd.args(["-c", "core.quotepath=false", "-C", repo]).args(args).env("LC_ALL", "C");
     configure_no_window(&mut cmd);
-    let out = cmd.output().ok()?;
+    let out = cmd.output().map_err(|e| GitError { code: None, message: format!("cannot run git: {e}") })?;
     if !out.status.success() {
-        return None;
+        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let message = if said.is_empty() { format!("git {} failed", args[0]) } else { said };
+        return Err(GitError { code: out.status.code(), message });
     }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// True when `repo` is inside a git working tree.
-fn is_work_tree(repo: &str) -> bool {
-    try_git(repo, &["rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true")
+/// `run_git` for questions where "git said no" is an answer: trimmed stdout, or
+/// `None` on any failure.
+fn try_git(repo: &str, args: &[&str]) -> Option<String> {
+    run_git(repo, args).ok().map(|out| out.trim().to_string())
+}
+
+/// Whether `repo` is inside a git working tree. A plain folder is not, which is
+/// no error; one whose repository can't be read is.
+fn is_work_tree(repo: &str) -> Result<bool, String> {
+    match run_git(repo, &["rev-parse", "--is-inside-work-tree"]) {
+        Ok(out) => Ok(out.trim() == "true"),
+        // Without "(or any ...", git followed a link to a repository that is gone.
+        Err(e) if e.message.contains("not a git repository (or any") => Ok(false),
+        Err(e) => Err(e.message),
+    }
+}
+
+/// Whether the repository has a commit to compare with.
+fn has_commits(repo: &str) -> Result<bool, String> {
+    match run_git(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+        Ok(_) => Ok(true),
+        Err(e) if e.code == Some(1) => Ok(false),
+        Err(e) => Err(e.message),
+    }
 }
 
 /// The revision the review diff is taken against: the merge-base of HEAD and
@@ -145,26 +179,28 @@ fn status_word(code: &str) -> &'static str {
 /// Every file changed in `worktree_path` relative to the review base, plus
 /// untracked files (which `git diff` never reports).
 ///
-/// A non-git folder, a repo with no commits, or a clean tree all yield an
-/// empty list — never an error (spec R8).
+/// A non-git folder or a clean tree yields an empty list, and a repo with no
+/// commits only its untracked files. A failing git is an error, so that it
+/// doesn't look like "no changes".
 pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     if !Path::new(worktree_path).is_dir() {
         return Err(format!("not a directory: {worktree_path}"));
     }
-    if !is_work_tree(worktree_path) {
+    if !is_work_tree(worktree_path)? {
         return Ok(Vec::new());
     }
 
-    let base = detect_base_rev(worktree_path);
     let mut out: Vec<DiffFile> = Vec::new();
 
     // Two passes over the same diff: --numstat carries the counts,
     // --name-status carries the add/modify/delete letter. Joined on path.
-    let name_status = try_git(
-        worktree_path,
-        &["diff", "--no-renames", "--name-status", &base],
-    )
-    .unwrap_or_default();
+    let (name_status, numstat) = if has_commits(worktree_path)? {
+        let base = detect_base_rev(worktree_path);
+        let diff = |format| run_git(worktree_path, &["diff", "--no-renames", format, &base, "--"]);
+        (diff("--name-status")?, diff("--numstat")?)
+    } else {
+        Default::default()
+    };
     let mut status_by_path: HashMap<&str, &'static str> = HashMap::new();
     for line in name_status.lines() {
         let mut parts = line.splitn(2, '\t');
@@ -173,8 +209,6 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
         }
     }
 
-    let numstat = try_git(worktree_path, &["diff", "--no-renames", "--numstat", &base])
-        .unwrap_or_default();
     for line in numstat.lines() {
         let mut parts = line.splitn(3, '\t');
         let (Some(a), Some(r), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
@@ -193,11 +227,7 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
 
     // Untracked files: an agent's brand-new file is exactly what you most want
     // to read, and `git diff` will not show it (spec D3).
-    let untracked = try_git(
-        worktree_path,
-        &["ls-files", "--others", "--exclude-standard"],
-    )
-    .unwrap_or_default();
+    let untracked = run_git(worktree_path, &["ls-files", "--others", "--exclude-standard"])?;
     for path in untracked.lines().filter(|l| !l.is_empty()) {
         let full = Path::new(worktree_path).join(path);
         let binary = sniff_binary(&full);
@@ -226,24 +256,33 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
 ///
 /// Tracked files go through `git diff`. Untracked files are synthesized as a
 /// single all-added hunk, because git will not diff a file it does not know
-/// about (spec D3).
+/// about (spec D3). A file that is not in the diff has an empty patch.
 pub fn diff_file_patch(worktree_path: &str, file: &str) -> Result<String, String> {
-    if !is_work_tree(worktree_path) {
+    if !is_work_tree(worktree_path)? {
         return Ok(String::new());
     }
 
-    // `ls-files --error-unmatch` exits non-zero for a path git isn't tracking.
-    // A tracked-but-deleted file still matches, so deletions take this branch.
-    let tracked = try_git(worktree_path, &["ls-files", "--error-unmatch", "--", file]).is_some();
-    if tracked {
+    // `ls-files --error-unmatch` exits with 1 for a path git isn't tracking.
+    let tracked = match run_git(worktree_path, &["ls-files", "--error-unmatch", "--", file]) {
+        Ok(_) => true,
+        Err(e) if e.code == Some(1) => false,
+        Err(e) => return Err(e.message),
+    };
+    let full = Path::new(worktree_path).join(file);
+    // A file whose deletion is staged or committed is no longer tracked, and only
+    // git still has its text.
+    if tracked || full.symlink_metadata().is_err() {
+        if !has_commits(worktree_path)? {
+            return Ok(String::new());
+        }
         let base = detect_base_rev(worktree_path);
-        return Ok(
-            try_git(worktree_path, &["diff", "--no-renames", &base, "--", file])
-                .unwrap_or_default(),
-        );
+        return Ok(run_git(worktree_path, &["diff", "--no-renames", &base, "--", file])?);
+    }
+    // git lists a repository inside this one as a single untracked folder.
+    if full.is_dir() {
+        return Ok(String::new());
     }
 
-    let full = Path::new(worktree_path).join(file);
     let bytes = fs::read(&full).map_err(|e| format!("cannot read {file}: {e}"))?;
     if looks_binary(&bytes) {
         return Ok(format!(
@@ -432,6 +471,96 @@ mod tests {
         fs::create_dir_all(&base_dir).unwrap();
         fs::write(base_dir.join("loose.txt"), "hi\n").unwrap();
         assert_eq!(diff_files(&base_dir.to_string_lossy()).unwrap().len(), 0);
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    /// Break the index, so that `git diff` fails while the folder is still a
+    /// repository.
+    fn corrupt_index(repo: &Path) {
+        fs::write(repo.join(".git").join("index"), "not an index").unwrap();
+    }
+
+    #[test]
+    fn a_failed_diff_is_an_error_not_an_empty_list() {
+        let base_dir = scratch("failedlist");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        corrupt_index(&repo);
+        let err = diff_files(&repo.to_string_lossy()).unwrap_err();
+        assert!(err.contains("index"), "says what git said: {err}");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_failed_diff_is_an_error_not_an_empty_patch() {
+        let base_dir = scratch("failedpatch");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        corrupt_index(&repo);
+        assert!(diff_file_patch(&repo.to_string_lossy(), "README.md").is_err());
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_worktree_whose_repository_is_gone_is_an_error() {
+        let base_dir = scratch("lostrepo");
+        fs::create_dir_all(&base_dir).unwrap();
+        fs::write(base_dir.join(".git"), "gitdir: /nowhere/.git/worktrees/x\n").unwrap();
+        assert!(diff_files(&base_dir.to_string_lossy()).is_err());
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_repo_without_commits_lists_its_untracked_files() {
+        let base_dir = scratch("nocommits");
+        let repo = base_dir.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        run_raw(&repo, &["init", "-b", "main"]);
+        assert_eq!(diff_files(&repo.to_string_lossy()).unwrap().len(), 0);
+
+        fs::write(repo.join("new.txt"), "a\n").unwrap();
+        fs::write(repo.join("staged.txt"), "b\n").unwrap();
+        run_raw(&repo, &["add", "staged.txt"]);
+        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["new.txt"]);
+        assert!(diff_file_patch(&repo.to_string_lossy(), "new.txt").unwrap().contains("+a"));
+        assert_eq!(diff_file_patch(&repo.to_string_lossy(), "staged.txt").unwrap(), "");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_file_named_like_the_base_does_not_confuse_git() {
+        let base_dir = scratch("headfile");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        run_raw(&repo, &["branch", "-m", "work"]); // no main, so the base is HEAD
+        fs::write(repo.join("HEAD"), "x\n").unwrap();
+        assert_eq!(diff_files(&repo.to_string_lossy()).unwrap()[0].path, "HEAD");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_patch_keeps_its_last_blank_line() {
+        let base_dir = scratch("blankend");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        fs::write(repo.join("README.md"), "hi\nthere\n\n").unwrap();
+        run_raw(&repo, &["commit", "-am", "more"]);
+        fs::write(repo.join("README.md"), "hello\nthere\n\n").unwrap();
+        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
+        assert!(patch.ends_with(" there\n \n"), "{patch:?}");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn patches_a_file_whose_deletion_is_staged() {
+        let base_dir = scratch("stageddelete");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        run_raw(&repo, &["rm", "README.md"]);
+        assert_eq!(diff_files(&repo.to_string_lossy()).unwrap()[0].status, "deleted");
+        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
+        assert!(patch.contains("-hi"), "{patch}");
         let _ = fs::remove_dir_all(&base_dir);
     }
 

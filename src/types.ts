@@ -172,14 +172,23 @@ export interface DiffFile {
   binary: boolean;
 }
 
-/** A review comment anchored to a line of a worktree's diff. */
-export interface DiffComment {
+/** The text a line had, and its neighbours in the new file, to find it again. */
+export interface CodeAnchor {
+  /** the source text at the time of commenting, so a stale anchor still reads */
+  code: string;
+  /** the line above; missing if the diff didn't show it, or an older version saved this */
+  before?: string;
+  /** the line below, likewise */
+  after?: string;
+}
+
+/** A review comment anchored to a line of a worktree's diff. Where that line is
+ *  now is worked out each time by `placeComments`, never saved. */
+export interface DiffComment extends CodeAnchor {
   id: string;
   /** worktree-relative path, as reported by `worktree_diff` */
   file: string;
   /** the new-side line number, or null for a comment about the whole file */
   line: number | null;
-  /** the source text at the time of commenting, so a stale anchor still reads */
-  code: string;
   body: string;
 }
