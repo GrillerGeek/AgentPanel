@@ -359,6 +359,16 @@ describe("an agent that does not report", () => {
     expect(alerts()).toHaveLength(2);
   });
 
+  it("alerts once for a question that is still there when ticks come late, as after sleep", () => {
+    noteOutput("p1", "Do you want to proceed?");
+    pass(1);
+    for (let i = 0; i < 3; i++) {
+      vi.setSystemTime(Date.now() + 60_000);
+      tickAgents(Date.now(), false);
+    }
+    expect(alerts()).toEqual(["claude needs your input in shop-api / main"]);
+  });
+
   it("alerts for a new question once output has pushed the last one away", () => {
     noteOutput("p1", "Do you want to proceed?");
     pass(2);

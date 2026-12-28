@@ -71,7 +71,7 @@ function tellWaiting(
   // Without reports, a question can be the last one drawn again.
   const isNew = stateIsReported(paneId, now)
     ? appeared
-    : !last || last.sentAt !== watch.question.sentAt || now - last.seenAt > REDRAW_MS;
+    : !last || last.sentAt !== watch.question.sentAt || (appeared && now - last.seenAt > REDRAW_MS);
   watch.untold = !inView && (isNew || watch.untold);
   if (!watch.untold || now - (watch.toldAt ?? -Infinity) < WAITING_ALERT_GAP_MS) return false;
   watch.untold = false;
