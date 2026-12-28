@@ -10,7 +10,7 @@ import { Icon } from "./Icon";
 /** How long to wait for a started agent before offering to start it again. */
 const START_WAIT_MS = 10_000;
 
-/** Sends a worktree's review comments to one of its agents: straight away if one
+/** Sends a worktree's `count` unsent review comments to one of its agents: straight away if one
  *  runs, after a choice if several do. If none does, it starts one instead. */
 export function SendReview({ worktreeId, count }: { worktreeId: string; count: number }) {
   // These change most of what `reviewTargets` reads, and the timer covers the rest.
@@ -77,7 +77,7 @@ export function SendReview({ worktreeId, count }: { worktreeId: string; count: n
             ref={buttonRef}
             variant={variant}
             disabled={count === 0 || none}
-            title={none && count > 0 ? "Start an agent in this worktree first" : "Insert every comment into the agent's terminal"}
+            title={none && count > 0 ? "Start an agent in this worktree first" : "Insert every unsent comment into the agent's terminal"}
             aria-haspopup={several ? "menu" : undefined}
             aria-expanded={several ? choosing : undefined}
             onClick={(e) => {
@@ -101,6 +101,45 @@ export function SendReview({ worktreeId, count }: { worktreeId: string; count: n
         </div>
       )}
     </>
+  );
+}
+
+/** Sends one comment once more, with the same choice of agent. */
+export function SendAgain({ worktreeId, commentId }: { worktreeId: string; commentId: string }) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  /** the agents to choose from, while the menu is open */
+  const [choices, setChoices] = useState<ReviewTarget[] | null>(null);
+  const send = (paneId: string) => {
+    setChoices(null);
+    void useStore.getState().sendReviewToAgent(worktreeId, paneId, commentId);
+  };
+  return (
+    <div className="send-review">
+      <Button
+        ref={buttonRef}
+        variant="quiet"
+        aria-expanded={choices ? true : undefined}
+        onClick={(e) => {
+          if (e.detail > 1) return; // not again on a double-click
+          const targets = reviewTargets(useStore.getState(), worktreeId);
+          if (targets.length > 1) setChoices(targets);
+          else if (targets.length === 1) send(targets[0].paneId);
+          else useStore.getState().pushToast("No agent is running in this worktree. Start one, then send the comment again.", "info");
+        }}
+      >
+        Send again
+      </Button>
+      {choices && (
+        <AgentMenu
+          targets={choices}
+          onChoose={send}
+          onClose={() => {
+            setChoices(null);
+            buttonRef.current?.focus();
+          }}
+        />
+      )}
+    </div>
   );
 }
 

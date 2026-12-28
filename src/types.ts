@@ -200,4 +200,8 @@ export interface DiffComment extends CodeAnchor {
   /** the new-side line number, or null for a comment about the whole file */
   line: number | null;
   body: string;
+  /** when it was last put into an agent's terminal; missing if it wasn't since it was
+   *  written or edited, or if an older version saved it */
+  sentAt?: number;
+  resolved?: boolean;
 }

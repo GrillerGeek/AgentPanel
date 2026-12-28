@@ -644,3 +644,227 @@ describe("sending the review", () => {
     expect(screen.getByText("2 drafts not included")).toBeInTheDocument();
   });
 });
+
+describe("viewed files", () => {
+  const file = (path: string): DiffFile => ({ path, status: "modified", added: 1, removed: 0, binary: false, uncommitted: true });
+  const FILE_LIST = ["a.ts", "b.ts", "c.ts"].map(file);
+  let patches: Record<string, string>;
+  let refresh = () => {};
+  /** Patches asked for so far, in order. */
+  const asked = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === "worktree_file_patch").map(([, args]) => (args as { file: string }).file);
+  const box = (path: string) => screen.getByRole("checkbox", { name: `Viewed ${path}` });
+  const patch = (line: string) => `@@ -1,1 +1,1 @@\n-old\n+${line}\n`;
+  const refreshAndSettle = async () => { act(() => refresh()); await act(() => vi.advanceTimersByTimeAsync(300)); };
+  const renderPanel = async () => {
+    render(<DiffPanel />);
+    await screen.findByText("a.ts");
+  };
+  let user: ReturnType<typeof userEvent.setup>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    patches = { "a.ts": patch("a"), "b.ts": patch("b"), "c.ts": patch("c") };
+    vi.mocked(listen).mockImplementation(async (_, handler) => {
+      refresh = () => handler({} as never);
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "worktree_file_patch") return patches[(args as { file: string }).file] as never;
+      if (cmd === "worktree_diff") return [...FILE_LIST] as never;
+      return { label: "main", commits: 1 } as never;
+    });
+    activateWorktree();
+    useStore.setState({ viewedFiles: {}, diffDrafts: {}, toasts: [] });
+  });
+  afterEach(() => { vi.useRealTimers(); useStore.setState({ viewedFiles: {} }); });
+
+  it("counts the files you mark, and reads the patches of no others", async () => {
+    await renderPanel();
+    expect(screen.getByText("0 of 3 viewed")).toBeInTheDocument();
+    expect(asked()).toEqual([]);
+    await user.click(box("a.ts"));
+    await user.click(box("b.ts"));
+    expect(screen.getByText("2 of 3 viewed")).toBeInTheDocument();
+    await user.click(box("b.ts"));
+    expect(screen.getByText("1 of 3 viewed")).toBeInTheDocument();
+    expect(box("a.ts")).toBeChecked();
+    expect(box("b.ts")).not.toBeChecked();
+    expect(Object.keys(useStore.getState().viewedFiles["/wt1"])).toEqual(["a.ts"]);
+    vi.mocked(invoke).mockClear();
+    await refreshAndSettle();
+    expect(asked()).toEqual(["a.ts"]);
+  });
+
+  it("does not mark a file because it was opened", async () => {
+    await renderPanel();
+    await user.click(screen.getByText("a.ts"));
+    await screen.findByTestId("diff-line-1");
+    expect(box("a.ts")).not.toBeChecked();
+  });
+
+  it("says when a viewed file has changed, until it is marked again", async () => {
+    await renderPanel();
+    await user.click(box("a.ts"));
+    await user.click(box("b.ts"));
+    patches["a.ts"] = patch("a2");
+    await refreshAndSettle();
+    expect(screen.getByText("1 of 3 viewed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /a\.ts.*Changed/ })).toBeInTheDocument();
+    expect(screen.getAllByText("Changed")).toHaveLength(1);
+    expect(box("a.ts")).not.toBeChecked();
+    await user.click(box("a.ts"));
+    expect(screen.queryByText("Changed")).toBeNull();
+    expect(screen.getByText("2 of 3 viewed")).toBeInTheDocument();
+  });
+
+  it("knows what was viewed after a restart", async () => {
+    await renderPanel();
+    await user.click(box("a.ts"));
+    await user.click(box("b.ts"));
+    cleanup();
+    patches["b.ts"] = patch("b2");
+    await renderPanel();
+    await waitFor(() => expect(box("a.ts")).toBeChecked());
+    expect(await screen.findByText("Changed")).toBeInTheDocument();
+    expect(box("b.ts")).not.toBeChecked();
+  });
+
+  it("marks the diff on screen, not a newer one that you haven't seen", async () => {
+    await renderPanel();
+    await user.click(screen.getByText("a.ts"));
+    await screen.findByTestId("diff-line-1");
+    patches["a.ts"] = patch("written just now");
+    await user.click(box("a.ts"));
+    expect(await screen.findByText("Changed")).toBeInTheDocument();
+    expect(box("a.ts")).not.toBeChecked();
+  });
+
+  it("says so when a file can't be marked", async () => {
+    await renderPanel();
+    vi.mocked(invoke).mockRejectedValue("too large");
+    await user.click(box("a.ts"));
+    expect(useStore.getState().toasts.at(-1)?.message).toBe("Couldn't mark a.ts as viewed: too large");
+    expect(box("a.ts")).not.toBeChecked();
+  });
+
+  describe("with slow answers", () => {
+    let pending: { file: string; answer: (patch: string) => void }[];
+    beforeEach(async () => {
+      await renderPanel();
+      for (const { path } of FILE_LIST) await user.click(box(path));
+      await waitFor(() => expect(screen.getByText("3 of 3 viewed")).toBeInTheDocument());
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      pending = [];
+      const real = vi.mocked(invoke).getMockImplementation()!;
+      vi.mocked(invoke).mockImplementation((cmd, args) => (cmd !== "worktree_file_patch" ? real(cmd, args)
+        : new Promise((answer) => { pending.push({ file: (args as { file: string }).file, answer }); })) as never);
+    });
+    const answer = (index: number, text: string) => act(async () => pending[index].answer(patch(text)));
+
+    it("reads one patch at a time, and checks every file though refreshes keep coming", async () => {
+      await refreshAndSettle();
+      await refreshAndSettle();
+      await refreshAndSettle();
+      expect(pending.map((p) => p.file)).toEqual(["a.ts"]);
+      await answer(0, "a"); await answer(1, "b"); await answer(2, "changed");
+      expect(box("c.ts")).not.toBeChecked();
+      // One more round for all the refreshes that came meanwhile.
+      await answer(3, "a"); await answer(4, "b"); await answer(5, "c");
+      expect(pending.map((p) => p.file)).toEqual(["a.ts", "b.ts", "c.ts", "a.ts", "b.ts", "c.ts"]);
+      expect(screen.getByText("3 of 3 viewed")).toBeInTheDocument();
+    });
+
+    it("ignores an answer that arrives after another worktree was shown", async () => {
+      await refreshAndSettle();
+      act(() => useStore.setState((s) => ({
+        worktrees: { r1: ["/wt1", "/wt2"].map((id) => ({ id, repoId: "r1", path: id, name: "b", branch: "b", isPrimary: false })) },
+        terminals: [...s.terminals, { id: "t2", worktreeId: "/wt2", cwd: "/wt2", title: "c", panes: [{ id: "p2" }] }],
+        viewedFiles: { ...s.viewedFiles, "/wt2": { "a.ts": "something else" } },
+        activeTabId: "t2",
+      })));
+      await waitFor(() => expect(pending).toHaveLength(2));
+      await answer(0, "a");
+      expect(screen.getByText("0 of 3 viewed")).toBeInTheDocument();
+      expect(screen.queryByText("Changed")).toBeNull();
+      expect(pending).toHaveLength(2); // the old check has stopped
+      await answer(1, "a");
+      expect(screen.getByText("Changed")).toBeInTheDocument();
+    });
+  });
+});
+
+describe("sent and resolved comments", () => {
+  const comment = (id: string, over = {}) => ({ id, file: "gone.ts", line: 1, code: "a", body: `body ${id}`, ...over });
+  const real = useStore.getState().sendReviewToAgent;
+  const sendReviewToAgent = vi.fn();
+  const comments = () => useStore.getState().diffComments["/wt1"];
+  const renderPanel = async (...list: ReturnType<typeof comment>[]) => {
+    vi.mocked(invoke).mockResolvedValue([]);
+    activateWorktree();
+    useStore.setState({ diffComments: { "/wt1": list }, diffDrafts: {}, toasts: [], sendReviewToAgent });
+    render(<DiffPanel />);
+    await screen.findByText("body c1");
+  };
+  const button = (name: string) => screen.getByRole("button", { name });
+  beforeEach(() => sendReviewToAgent.mockReset());
+  afterEach(() => {
+    for (const id of ["p1", "p2"]) forgetPane(id);
+    useStore.setState({ sendReviewToAgent: real });
+  });
+
+  it("offers to send only what is neither sent nor resolved", async () => {
+    noteProgramReport("p1", { state: "idle", app: "claude" });
+    await renderPanel(comment("c1", { sentAt: 1 }), comment("c2"), comment("c3", { sentAt: 1, resolved: true }));
+    expect(button("Send 1 to claude")).toBeEnabled();
+    expect(screen.getAllByText("Sent")).toHaveLength(1);
+    act(() => useStore.getState().removeDiffComment("/wt1", "c2"));
+    expect(button("Send to claude")).toBeDisabled();
+    expect(button("Clear")).toBeEnabled();
+  });
+
+  it("folds a resolved comment away, and brings it back", async () => {
+    await renderPanel(comment("c1", { sentAt: 1 }));
+    await userEvent.click(button("Resolve"));
+    expect(comments()[0].resolved).toBe(true);
+    expect(screen.getByText("body c1")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Resolved comment"));
+    expect(screen.getByText("body c1")).toBeVisible();
+    await userEvent.click(button("Reopen"));
+    expect(comments()[0].resolved).toBe(false);
+    expect(screen.getByText("Sent")).toBeInTheDocument();
+  });
+
+  it("has nothing to resolve or send again before it was sent", async () => {
+    await renderPanel(comment("c1"));
+    expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+  });
+
+  it("sends one comment again to the only agent, once on a double-click", async () => {
+    noteProgramReport("p1", { state: "idle", app: "claude" });
+    await renderPanel(comment("c1", { sentAt: 1 }));
+    await userEvent.dblClick(button("Send again"));
+    expect(sendReviewToAgent).toHaveBeenCalledExactlyOnceWith("/wt1", "p1", "c1");
+  });
+
+  it("lets you choose between several agents", async () => {
+    for (const id of ["p1", "p2"]) noteProgramReport(id, { state: "idle", app: "claude" });
+    await renderPanel(comment("c1", { sentAt: 1 }));
+    act(() => useStore.setState((s) => ({ terminals: [{ ...s.terminals[0], panes: [{ id: "p1" }, { id: "p2" }] }] })));
+    await userEvent.click(button("Send again"));
+    await userEvent.keyboard("{Escape}");
+    expect(button("Send again")).toHaveFocus();
+    await userEvent.click(button("Send again"));
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(sendReviewToAgent).toHaveBeenCalledExactlyOnceWith("/wt1", "p2", "c1");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("says so when no agent runs", async () => {
+    await renderPanel(comment("c1", { sentAt: 1 }));
+    await userEvent.click(button("Send again"));
+    expect(sendReviewToAgent).not.toHaveBeenCalled();
+    expect(useStore.getState().toasts.at(-1)?.message).toBe("No agent is running in this worktree. Start one, then send the comment again.");
+  });
+});

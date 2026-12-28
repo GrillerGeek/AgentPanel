@@ -27,6 +27,7 @@ import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
 import { bracketedPaste, focusPane, pasteToPane, runInPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
+import { isUnsent } from "../lib/reviewProgress";
 import { locateComments, readCommentedHunks, reviewSource } from "../lib/reviewDiff";
 import { displayLabels } from "../lib/tabLabels";
 import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
@@ -157,6 +158,23 @@ function readDiffDrafts(): Record<string, string> {
   }
 }
 
+const VIEWED_FILES_KEY = "agentpanel.viewedFiles";
+
+function readViewedFiles(): Record<string, Record<string, string>> {
+  try {
+    const raw = localStorage.getItem(VIEWED_FILES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .filter(([, files]) => files && typeof files === "object")
+        .map(([id, files]) => [id, Object.fromEntries(Object.entries(files).filter(([, hash]) => typeof hash === "string"))]),
+    ) as Record<string, Record<string, string>>;
+  } catch {
+    return {};
+  }
+}
+
 let commentSeq = 0;
 const nextCommentId = () => `c${Date.now().toString(36)}${++commentSeq}`;
 
@@ -196,6 +214,8 @@ interface AppState {
   diffComments: Record<string, DiffComment[]>;
   /** unsaved review text (new comments and edits), keyed by `draftKey` */
   diffDrafts: Record<string, string>;
+  /** for each worktree id, the files marked as viewed, with the `patchHash` they had */
+  viewedFiles: Record<string, Record<string, string>>;
   /** whether the diff review side panel is open (mutually exclusive with notes) */
   diffOpen: boolean;
   /** the diff file currently being read, or null for "none selected" */
@@ -282,14 +302,19 @@ interface AppState {
   setDiffDraft: (key: string, text: string) => void;
   removeDiffComment: (worktreeId: string, id: string) => void;
   clearDiffComments: (worktreeId: string) => void;
+  /** a resolved comment is folded away and not sent */
+  setResolved: (worktreeId: string, id: string, resolved: boolean) => void;
+  /** save the `patchHash` that the user marked as viewed; null unmarks the file */
+  setViewed: (worktreeId: string, file: string, hash: string | null) => void;
   /** open/close the diff review panel */
   toggleDiff: () => void;
   setSelectedDiffFile: (file: string | null) => void;
-  /** insert every review comment for a worktree into the terminal of one of its
-   *  `reviewTargets`, and go there. Asks first if the agent waits for an answer, or
-   *  if nothing says that it still runs. Gives the lines that the code is on now, and
-   *  says which code has changed. The comments stay. */
-  sendReviewToAgent: (worktreeId: string, paneId: string) => Promise<void>;
+  /** insert a worktree's review comments that are neither sent nor resolved, or only
+   *  `commentId`, into the terminal of one of its `reviewTargets`, and go there. Asks
+   *  first if the agent waits for an answer, or if nothing says that it still runs.
+   *  Gives the lines that the code is on now, and says which code has changed. The
+   *  comments stay, and count as sent once they are pasted. */
+  sendReviewToAgent: (worktreeId: string, paneId: string, commentId?: string) => Promise<void>;
   setUpdate: (status: AppState["updateStatus"], version?: string | null) => void;
   /** replace what is known about the agents (called by the 1s ticker) */
   setAgentStatus: (status: Record<string, AgentState>, unseenFinished: Record<string, true>) => void;
@@ -435,6 +460,7 @@ export const useStore = create<AppState>((set, get) => ({
   notesOpen: readNotesOpen(),
   diffComments: readDiffComments(),
   diffDrafts: readDiffDrafts(),
+  viewedFiles: readViewedFiles(),
   diffOpen: false,
   selectedDiffFile: null,
   updateStatus: "idle",
@@ -528,6 +554,7 @@ export const useStore = create<AppState>((set, get) => ({
       const diffComments = { ...s.diffComments };
       for (const wtId of wtIds) delete diffComments[wtId];
       const diffDrafts = withoutDrafts(s.diffDrafts, (d) => wtIds.has(d.worktreeId));
+      const viewedFiles = without(s.viewedFiles, [...wtIds]);
       const activeTabId =
         s.activeTabId && terminals.some((t) => t.id === s.activeTabId)
           ? s.activeTabId
@@ -540,6 +567,7 @@ export const useStore = create<AppState>((set, get) => ({
         notes,
         diffComments,
         diffDrafts,
+        viewedFiles,
         activeTabId,
       };
     });
@@ -749,7 +777,8 @@ export const useStore = create<AppState>((set, get) => ({
         const diffComments = { ...s.diffComments };
         for (const wtId of removedIds) delete diffComments[wtId];
         const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts };
+        const viewedFiles = without(s.viewedFiles, removedIds);
+        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles };
       });
     } catch (err) {
       get().pushToast(`Couldn't remove worktree: ${err}`);
@@ -1013,7 +1042,9 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => ({
       diffComments: {
         ...s.diffComments,
-        [worktreeId]: (s.diffComments[worktreeId] ?? []).map((c) => (c.id === id ? { ...c, body: text } : c)),
+        // The agent hasn't seen a new text.
+        [worktreeId]: (s.diffComments[worktreeId] ?? []).map((c) =>
+          (c.id === id && c.body !== text ? { ...c, body: text, sentAt: undefined, resolved: undefined } : c)),
       },
       diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId === id),
     }));
@@ -1040,26 +1071,41 @@ export const useStore = create<AppState>((set, get) => ({
       diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId !== undefined),
     })),
 
+  setResolved: (worktreeId, id, resolved) =>
+    set((s) => ({
+      diffComments: {
+        ...s.diffComments,
+        [worktreeId]: (s.diffComments[worktreeId] ?? []).map((c) => (c.id === id ? { ...c, resolved } : c)),
+      },
+    })),
+
+  setViewed: (worktreeId, file, hash) =>
+    set((s) => {
+      const files = without(s.viewedFiles[worktreeId] ?? {}, [file]);
+      return { viewedFiles: { ...s.viewedFiles, [worktreeId]: hash === null ? files : { ...files, [file]: hash } } };
+    }),
+
   // Only one side panel at a time, so the terminal never loses two panels'
   // width (spec D8).
   toggleDiff: () => set((s) => s.terminals.find((t) => t.id === s.activeTabId)?.attachment ? s : ({ diffOpen: !s.diffOpen, notesOpen: false })),
 
   setSelectedDiffFile: (file) => set({ selectedDiffFile: file }),
 
-  sendReviewToAgent: async (worktreeId, paneId) => {
+  sendReviewToAgent: async (worktreeId, paneId, commentId) => {
     if (sendingReviews.has(worktreeId)) return;
     sendingReviews.add(worktreeId);
+    const toSend = () => (get().diffComments[worktreeId] ?? []).filter((c) => (commentId ? c.id === commentId : isUnsent(c)));
     // What the user has said yes to. Each answer takes time, so everything is
     // checked again after it.
     let agreed = { unsure: false, waiting: false };
     try {
       for (;;) {
         // Read again after each answer, since the agent may have edited meanwhile.
-        const hunks = await readCommentedHunks(reviewSource(get(), worktreeId), get().diffComments[worktreeId] ?? []);
+        const hunks = await readCommentedHunks(reviewSource(get(), worktreeId), toSend());
         const busy = await programInFront(paneId);
         // No waiting from here to the paste, so what is checked still holds then.
-        const { diffComments, pushToast, requestConfirm, setActiveTab, syncAgentCommands } = get();
-        const comments = diffComments[worktreeId] ?? [];
+        const { pushToast, requestConfirm, setActiveTab, syncAgentCommands } = get();
+        const comments = toSend();
         if (comments.length === 0) {
           pushToast("No review comments to send.", "info");
           return;
@@ -1123,6 +1169,13 @@ export const useStore = create<AppState>((set, get) => ({
           pushToast("Couldn't reach that terminal. Your comments are still here.");
           return;
         }
+        const sent = new Set(comments.map((c) => c.id));
+        set((s) => ({
+          diffComments: {
+            ...s.diffComments,
+            [worktreeId]: s.diffComments[worktreeId].map((c) => (sent.has(c.id) ? { ...c, sentAt: now } : c)),
+          },
+        }));
         setActiveTab(target.tabId);
         // Two frames: showing a tab focuses its first pane in the next one.
         requestAnimationFrame(() => requestAnimationFrame(() => focusPane(paneId)));
@@ -1584,6 +1637,7 @@ function persistDebounced(key: string, select: (s: AppState) => unknown, label: 
 
 const flushDiffComments = persistDebounced(DIFF_COMMENTS_KEY, (s) => s.diffComments, "diff comments");
 const flushDiffDrafts = persistDebounced(DIFF_DRAFTS_KEY, (s) => s.diffDrafts, "diff drafts");
+const flushViewedFiles = persistDebounced(VIEWED_FILES_KEY, (s) => s.viewedFiles, "viewed files");
 
 // Flush a pending (debounced) notes write synchronously when the window is
 // hidden or closing, so the last keystrokes aren't lost if the app quits
@@ -1626,6 +1680,7 @@ if (typeof window !== "undefined") {
     flushNotes();
     flushDiffComments();
     flushDiffDrafts();
+    flushViewedFiles();
     flushSession();
     flushScrollback();
   });
@@ -1634,6 +1689,7 @@ if (typeof window !== "undefined") {
       flushNotes();
       flushDiffComments();
       flushDiffDrafts();
+      flushViewedFiles();
       flushSession();
       flushScrollback();
     }

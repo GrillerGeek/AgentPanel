@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use crate::model::{DiffBase, DiffFile};
 
@@ -40,29 +40,45 @@ impl From<GitError> for String {
     }
 }
 
-/// Run `git -C <repo> <args...>`, returning stdout exactly as git wrote it: a
-/// patch can end in a blank line that belongs to it.
+/// Run `git -C <repo> <args...>` to completion, whatever its exit code.
 ///
 /// `-c core.quotepath=false` disables git's default of quoting non-ASCII
 /// filenames in output (e.g. `café.ts` -> `"caf\303\251.ts"`, literal quotes
 /// and all) — everything from `--numstat` to `ls-files --others` goes through
 /// here, and the reported path is exactly what the UI shows and what a later
-/// `diff_file_patch` call is asked to look up. `LC_ALL=C` keeps messages in
-/// English, since `is_work_tree` reads one. `GIT_OPTIONAL_LOCKS=0` and,
-/// for `git diff`, `diff.autoRefreshIndex=false` stop git from saving file times in
-/// the index, whose lock could make a git command that an agent runs at that moment
-/// fail.
-fn run_git(repo: &str, args: &[&str]) -> Result<String, GitError> {
+/// `diff_file_patch` call is asked to look up. `--literal-pathspecs` takes a path
+/// such as `[id].ts` as it is, not as a pattern. `LC_ALL=C` keeps messages in
+/// English, since `is_work_tree` reads one.
+///
+/// `GIT_OPTIONAL_LOCKS=0` and, for `git diff`, `diff.autoRefreshIndex=false` stop
+/// git from saving file times in the index, whose lock could make a git command that
+/// an agent runs at that moment fail.
+fn git_output(repo: &str, args: &[&str]) -> Result<Output, GitError> {
     let mut cmd = Command::new("git");
-    cmd.args(["-c", "core.quotepath=false", "-c", "diff.autoRefreshIndex=false", "-C", repo]).args(args).env("LC_ALL", "C").env("GIT_OPTIONAL_LOCKS", "0");
+    cmd.args(["--literal-pathspecs", "-c", "core.quotepath=false", "-c", "diff.autoRefreshIndex=false", "-C", repo])
+        .args(args)
+        .env("LC_ALL", "C")
+        .env("GIT_OPTIONAL_LOCKS", "0");
     configure_no_window(&mut cmd);
-    let out = cmd.output().map_err(|e| GitError { code: None, message: format!("cannot run git: {e}") })?;
-    if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let message = if said.is_empty() { format!("git {} failed", args[0]) } else { said };
-        return Err(GitError { code: out.status.code(), message });
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    cmd.output().map_err(|e| GitError { code: None, message: format!("cannot run git: {e}") })
+}
+
+/// stdout exactly as git wrote it, since a patch can end in a blank line that
+/// belongs to it.
+fn stdout_of(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn git_error(out: &Output, args: &[&str]) -> GitError {
+    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let message = if said.is_empty() { format!("git {} failed", args[0]) } else { said };
+    GitError { code: out.status.code(), message }
+}
+
+/// `git_output` for a command that must succeed, returning its stdout.
+fn run_git(repo: &str, args: &[&str]) -> Result<String, GitError> {
+    let out = git_output(repo, args)?;
+    if out.status.success() { Ok(stdout_of(&out)) } else { Err(git_error(&out, args)) }
 }
 
 /// `run_git` for questions where "git said no" is an answer: trimmed stdout, or
@@ -290,11 +306,32 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     Ok(out)
 }
 
-/// The unified patch for one file, relative to the review base.
+/// The patch of a file that git isn't tracking, just as it will be once the file is
+/// added: `patchHash` in the frontend relies on that. `git diff` leaves such files
+/// out (spec D3), so this compares it with nothing.
+fn untracked_patch(worktree_path: &str, file: &str) -> Result<String, String> {
+    let full = Path::new(worktree_path).join(file);
+    if full.is_dir() {
+        // git lists a repository inside this one as a single untracked folder.
+        let Ok(target) = fs::read_link(&full) else { return Ok(String::new()) };
+        // For a link to a folder, `--no-index` would look inside the folder.
+        return Ok(format!(
+            "diff --git a/{file} b/{file}\nnew file mode 120000\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1 @@\n+{}\n\\ No newline at end of file\n",
+            target.to_string_lossy()
+        ));
+    }
+    let args = ["diff", "--full-index", "--no-index", "--", "/dev/null", file];
+    let out = git_output(worktree_path, &args)?;
+    let patch = stdout_of(&out);
+    // It exits with 1 when the files differ, but also when it can't read one.
+    if patch.is_empty() { Err(git_error(&out, &args).message) } else { Ok(patch) }
+}
+
+/// The unified patch for one file, relative to the review base. A file that is not
+/// in the diff has an empty patch.
 ///
-/// Tracked files go through `git diff`. Untracked files are synthesized as a
-/// single all-added hunk, because git will not diff a file it does not know
-/// about (spec D3). A file that is not in the diff has an empty patch.
+/// With `--full-index`, since that line is all that tells two versions of a binary
+/// file apart, and the length of short ids changes as a repository grows.
 pub fn diff_file_patch(worktree_path: &str, file: &str) -> Result<String, String> {
     if !is_work_tree(worktree_path)? {
         return Ok(String::new());
@@ -306,41 +343,17 @@ pub fn diff_file_patch(worktree_path: &str, file: &str) -> Result<String, String
         Err(e) if e.code == Some(1) => false,
         Err(e) => return Err(e.message),
     };
-    let full = Path::new(worktree_path).join(file);
     // A file that was removed from git is no longer tracked, but can be in the base.
     let patch = if has_commits(worktree_path)? {
         let base = detect_base_rev(worktree_path);
-        run_git(worktree_path, &["diff", "--no-renames", &base, "--", file])?
+        run_git(worktree_path, &["diff", "--no-renames", "--full-index", &base, "--", file])?
     } else {
         String::new()
     };
-    if tracked || !patch.is_empty() || full.symlink_metadata().is_err() {
+    if tracked || !patch.is_empty() || Path::new(worktree_path).join(file).symlink_metadata().is_err() {
         return Ok(patch);
     }
-    // git lists a repository inside this one as a single untracked folder.
-    if full.is_dir() {
-        return Ok(String::new());
-    }
-
-    let bytes = fs::read(&full).map_err(|e| format!("cannot read {file}: {e}"))?;
-    if looks_binary(&bytes) {
-        return Ok(format!(
-            "diff --git a/{file} b/{file}\nnew file (untracked)\nBinary file — not shown\n"
-        ));
-    }
-
-    let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text.lines().collect();
-    let mut patch = format!(
-        "diff --git a/{file} b/{file}\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1,{} @@\n",
-        lines.len()
-    );
-    for l in lines {
-        patch.push('+');
-        patch.push_str(l);
-        patch.push('\n');
-    }
-    Ok(patch)
+    untracked_patch(worktree_path, file)
 }
 
 #[cfg(test)]
@@ -866,6 +879,65 @@ mod tests {
         let patch = diff_file_patch(&repo.to_string_lossy(), "blob.bin").unwrap();
         assert!(patch.contains("Binary file"));
         assert!(!patch.contains('\u{0}'), "must not dump raw bytes");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn committing_a_new_file_unchanged_does_not_change_its_patch() {
+        let base_dir = scratch("samepatch");
+        let repo = feature_repo(&base_dir);
+        let mut names = vec!["text.txt", "one line.txt", "no newline.txt", "crlf.txt", "empty.txt", "blob.bin", "-dash.txt"];
+        for (name, content) in names.iter().zip(["a\nb\n", "a\n", "a\nb", "a\r\nb\r\n", "", "a\0b", "a\n"]) {
+            fs::write(repo.join(name), content).unwrap();
+        }
+        fs::create_dir(repo.join("folder")).unwrap();
+        #[cfg(unix)]
+        for (name, target) in [("link", "README.md"), ("folderlink", "folder"), ("broken link", "nowhere")] {
+            std::os::unix::fs::symlink(target, repo.join(name)).unwrap();
+            names.push(name);
+        }
+        // Without the "index" line, which only matters for binary files.
+        let patches = || -> Vec<String> {
+            names.iter().map(|name| {
+                let patch = diff_file_patch(&repo.to_string_lossy(), name).unwrap();
+                let binary = patch.contains("Binary files");
+                patch.lines().filter(|l| binary || !l.starts_with("index ")).map(|l| format!("{l}\n")).collect()
+            }).collect()
+        };
+        let untracked = patches();
+        run_raw(&repo, &["add", "."]);
+        assert_eq!(patches(), untracked, "staged");
+        run_raw(&repo, &["commit", "-m", "all"]);
+        assert_eq!(patches(), untracked, "committed");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_file_name_is_not_a_pattern() {
+        let base_dir = scratch("pattern");
+        let repo = feature_repo(&base_dir);
+        commit_file(&repo, "[ab].txt", "mine\n");
+        commit_file(&repo, "a.txt", "other\n");
+        let patch = diff_file_patch(&repo.to_string_lossy(), "[ab].txt").unwrap();
+        assert!(patch.contains("+mine") && !patch.contains("+other"), "{patch}");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn the_patch_of_a_binary_file_changes_with_its_content() {
+        let base_dir = scratch("binarypatch");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        commit_file(&repo, "tracked.bin", "a\0a");
+        for name in ["tracked.bin", "new.bin"] {
+            let patch_with = |content: &str| {
+                fs::write(repo.join(name), content).unwrap();
+                diff_file_patch(&repo.to_string_lossy(), name).unwrap()
+            };
+            let first = patch_with("a\0b");
+            assert_ne!(first, patch_with("a\0c"), "{name}");
+            assert_eq!(first, patch_with("a\0b"), "{name}");
+        }
         let _ = fs::remove_dir_all(&base_dir);
     }
 

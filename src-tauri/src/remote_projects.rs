@@ -185,10 +185,10 @@ pub(crate) async fn patch(store: &AppStore, repo_id: &str, path: &str, file: &st
     let files = changed(&mut peer, path, base.as_deref()).await?;
     let selected = files.iter().find(|f| f.path == file).ok_or("File is not present in the current remote diff")?;
     let patch = if selected.status == "untracked" {
-        let (code, out, error) = peer.output(path, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", file]).await?;
+        let (code, out, error) = peer.output(path, &["diff", "--no-ext-diff", "--no-textconv", "--full-index", "--no-index", "--", "/dev/null", file]).await?;
         if code > 1 { return Err(format!("Remote file diff failed: {}", error.trim())); }
         out
-    } else { peer.git(path, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", base.as_deref().unwrap_or("HEAD"), "--", file]).await? };
+    } else { peer.git(path, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--full-index", base.as_deref().unwrap_or("HEAD"), "--", file]).await? };
     if patch.len() > 512 * 1024 { return Err("Remote patch exceeds the 512 KiB display limit".into()); }
     Ok(patch)
 }

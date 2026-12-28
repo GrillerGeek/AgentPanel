@@ -305,9 +305,14 @@ origin/master, main and master. If there is none, it says **Uncommitted changes 
 listed under **Uncommitted** and **Committed**; a file with both kinds of changes is under
 **Uncommitted**. The review refreshes when files change and after each commit.
 
+Tick **Viewed** beside a file when you have read it; opening a file doesn't do that for you. The
+top of **Review** counts them, such as **2 of 6 viewed**. If the file's changes are different later,
+the tick goes away and the file says **Changed**. Committing a file as it is keeps the tick, and so
+does restarting AgentPanel. A file whose diff can't be read shows no tick until it can.
+
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
-write a comment. The button at the top puts every saved comment for the worktree into an agent's
-terminal and takes you there; press Enter to send them. Sending keeps the comments. They only go to
+write a comment. The button at the top puts the worktree's comments that are not yet sent or
+resolved into an agent's terminal and takes you there; press Enter to send them. They only go to
 an agent of this worktree, never to a plain shell:
 
 - With one agent, the button names it, such as **Send 2 to claude**, whichever tab is showing.
@@ -322,6 +327,12 @@ happen on Windows and in Herdr terminals, AgentPanel asks you. If the agent has 
 Local PTY terminal on macOS or Linux, does not accept pasted text as one piece yet, nothing is
 pasted and your comments stay.
 
+Comments stay in **Review** after you send them, marked **Sent**. That means they were put into the
+terminal; AgentPanel can't tell whether you pressed Enter. On a sent comment:
+
+- **Resolve** folds it away. Open **Resolved comment** to read it, and **Reopen** to bring it back.
+- **Send again** sends only that comment. With several agents, you choose one, as above.
+
 In **Review**:
 
 - Save with **Add comment** or Ctrl+Enter (Cmd+Enter also works on macOS).
@@ -332,10 +343,10 @@ In **Review**:
   are, such as **1 draft not included**.
 - **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
   until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
-  comment.
-- The cross beside **Edit** deletes one comment. **Clear** deletes every saved comment for the
-  worktree, with any unfinished edits to them, and always asks first. It keeps drafts of new
-  comments.
+  comment. If you change the text of a sent comment, it counts as not sent.
+- The cross deletes one comment. **Clear** deletes every saved comment for the worktree, also
+  sent and resolved ones, with any unfinished edits to them, and always asks first. It keeps
+  drafts of new comments.
 
 Comments and drafts stay with their code. When lines are added or removed above it, they move
 along, and the agent gets the line number at the time you send. If the code itself has changed, or
@@ -343,9 +354,9 @@ AgentPanel can't tell which of several equal lines it was, the comment is shown 
 diff with its original code, under **The code has changed since these comments**. **Other drafts**
 there are those for which AgentPanel doesn't know that, such as a draft from an older version on a
 line that the diff doesn't show. Comments on files that have no changes any more are at the end of
-the list, under **No longer in this diff**. You can still edit and delete all of these. The
-comments are sent too, with a note that the code has changed since. If AgentPanel can't read a
-file's diff when you send, its comments go with their saved line and code.
+the list, under **No longer in this diff**. You can still edit and delete all of these. Comments
+that are not yet sent or resolved are sent too, with a note that the code has changed since. If
+AgentPanel can't read a file's diff when you send, its comments go with their saved line and code.
 
 If the changes can't be read, **Review** shows what git reported. **No changes in this worktree.**
 means that there are none, or that the folder is not a git repository. Before a local repository's
@@ -355,6 +366,7 @@ A diff stays on screen while it refreshes. If a refresh fails, the last one stay
 message, and an open comment is not interrupted.
 
 Removing a worktree or its repository deletes its comments and drafts. The question says how many.
+It also forgets which files were viewed.
 
 ## Review remote Git changes
 

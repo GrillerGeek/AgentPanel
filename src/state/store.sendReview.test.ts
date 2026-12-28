@@ -146,6 +146,55 @@ describe("sendReviewToAgent", () => {
     await vi.waitFor(() => expect(focus).toHaveBeenCalled());
   });
 
+  describe("keeping track of what was sent", () => {
+    const comments = () => s().diffComments["/wt1"];
+    beforeEach(() => runAgent("p1", "claude"));
+
+    it("sends each comment once", async () => {
+      addComment("one"); await send(); addComment("two"); await send();
+      expect(writerSpy.mock.calls[1][0]).toContain("two");
+      expect(writerSpy.mock.calls[1][0]).not.toContain("one");
+      expect(comments().map((c) => c.sentAt)).toEqual([NOW, NOW]);
+      await send();
+      expect(writerSpy).toHaveBeenCalledTimes(2);
+      expect(lastToast()?.message).toBe("No review comments to send.");
+    });
+
+    it("leaves out resolved comments", async () => {
+      addComment("one"); addComment("two");
+      s().setResolved("/wt1", comments()[0].id, true);
+      await send();
+      expect(writerSpy.mock.calls[0][0]).not.toContain("one");
+      expect(comments()[0].sentAt).toBeUndefined();
+    });
+
+    it("sends one comment again, and no other", async () => {
+      addComment("one"); await send(); addComment("two");
+      vi.setSystemTime(NOW + 5);
+      await s().sendReviewToAgent("/wt1", "p1", comments()[0].id);
+      expect(writerSpy.mock.calls[1][0]).toContain("one");
+      expect(writerSpy.mock.calls[1][0]).not.toContain("two");
+      expect(comments().map((c) => c.sentAt)).toEqual([NOW + 5, undefined]);
+    });
+
+    it("sends an edited comment again", async () => {
+      addComment("one"); await send();
+      s().updateDiffComment("/wt1", comments()[0].id, "uno");
+      await send();
+      expect(writerSpy.mock.calls[1][0]).toContain("uno");
+    });
+
+    it.each([
+      ["the terminal can't take the text", () => unregisterPaneWriter("p1")],
+      ["the agent is gone", () => noteExit("p1", 0)],
+    ])("does not count as sent when %s", async (_, breakIt) => {
+      addComment("one");
+      breakIt();
+      await send();
+      expect(comments()[0].sentAt).toBeUndefined();
+    });
+  });
+
   it("writes nothing and says so when there are no comments", async () => {
     runAgent("p1", "claude");
     await send();
@@ -267,6 +316,7 @@ describe("sendReviewToAgent", () => {
     await sending;
     expect(writerSpy).toHaveBeenCalledOnce();
     inFront(true);
+    addComment();
     await send();
     expect(writerSpy).toHaveBeenCalledTimes(2);
   });
@@ -341,6 +391,7 @@ describe("sendReviewToAgent", () => {
       expect(writerSpy).toHaveBeenCalledOnce();
       runAgent("p1", "claude");
       noteHerdrState("p1", null);
+      addComment();
       void send();
       expect((await question()).message).toBe("Is claude still running in this terminal?");
       expect(invoke).not.toHaveBeenCalled();
@@ -427,12 +478,12 @@ describe("sendReviewToAgent", () => {
     it("sends the line the code is on now, and marks code that changed", async () => {
       comment("a.ts", 4, "two()");
       comment("a.ts", 8, "gone()");
-      const before = s().diffComments;
+      const lines = () => s().diffComments["/wt1"].map((c) => c.line);
       await send();
       expect(sent()).toContain("  line 9: two()\n");
       expect(sent()).toContain(`  line 8 ${NOTE}: gone()\n`);
       expect(invoke).toHaveBeenCalledWith("worktree_file_patch", { path: "/real/wt1", file: "a.ts" });
-      expect(s().diffComments).toBe(before);
+      expect(lines()).toEqual([4, 8]);
     });
 
     it("marks comments on a file that left the diff, but not one on a whole file that is in it", async () => {

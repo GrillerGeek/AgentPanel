@@ -12,6 +12,7 @@ beforeEach(() => {
   useStore.setState({
     diffComments: {},
     diffDrafts: {},
+    viewedFiles: {},
     diffOpen: false,
     notesOpen: false,
     selectedDiffFile: null,
@@ -118,6 +119,75 @@ describe("diff review comments", () => {
     await removal;
     expect(useStore.getState().diffComments["/wt1"]).toBeUndefined();
     expect(useStore.getState().diffComments.wt2).toHaveLength(1);
+  });
+});
+
+describe("review progress", () => {
+  const s = () => useStore.getState();
+  const wt = { id: "/wt1", repoId: "r1", path: "/wt1", name: "b", branch: "b", isPrimary: false };
+  const restart = async () => {
+    vi.resetModules();
+    return (await import("./store")).useStore.getState();
+  };
+
+  it("remembers what was viewed, per worktree, until it is unmarked", async () => {
+    s().setViewed("/wt1", "a.ts", "h1");
+    s().setViewed("/wt1", "b.ts", "h2");
+    s().setViewed("/wt2", "a.ts", "h3");
+    s().setViewed("/wt1", "a.ts", null);
+    expect(s().viewedFiles).toEqual({ "/wt1": { "b.ts": "h2" }, "/wt2": { "a.ts": "h3" } });
+    vi.advanceTimersByTime(300);
+    expect((await restart()).viewedFiles).toEqual(s().viewedFiles);
+  });
+
+  it("saves a pending mark when the window closes", () => {
+    s().setViewed("/wt1", "a.ts", "h1");
+    window.dispatchEvent(new Event("beforeunload"));
+    expect(JSON.parse(localStorage.getItem("agentpanel.viewedFiles")!)).toEqual({ "/wt1": { "a.ts": "h1" } });
+  });
+
+  it.each([
+    ["missing", null, {}], ["not JSON", "{oops", {}], ["null", "null", {}],
+    ["partly malformed", '{"/wt1":{"a.ts":"h","b.ts":5},"/wt2":null,"/wt3":"x"}', { "/wt1": { "a.ts": "h" } }],
+  ])("starts well when saved data is %s", async (_, raw, expected) => {
+    if (raw !== null) localStorage.setItem("agentpanel.viewedFiles", raw);
+    expect((await restart()).viewedFiles).toEqual(expected);
+  });
+
+  it("removing a repository or a worktree drops its viewed files only", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === "delete_worktree" ? [] : undefined));
+    const viewedFiles = { "/wt1": { "a.ts": "h" }, "/other": { "a.ts": "h" } };
+    useStore.setState({
+      repositories: [{ id: "r1", path: "/r1", name: "r1", isGit: true, defaultBranch: null }],
+      worktrees: { r1: [wt] }, viewedFiles,
+    });
+    await s().removeRepository("r1");
+    expect(s().viewedFiles).toEqual({ "/other": { "a.ts": "h" } });
+
+    useStore.setState({ worktrees: { r1: [wt] }, viewedFiles });
+    const removal = s().deleteWorktree("r1", "/wt1");
+    await vi.waitFor(() => expect(s().confirmState).not.toBeNull());
+    s().resolveConfirm(true);
+    await removal;
+    expect(s().viewedFiles).toEqual({ "/other": { "a.ts": "h" } });
+  });
+
+  it("resolves and reopens one comment, and editing makes it unsent", () => {
+    const comment = (id: string) => ({ id, file: "a.ts", line: 1, code: "a", body: id, sentAt: 5 });
+    useStore.setState({ diffComments: { "/wt1": [comment("c1"), comment("c2")] } });
+    s().setResolved("/wt1", "c1", true);
+    expect(s().diffComments["/wt1"]).toEqual([{ ...comment("c1"), resolved: true }, comment("c2")]);
+    s().setResolved("/wt1", "c1", false);
+    expect(s().diffComments["/wt1"][0]).toMatchObject({ resolved: false, sentAt: 5 });
+    s().updateDiffComment("/wt1", "c2", "new text");
+    expect(s().diffComments["/wt1"][1]).toEqual({ id: "c2", file: "a.ts", line: 1, code: "a", body: "new text" });
+  });
+
+  it("saving an edit without a change keeps a comment sent", () => {
+    const sent = { id: "c1", file: "a.ts", line: 1, code: "a", body: "same", sentAt: 5 };
+    useStore.setState({ diffComments: { "/wt1": [sent] } });
+    s().updateDiffComment("/wt1", "c1", " same ");
+    expect(s().diffComments["/wt1"]).toEqual([sent]);
   });
 });
 

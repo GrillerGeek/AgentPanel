@@ -1811,7 +1811,8 @@ kbd {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 32px;
   padding: 0 14px;
   background: none;
@@ -1820,6 +1821,30 @@ kbd {
   color: var(--fg);
   text-align: left;
   font: inherit;
+}
+/* The checkbox is beside the button that opens the file, not in it. */
+.diff-file-row {
+  display: flex;
+  align-items: center;
+}
+.diff-changed {
+  color: var(--yellow);
+  font-size: var(--t-xs);
+}
+.diff-viewed {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 14px 0 8px;
+  color: var(--fg-muted);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.diff-viewed input {
+  margin: 0;
+  accent-color: var(--accent);
 }
 .diff-file:hover {
   background: var(--bg-hover);
@@ -1944,6 +1969,33 @@ kbd {
   padding: 4px 0;
   white-space: pre-wrap;
 }
+/* The text on lines of its own, above what can be done with it. */
+.diff-comment-sent {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.diff-comment-sent .diff-comment-body {
+  flex-basis: 100%;
+}
+.diff-sent-mark {
+  margin-right: auto;
+  color: var(--fg-muted);
+  font-size: var(--t-xs);
+}
+.diff-resolved {
+  margin: 2px 8px 2px 7em;
+  color: var(--fg-muted);
+  font-family: var(--ui);
+  font-size: var(--t-xs);
+}
+.diff-resolved summary {
+  cursor: pointer;
+}
+.diff-resolved .diff-comment {
+  margin: 2px 0;
+  color: var(--fg);
+  font-size: var(--t-sm);
+}
 .diff-draft-mark {
   flex-shrink: 0;
   color: var(--yellow);
@@ -1981,7 +2033,7 @@ kbd {
 }
 /* No line-number gutter above the hunks, so the file-level editor/comments
  * don't inherit the 7em indent that lines up line comments under it. */
-.diff-file-comment .diff-comment,
+.diff-file-comment :is(.diff-comment, .diff-resolved),
 .diff-file-comment .diff-comment-editor {
   margin-left: 0;
 }
@@ -1989,7 +2041,7 @@ kbd {
 .diff-detached {
   padding: 4px 14px;
 }
-.diff-detached .diff-comment,
+.diff-detached :is(.diff-comment, .diff-resolved),
 .diff-detached .diff-comment-editor {
   margin-left: 0;
   margin-right: 0;

@@ -41,6 +41,7 @@ export function DiffView({
   file,
   refreshNonce,
   remoteRepoId,
+  onShown,
 }: {
   worktreeId: string;
   path: string;
@@ -49,6 +50,8 @@ export function DiffView({
    *  re-fetches instead of going stale while the file list beneath it updates. */
   refreshNonce: number;
   remoteRepoId?: string;
+  /** Told which patch is on screen, and null when none is. Must be stable. */
+  onShown?: (file: string, patch: string | null) => void;
 }) {
   // Results carry the file they belong to, so another file's never show, while a
   // refresh of the same file leaves the current diff on screen until it lands.
@@ -90,6 +93,12 @@ export function DiffView({
       cancelled = true;
     };
   }, [source, path, file, refreshNonce, remoteRepoId]);
+
+  const shown = current ? current.patch : null;
+  useEffect(() => {
+    onShown?.(file, shown);
+    return () => onShown?.(file, null);
+  }, [onShown, file, shown]);
 
   const unread = current === null;
   const lines = useMemo(() => newSideLines(hunks), [hunks]);

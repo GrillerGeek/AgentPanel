@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { readDiffBase, readDiffFiles, reviewSource } from "../lib/reviewDiff";
+import { isUnsent } from "../lib/reviewProgress";
+import { useViewedFiles } from "../lib/useViewedFiles";
 import type { DiffBase, DiffComment, DiffFile } from "../types";
 import { Button } from "./Button";
 import { DetachedComments } from "./DetachedComments";
@@ -66,6 +68,7 @@ export function DiffPanel() {
   const setSelectedDiffFile = useStore((s) => s.setSelectedDiffFile);
   const comments = useStore((s) => (activeWorktreeId && s.diffComments[activeWorktreeId]) || NO_COMMENTS);
   const commentCount = comments.length;
+  const unsentCount = comments.filter(isUnsent).length;
   const clearDiffComments = useStore((s) => s.clearDiffComments);
   const requestConfirm = useStore((s) => s.requestConfirm);
   /** null until the list has been read */
@@ -77,6 +80,12 @@ export function DiffPanel() {
   // the file list below updates while the hunks stay pinned to a stale patch.
   const [refreshNonce, setRefreshNonce] = useState(0);
   const reqRef = useRef(0);
+  const viewed = useViewedFiles(activeWorktreeId, worktreePath, remoteRepoId, files);
+  /** the patch of the open file that is on screen */
+  const shownRef = useRef<{ file: string; patch: string } | null>(null);
+  const noteShown = useCallback((file: string, patch: string | null) => {
+    shownRef.current = patch === null ? null : { file, patch };
+  }, []);
 
   const refresh = useCallback(async () => {
     // Overlapping refreshes are normal here: the panel re-fetches on every
@@ -150,28 +159,44 @@ export function DiffPanel() {
 
   const fileRow = (f: DiffFile) => {
     const status = STATUS_MARK[f.status] ?? STATUS_MARK.modified;
+    const state = viewed.stateOf(f.path);
     return (
       <li key={f.path}>
-        <button
-          className={`diff-file${f.path === selectedDiffFile ? " selected" : ""}`}
-          onClick={() => setSelectedDiffFile(f.path === selectedDiffFile ? null : f.path)}
-          title={f.path}
-        >
-          <span
-            className={`diff-status diff-status-${f.status}`}
-            role="img"
-            aria-label={status.words}
-            title={status.words}
+        <div className="diff-file-row">
+          <button
+            className={`diff-file${f.path === selectedDiffFile ? " selected" : ""}`}
+            onClick={() => setSelectedDiffFile(f.path === selectedDiffFile ? null : f.path)}
+            title={f.path}
           >
-            {status.mark}
-          </span>
-          <span className="diff-file-path">{f.path}</span>
-          {remoteRepoId && f.status === "untracked" ? <span className="diff-binary">Untracked · open to inspect</span> : f.binary ? (
-            <span className="diff-binary">Binary</span>
-          ) : (
-            <LineCounts added={f.added} removed={f.removed} />
-          )}
-        </button>
+            <span
+              className={`diff-status diff-status-${f.status}`}
+              role="img"
+              aria-label={status.words}
+              title={status.words}
+            >
+              {status.mark}
+            </span>
+            <span className="diff-file-path">{f.path}</span>
+            {remoteRepoId && f.status === "untracked" ? <span className="diff-binary">Untracked · open to inspect</span> : f.binary ? (
+              <span className="diff-binary">Binary</span>
+            ) : (
+              <LineCounts added={f.added} removed={f.removed} />
+            )}
+            {state === "changed" && <span className="diff-changed" title="Changed since you viewed it">Changed</span>}
+          </button>
+          <label className="diff-viewed">
+            <input
+              type="checkbox"
+              aria-label={`Viewed ${f.path}`}
+              checked={state === "viewed"}
+              onChange={(e) => {
+                if (!e.target.checked) viewed.unmark(f.path);
+                else void viewed.mark(f.path, shownRef.current?.file === f.path ? shownRef.current.patch : null);
+              }}
+            />
+            Viewed
+          </label>
+        </div>
         {f.path === selectedDiffFile && worktreePath && (
           <DiffView
             worktreeId={activeWorktreeId}
@@ -179,6 +204,7 @@ export function DiffPanel() {
             remoteRepoId={remoteRepoId}
             file={f.path}
             refreshNonce={refreshNonce}
+            onShown={noteShown}
           />
         )}
       </li>
@@ -196,9 +222,14 @@ export function DiffPanel() {
     <aside className="diff-panel">
       <header className="panel-head">
         <span className="panel-title">Review</span>
+        {!!files?.length && (
+          <span className="panel-context">
+            {files.filter((f) => viewed.stateOf(f.path) === "viewed").length} of {files.length} viewed
+          </span>
+        )}
         <div className="diff-panel-actions">
           {remoteRepoId && <Button variant="quiet" onClick={() => { setRefreshNonce((n) => n + 1); void refresh(); }}>Refresh remote diff</Button>}
-          <SendReview key={activeWorktreeId} worktreeId={activeWorktreeId} count={commentCount} />
+          <SendReview key={activeWorktreeId} worktreeId={activeWorktreeId} count={unsentCount} />
           <Button
             variant="quiet"
             disabled={commentCount === 0}
