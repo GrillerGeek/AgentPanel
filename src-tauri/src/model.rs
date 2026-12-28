@@ -89,6 +89,9 @@ pub struct DiffBase {
     pub label: String,
     /// Commits since the worktree left that branch.
     pub commits: usize,
+    /// The commit where it left it, or `HEAD`. The list and the patches of one refresh
+    /// are all read against this, so that it is looked up once.
+    pub rev: String,
 }
 
 /// A file with uncommitted changes.
@@ -98,6 +101,8 @@ pub struct UncommittedFile {
     pub path: String,
     /// It was removed from git, but is still in the folder.
     pub kept: bool,
+    /// Its size and time on disk, to notice that its content changed; empty if it is gone.
+    pub stamp: String,
 }
 
 /// What there is to commit in a worktree.

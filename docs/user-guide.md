@@ -305,7 +305,7 @@ the name are the lines added and removed, with zeros left out. In a diff, each b
 is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
 lines were removed.
 
-Long lines wrap. To scroll them sideways instead, untick **Wrap long lines** below the top of
+Long lines wrap. To scroll them sideways instead, untick **Wrap lines** below the top of
 **Review**, or turn off **Wrap long lines in Review** in **Settings**.
 
 The line at the top says what a local worktree is compared with, such as **Compared with
@@ -399,21 +399,28 @@ Some files need care:
 
 - One that was removed from git but is still in the folder is not ticked at first. If it is unchanged
   or ignored by git, it can't be committed here; commit it in a terminal.
-- A git repository inside the worktree can't be committed here. A line below the files names it.
+- A git repository inside the worktree can't be committed here, also if git already has a link to it.
+  A line below the files names it. A submodule that is listed in `.gitmodules` can be committed.
+- On a disk that ignores capitals, as is usual on macOS and Windows, a file that was renamed with
+  only other capitals is listed under both names. Tick both or neither; with one, nothing is
+  committed.
 - During a merge, git refuses to commit only some files, so finish the merge in a terminal.
 
 **Push** appears when the branch has commits that its remote doesn't have, as far as is known on
 this computer. It always asks first, and names the branch, the remote and the last commit, such as
 **Push feat/search to origin?** and **This pushes 2 commits, up to 1a2b3c4.** If that is the default
-branch, the question says that the push goes straight to it. If the branch gets another commit before
-you answer, nothing is pushed, and you can push again. The branch is pushed under its own name, even
-if it was started from another one such as origin/main, and no other branches or tags are pushed. The
-remote is the one git is set to push the branch to, or else origin. Afterwards there is a button for
+branch, the question says that the push goes straight to it. If the push links the branch to the one
+on the remote, it says that too: **From then on, this branch follows origin/feat/search.** If the
+branch gets another commit before you answer, nothing is pushed, and you can push again. The branch
+is pushed under its own name, even if it was started from another one such as origin/main, and no
+other branches or tags are pushed. The remote is the one git is set to push the branch to, or else
+origin. Afterwards there is a button for
 the branch's open pull request, if the `gh` CLI finds one, or a reminder to open one.
 
 AgentPanel never forces a push. If the remote has newer commits, ask the agent to bring them in, then
 push again. If there is no remote, or no branch is checked out, **Review** says so instead. What the
-last commit or push did stays in view until the files, the branch or its commits change.
+last commit or push did, or why it failed, stays in view until the listed files, their content, the
+branch or its commits change. What a hook wrote before it stopped the commit doesn't count.
 
 Hooks get what AgentPanel itself was started with, plus the environment variables from **Settings**
 and, on macOS, the PATH of your login shell if that is turned on. That is what a new local terminal

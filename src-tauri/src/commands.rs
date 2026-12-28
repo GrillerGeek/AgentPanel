@@ -340,8 +340,8 @@ pub async fn delete_worktree(
 /// `git` several times and reads every untracked file, and the review panel
 /// refreshes on every file-watcher event, precisely while an agent is writing.
 #[tauri::command]
-pub async fn worktree_diff(path: String) -> Result<Vec<DiffFile>, String> {
-    tauri::async_runtime::spawn_blocking(move || diff::diff_files(&path))
+pub async fn worktree_diff(path: String, base: Option<String>) -> Result<Vec<DiffFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || diff::diff_files(&path, base.as_deref()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -360,8 +360,8 @@ pub async fn worktree_diff_base(path: String) -> Result<DiffBase, String> {
 ///
 /// Off the main thread for the same reason as `worktree_diff`.
 #[tauri::command]
-pub async fn worktree_file_patch(path: String, file: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || diff::diff_file_patch(&path, &file))
+pub async fn worktree_file_patch(path: String, file: String, base: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || diff::diff_file_patch(&path, &file, base.as_deref()))
         .await
         .map_err(|e| e.to_string())?
 }

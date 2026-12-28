@@ -3,11 +3,12 @@
 //! These run the user's hooks, so unlike the queries in `diff.rs` they get the
 //! environment of a terminal, and no git options that a hook would inherit.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::UNIX_EPOCH;
 
 use crate::diff;
 use crate::model::{PushTarget, Uncommitted, UncommittedFile};
@@ -41,22 +42,59 @@ fn check(out: &Output, command: &str) -> Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    let said = [&out.stderr, &out.stdout].map(|text| String::from_utf8_lossy(text).trim().to_string());
+    // On Windows git usually warns about the line ends of every file, which hides the reason.
+    let is_reason = |line: &&str| !(line.starts_with("warning: in the working copy of ") && line.contains(" will be replaced by "));
+    let said = [&out.stderr, &out.stdout]
+        .map(|text| String::from_utf8_lossy(text).lines().filter(is_reason).collect::<Vec<_>>().join("\n").trim().to_string());
     let said = said.iter().filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join("\n");
     Err(if said.is_empty() { format!("git {command} failed") } else { said })
 }
+
+/// The mode git gives a link to a commit of another repository, such as a submodule.
+const LINK: &str = "160000";
 
 /// The uncommitted changes as `git status` gives them: two letters, and a path that ends in
 /// "/" if it is a repository of its own. A file can be in it twice, as removed and as new.
 fn changes(path: &str) -> Result<Vec<(String, String)>, String> {
     // In a submodule, only another commit is something to commit here.
-    let args = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"];
+    let args = ["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"];
     let out = diff::run_git(path, &args)?;
-    Ok(out.split('\0').filter_map(|entry| Some((entry.get(..2)?.to_string(), entry.get(3..)?.to_string()))).collect())
+    let mut submodules = None;
+    let mut found = Vec::new();
+    for entry in out.split('\0') {
+        // How many fields there are before the path, and which of them are modes.
+        let (fields, modes) = match entry.get(..1) {
+            Some("1") => (8, 3..6),
+            Some("u") => (10, 3..7),
+            Some("?") => {
+                found.push(("??".to_string(), entry[2..].to_string()));
+                continue;
+            }
+            _ => continue,
+        };
+        let parts: Vec<&str> = entry.splitn(fields + 1, ' ').collect();
+        let (Some(letters), Some(file), Some(modes)) = (parts.get(1), parts.get(fields), parts.get(modes)) else { continue };
+        let link = if *letters == REMOVED {
+            // Naming it would add the link again.
+            modes.contains(&LINK) && Path::new(path).join(file).join(".git").exists()
+        } else {
+            // The last mode is the one on disk. Others can get only a registered submodule.
+            modes.last() == Some(&LINK) && !submodules.get_or_insert_with(|| registered_submodules(path)).contains(*file)
+        };
+        found.push((letters.to_string(), if link { format!("{file}/") } else { file.to_string() }));
+    }
+    Ok(found)
+}
+
+/// The paths in `.gitmodules`.
+fn registered_submodules(path: &str) -> HashSet<String> {
+    let args = ["config", "-z", "--file", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"];
+    let out = diff::try_git(path, &args).unwrap_or_default();
+    out.split('\0').filter_map(|entry| Some(entry.split_once('\n')?.1.to_string())).collect()
 }
 
 /// The letters of a file that was removed from git, and not in a merge.
-const REMOVED: &str = "D ";
+const REMOVED: &str = "D.";
 
 #[derive(PartialEq)]
 enum OnDisk {
@@ -89,10 +127,10 @@ pub fn uncommitted(path: &str) -> Result<Uncommitted, String> {
         return Ok(Uncommitted::default());
     }
     let mut files: BTreeMap<String, bool> = BTreeMap::new();
-    let mut nested = Vec::new();
+    let mut nested = BTreeSet::new();
     for (letters, file) in changes(path)? {
         if file.ends_with('/') {
-            nested.push(file);
+            nested.insert(file);
         } else if letters == REMOVED {
             let kept = on_disk(path, &file) == OnDisk::Yes;
             files.insert(file, kept);
@@ -100,7 +138,14 @@ pub fn uncommitted(path: &str) -> Result<Uncommitted, String> {
             files.entry(file).or_insert(false);
         }
     }
-    Ok(Uncommitted { files: files.into_iter().map(|(path, kept)| UncommittedFile { path, kept }).collect(), nested })
+    let files = files.into_iter().map(|(file, kept)| UncommittedFile { stamp: stamp(path, &file), path: file, kept });
+    Ok(Uncommitted { files: files.collect(), nested: nested.into_iter().collect() })
+}
+
+fn stamp(path: &str, file: &str) -> String {
+    let Ok(meta) = Path::new(path).join(file).symlink_metadata() else { return String::new() };
+    let time = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
+    format!("{} {}", meta.len(), time.as_nanos())
 }
 
 /// Paths as git reads them from its input with `-z`. A command line can be too short.
@@ -118,16 +163,20 @@ pub fn commit_files(path: &str, files: &[String], message: &str, env: &HashMap<S
     if files.is_empty() {
         return Err("No files to commit.".into());
     }
+    let chosen: HashSet<&str> = files.iter().map(String::as_str).collect();
+    let changes = changes(path)?;
     // Git would record only a link to it, which is no use to anyone else.
-    if let Some(nested) = files.iter().find(|file| file.ends_with('/')) {
+    let is_chosen = |file: &str| chosen.contains(file) || chosen.contains(file.trim_end_matches('/'));
+    if let Some((_, nested)) = changes.iter().find(|(_, file)| file.ends_with('/') && is_chosen(file)) {
         return Err(format!("{nested} is a repository inside this one, so it can't be committed here."));
     }
-    let chosen: HashSet<&str> = files.iter().map(String::as_str).collect();
     let untracked = diff::run_git(path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
     let untracked: HashSet<&str> = untracked.split('\0').filter(|file| chosen.contains(file)).collect();
 
+    if let Some((old, new)) = half_rename(path, &changes, &chosen) {
+        return Err(format!("{old} was renamed to {new}, with only other capitals. That is one change, so tick both names or neither."));
+    }
     let mut old_names = HashSet::new();
-    let changes = changes(path)?;
     for (_, file) in changes.iter().filter(|(letters, file)| letters == REMOVED && chosen.contains(file.as_str())) {
         match on_disk(path, file) {
             OnDisk::No => {}
@@ -151,6 +200,20 @@ pub fn commit_files(path: &str, files: &[String], message: &str, env: &HashMap<S
         commit_renames(path, &old_names, &chosen, message, env)?;
     }
     Ok(diff::run_git(path, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
+}
+
+/// The old and new name of a file that only got other capitals, if just one of them is
+/// chosen. That commit would delete the file, or have it twice. On a disk that tells
+/// capitals apart they are two files.
+fn half_rename<'a>(path: &str, changes: &'a [(String, String)], chosen: &HashSet<&str>) -> Option<(&'a str, &'a str)> {
+    let is_new = |letters: &str| letters.starts_with(['A', '?']);
+    let new: HashMap<String, &str> =
+        changes.iter().filter(|(letters, _)| is_new(letters)).map(|(_, file)| (file.to_lowercase(), file.as_str())).collect();
+    changes
+        .iter()
+        .filter(|(letters, _)| letters == REMOVED)
+        .filter_map(|(_, old)| Some((old.as_str(), *new.get(&old.to_lowercase())?)))
+        .find(|(old, new)| chosen.contains(old) != chosen.contains(new) && on_disk(path, old) == OnDisk::OtherCase)
 }
 
 fn is_as_committed(path: &str, file: &str, env: &HashMap<String, String>) -> Result<bool, String> {
@@ -341,7 +404,7 @@ mod tests {
         }
 
         fn configure(&self) {
-            for (key, value) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgSign", "false")] {
+            for (key, value) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgSign", "false"), ("core.autocrlf", "false")] {
                 self.git(&["config", key, value]);
             }
         }
@@ -439,7 +502,7 @@ mod tests {
         repo.commit("secret.ts");
         repo.write("a.ts", "one\n");
         fs::remove_file(repo.dir.join("secret.ts")).unwrap();
-        assert!(diff::diff_files(&repo.path).unwrap().is_empty(), "nothing differs from main");
+        assert!(diff::diff_files(&repo.path, None).unwrap().is_empty(), "nothing differs from main");
         assert_eq!(listed(&repo), ["a.ts", "secret.ts"]);
         commit_files(&repo.path, &["a.ts".into(), "secret.ts".into()], "Undo", &no_env()).unwrap();
         assert_eq!(repo.committed(), "M a.ts\nD secret.ts");
@@ -547,6 +610,95 @@ mod tests {
         assert_eq!(status(&repo.path), before);
     }
 
+    #[test]
+    fn a_new_edit_of_a_listed_file_can_be_told() {
+        let repo = Repo::new("stamp");
+        let stamps = || uncommitted(&repo.path).unwrap().files.into_iter().map(|f| f.stamp).collect::<Vec<_>>();
+        fs::remove_file(repo.dir.join("gone.ts")).unwrap();
+        repo.write("a.ts", "two\n");
+        let first = stamps();
+        assert_eq!(first[1], "", "deleted");
+        assert_eq!(stamps(), first);
+        repo.write("a.ts", "longer\n");
+        let longer = stamps();
+        assert_ne!(longer, first);
+        // Another text of the same size.
+        repo.write("a.ts", "LONGER\n");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        fs::File::options().write(true).open(repo.dir.join("a.ts")).unwrap().set_modified(later).unwrap();
+        assert_ne!(stamps(), longer);
+    }
+
+    /// What the box shows: the files, and the repositories inside.
+    fn shown(repo: &Repo) -> (Vec<String>, Vec<String>) {
+        (listed(repo), uncommitted(&repo.path).unwrap().nested)
+    }
+
+    /// Make the folder `sub` a repository of its own, with one file.
+    fn nest(repo: &Repo) -> PathBuf {
+        let inner = repo.dir.join("sub");
+        git_in(&repo.dir, &["init", "sub"]);
+        for (key, value) in [("user.email", "test@example.com"), ("user.name", "Test"), ("core.autocrlf", "false")] {
+            git_in(&inner, &["config", key, value]);
+        }
+        commit_inside(&inner, "one\n");
+        inner
+    }
+
+    fn commit_inside(inner: &Path, text: &str) {
+        fs::write(inner.join("x.ts"), text).unwrap();
+        git_in(inner, &["add", "."]);
+        git_in(inner, &["commit", "-m", "inner"]);
+    }
+
+    #[test]
+    fn a_repository_inside_is_refused_also_when_git_has_a_link_to_it() {
+        let repo = Repo::new("nestedlink");
+        let inner = nest(&repo);
+        let refused = |state: &str| {
+            assert_eq!(status(&repo.path), state);
+            assert_eq!(shown(&repo), (vec![], vec!["sub/".to_string()]), "{state}");
+            let err = commit_files(&repo.path, &["sub".into()], "Link", &no_env()).unwrap_err();
+            assert_eq!(err, "sub/ is a repository inside this one, so it can't be committed here.", "{state}");
+            assert_eq!(status(&repo.path), state);
+        };
+        repo.git(&["add", "sub"]);
+        refused("A  sub");
+        repo.git(&["commit", "-m", "link"]);
+        commit_inside(&inner, "two\n");
+        refused(" M sub");
+        repo.git(&["rm", "--cached", "-f", "sub"]);
+        refused("D  sub\n?? sub/");
+
+        // Without the repository, only the link is left to remove.
+        fs::remove_dir_all(&inner).unwrap();
+        assert_eq!(shown(&repo), (vec!["sub".to_string()], vec![]));
+        commit_files(&repo.path, &["sub".into()], "Unlink", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "D sub");
+    }
+
+    #[test]
+    fn a_registered_submodule_can_be_committed() {
+        let repo = Repo::new("submodule");
+        let lib = Repo::new("submodule_lib");
+        repo.git(&["-c", "protocol.file.allow=always", "submodule", "add", &lib.path, "libs/sub é"]);
+        let files = [".gitmodules", "libs/sub é"].map(String::from);
+        assert_eq!(shown(&repo), (files.to_vec(), vec![]));
+        commit_files(&repo.path, &files, "Add library", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "A .gitmodules\nA libs/sub é");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_commit_says_nothing_about_line_ends() {
+        let repo = Repo::new("crlfwarning");
+        repo.git(&["config", "core.autocrlf", "true"]);
+        hook(&repo.dir.join(".git"), "pre-commit", "echo 'lint failed'; exit 1");
+        repo.write("a.ts", "two\n");
+        repo.write("new.ts", "two\n");
+        assert_eq!(commit_files(&repo.path, &["a.ts".into(), "new.ts".into()], "Add", &no_env()).unwrap_err(), "lint failed");
+    }
+
     #[cfg(unix)]
     #[test]
     fn says_when_a_failed_commit_could_not_be_cleaned_up() {
@@ -574,6 +726,49 @@ mod tests {
         commit_files(&repo.path, &files, "Rename", &no_env()).unwrap();
         assert_eq!(repo.committed(), "A A.ts\nD a.ts\nM b.ts\nA forced.ts\nD gone.ts");
         assert_eq!(status(&repo.path), "A  \"left out.ts\"\n?? .gitignore");
+    }
+
+    #[test]
+    fn half_of_a_case_rename_is_refused() {
+        let repo = Repo::new("casehalf");
+        if !repo.dir.join("A.TS").exists() {
+            return; // On this disk they are two files.
+        }
+        repo.git(&["mv", "a.ts", "A.ts"]);
+        repo.write("b.ts", "two\n");
+        let before = status(&repo.path);
+        for half in ["a.ts", "A.ts"] {
+            let err = commit_files(&repo.path, &["b.ts".into(), half.into()], "Rename", &no_env()).unwrap_err();
+            assert_eq!(err, "a.ts was renamed to A.ts, with only other capitals. That is one change, so tick both names or neither.");
+            assert_eq!(status(&repo.path), before);
+        }
+        commit_files(&repo.path, &["b.ts".into()], "Other", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "M b.ts");
+    }
+
+    /// Windows' git does this unless told otherwise.
+    #[test]
+    fn line_ends_that_git_converts_are_no_change() {
+        let repo = Repo::new("autocrlf");
+        repo.git(&["config", "core.autocrlf", "true"]);
+        fs::remove_file(repo.dir.join("a.ts")).unwrap();
+        repo.git(&["checkout", "a.ts"]);
+        let text = || fs::read_to_string(repo.dir.join("a.ts")).unwrap();
+        assert_eq!(text(), "one\r\n");
+        assert_eq!(listed(&repo), [""; 0]);
+
+        repo.git(&["rm", "--cached", "a.ts"]);
+        let err = commit_files(&repo.path, &["a.ts".into()], "Same", &no_env()).unwrap_err();
+        assert!(err.starts_with("a.ts was removed from git"), "{err}");
+        repo.git(&["reset"]);
+
+        repo.write("a.ts", "one\r\ntwo\r\n");
+        repo.write("new.ts", "new\r\n");
+        repo.git(&["mv", "b.ts", "B.ts"]);
+        commit_files(&repo.path, &["a.ts", "new.ts", "b.ts", "B.ts"].map(String::from), "Edit", &no_env()).unwrap();
+        assert_eq!(listed(&repo), [""; 0]);
+        assert_eq!(repo.git(&["show", "HEAD:a.ts", "HEAD:new.ts"]), "one\ntwo\nnew");
+        assert_eq!(text(), "one\r\ntwo\r\n");
     }
 
     #[cfg(unix)]

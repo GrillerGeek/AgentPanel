@@ -58,20 +58,22 @@ export interface Publishable {
   noPush: string | null;
 }
 
-export async function readPublishable(path: string): Promise<Publishable> {
-  const [uncommitted, push] = await Promise.all([
-    invoke<Uncommitted>("worktree_uncommitted", { path }),
-    invoke<PushTarget>("push_target", { path }).then(
-      (target) => ({ target, noPush: null }),
-      (err) => ({ target: null, noPush: String(err) }),
-    ),
-  ]);
-  return { uncommitted, ...push };
+/** The part about pushing, which only changes with the branches and remotes. Never fails. */
+export function readPush(path: string): Promise<Omit<Publishable, "uncommitted">> {
+  return invoke<PushTarget>("push_target", { path }).then(
+    (target) => ({ target, noPush: null }),
+    (err) => ({ target: null, noPush: String(err) }),
+  );
+}
+
+export async function readPublishable(path: string, push: ReturnType<typeof readPush>): Promise<Publishable> {
+  const [uncommitted, rest] = await Promise.all([invoke<Uncommitted>("worktree_uncommitted", { path }), push]);
+  return { uncommitted, ...rest };
 }
 
 /** Forget what `now`, read after `ended` commits and pushes, makes out of date: choices for
- *  files without changes, and the result of the last action once something is different
- *  from right after it. */
+ *  files without changes, and the result of the last action once something, also the content
+ *  of a listed file, is different from right after it. */
 export function dropOutdated(worktreeId: string, now: Publishable, ended: number | undefined): void {
   const { publish, setPublish } = useStore.getState();
   const state = publish[worktreeId];

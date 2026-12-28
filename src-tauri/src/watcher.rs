@@ -1,12 +1,14 @@
 //! Filesystem watching for worktrees. On any change under a watched worktree, or
 //! to the branches and HEADs of its repository,
-//! we emit a throttled `worktrees-changed` event; the frontend debounces it
-//! into a status refresh. A slow poll on the frontend remains as a safety net.
+//! we emit a throttled `worktrees-changed` event, which says which of the two it was;
+//! the frontend debounces it into a status refresh. A slow poll on the frontend remains
+//! as a safety net.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use notify::{recommended_watcher, RecommendedWatcher, RecursiveMode, Watcher};
@@ -54,12 +56,12 @@ fn is_ignored(path: &Path) -> bool {
 }
 
 /// Whether `path`, relative to a git directory, says where a branch, a remote's
-/// branch or a worktree's HEAD is. Commits, resets, checkouts, pushes and fetches
-/// write these; the commands that a refresh runs don't.
+/// branch or a worktree's HEAD is, or which remotes there are. Commits, resets,
+/// checkouts, pushes and fetches write these; the commands that a refresh runs don't.
 fn is_ref_path(path: &Path) -> bool {
     let parts: Vec<&str> = path.components().map(|c| c.as_os_str().to_str().unwrap_or_default()).collect();
     match parts.as_slice() {
-        ["HEAD" | "packed-refs"] | ["worktrees", _, "HEAD"] => true,
+        ["HEAD" | "packed-refs" | "config"] | ["worktrees", _, "HEAD"] => true,
         ["refs", "heads" | "remotes", .., name] => !name.ends_with(".lock"),
         _ => false,
     }
@@ -73,7 +75,7 @@ fn is_ref_change(path: &Path) -> bool {
     found == Some(".git") && is_ref_path(parts.as_path())
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Change {
     Ref,
     File,
@@ -114,10 +116,41 @@ impl Watched {
     }
 }
 
-/// Call `on_change` when files in the worktrees at `paths` change, or when their
-/// branches do. Per-path watch errors are ignored (a path may have just been
+/// Passes calls on to `emit`, at most one per `window`: the first at once, and those that
+/// follow as one call at the end of the window, so that the last change of a burst is
+/// noticed too.
+fn throttled(window: Duration, emit: impl Fn() + Send + Sync + 'static) -> impl FnMut() + Send {
+    let emit = Arc::new(emit);
+    let mut last: Option<Instant> = None;
+    // Set while a call waits for the end of the window.
+    let waiting: Arc<Mutex<bool>> = Arc::default();
+    move || {
+        let mut is_waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        if *is_waiting {
+            return;
+        }
+        let rest = last.map_or(Duration::ZERO, |at| window.saturating_sub(at.elapsed()));
+        last = Some(Instant::now() + rest);
+        if rest.is_zero() {
+            drop(is_waiting);
+            emit();
+            return;
+        }
+        *is_waiting = true;
+        let (emit, waiting) = (emit.clone(), waiting.clone());
+        thread::spawn(move || {
+            thread::sleep(rest);
+            // First, so that a change from now on gets a call of its own.
+            *waiting.lock().unwrap_or_else(PoisonError::into_inner) = false;
+            emit();
+        });
+    }
+}
+
+/// Call `on_change` when files in the worktrees at `paths` change (`File`), or when
+/// their branches do (`Ref`). Per-path watch errors are ignored (a path may have just been
 /// removed).
-fn watch(paths: &[String], on_change: impl Fn() + Send + 'static) -> notify::Result<RecommendedWatcher> {
+fn watch(paths: &[String], on_change: impl Fn(Change) + Send + Sync + 'static) -> notify::Result<RecommendedWatcher> {
     let watched = Watched::new(paths);
 
     // The refs of a linked worktree are in the main repository, which needn't be
@@ -131,18 +164,20 @@ fn watch(paths: &[String], on_change: impl Fn() + Send + 'static) -> notify::Res
         targets.push((dir.join("worktrees"), RecursiveMode::Recursive));
     }
 
-    // Leading-edge throttle: at most one call per 400ms during a burst.
-    let mut last: Option<Instant> = None;
+    let on_change = Arc::new(on_change);
+    let mut on_file = throttled(Duration::from_millis(400), {
+        let on_change = on_change.clone();
+        move || on_change(Change::File)
+    });
     let mut watcher = recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(event) = res else { return };
         let changes: Vec<Change> = event.paths.iter().map(|p| watched.classify(p)).collect();
         if changes.contains(&Change::Ref) {
             // Never throttled: nothing may follow a commit, so skipping it would
             // leave the review out of date.
-            on_change();
-        } else if changes.contains(&Change::File) && last.map_or(true, |at| at.elapsed() >= Duration::from_millis(400)) {
-            last = Some(Instant::now());
-            on_change();
+            on_change(Change::Ref);
+        } else if changes.contains(&Change::File) {
+            on_file();
         }
     })?;
 
@@ -164,8 +199,8 @@ pub async fn set_watched_paths(app: AppHandle, paths: Vec<String>) -> Result<(),
     let request = app.state::<WatcherState>().begin();
     tauri::async_runtime::spawn_blocking(move || {
         let handle = app.clone();
-        let watcher = watch(&paths, move || {
-            let _ = handle.emit("worktrees-changed", ());
+        let watcher = watch(&paths, move |change| {
+            let _ = handle.emit("worktrees-changed", if change == Change::Ref { "refs" } else { "files" });
         })
         .map_err(|e| format!("cannot watch the worktrees: {e}"))?;
         app.state::<WatcherState>().finish(request, watcher);
@@ -187,6 +222,7 @@ mod tests {
         assert!(is_ref_change(Path::new("/r/.git/refs/heads/feat/a")));
         assert!(is_ref_change(Path::new("/r/.git/worktrees/a/HEAD")));
         assert!(is_ref_change(Path::new("/r/.git/packed-refs")));
+        assert!(is_ref_change(Path::new("/r/.git/config")));
         assert!(!is_ref_change(Path::new("/r/.git/index")));
         assert!(!is_ref_change(Path::new("/r/.git/refs/heads/a.lock")));
         assert!(is_ref_change(Path::new("/r/.git/refs/remotes/origin/main")));
@@ -227,6 +263,21 @@ mod tests {
     }
 
     #[test]
+    fn the_last_event_of_a_burst_is_passed_on_at_its_end() {
+        let (tx, rx) = mpsc::channel();
+        let mut event = throttled(Duration::from_millis(400), move || { let _ = tx.send(()); });
+        for _ in 0..3 {
+            event();
+        }
+        assert!(rx.try_recv().is_ok(), "the first at once");
+        assert!(rx.try_recv().is_err(), "the others not yet");
+        assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "then those after it");
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "together");
+        event();
+        assert!(rx.try_recv().is_ok(), "at once again after a pause");
+    }
+
+    #[test]
     fn an_older_call_that_ends_last_does_not_replace_a_newer_one() {
         let state = WatcherState::<&str>::default();
         let older = state.begin();
@@ -244,7 +295,7 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         let git = |dir: &Path, args: &[&str]| {
             let out = Command::new("git").arg("-C").arg(dir)
-                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"]).args(args).output().unwrap();
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.autocrlf=false"]).args(args).output().unwrap();
             assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         };
         git(&repo, &["init", "-b", "main"]);
@@ -253,30 +304,40 @@ mod tests {
         std::fs::write(wt.join("a.txt"), "a\n").unwrap();
         git(&wt, &["add", "."]);
 
+        git(&repo, &["remote", "add", "origin", "."]);
+
         let (tx, rx) = mpsc::channel();
-        let _watcher = watch(&[wt.to_string_lossy().into_owned()], move || { let _ = tx.send(()); }).unwrap();
-        // Events from the setup can still arrive.
-        while rx.recv_timeout(Duration::from_secs(1)).is_ok() {}
+        let _watcher = watch(&[wt.to_string_lossy().into_owned()], move |change| { let _ = tx.send(change); }).unwrap();
+        // Events from before can still arrive. They come in order, so wait for a new one
+        // first; how long that takes depends on the computer.
+        let settle = || {
+            std::fs::write(wt.join("marker.txt"), "x").unwrap();
+            assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "a file is noticed");
+            while rx.recv_timeout(Duration::from_secs(1)).is_ok() {}
+        };
+        let notices_refs = || std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(10)).ok()).any(|change| change == Change::Ref);
+        settle();
 
         let index = repo.join(".git/worktrees/wt/index");
         std::fs::write(&index, std::fs::read(&index).unwrap()).unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "the index is ignored");
 
         git(&wt, &["commit", "-m", "work"]);
-        assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "the commit is noticed");
-        while rx.recv_timeout(Duration::from_secs(1)).is_ok() {}
+        assert!(notices_refs(), "the commit is noticed");
+        settle();
 
         // What a push or a fetch does, here the first one.
-        git(&repo, &["remote", "add", "origin", "."]);
         git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
-        assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "the remote branch is noticed");
-        while rx.recv_timeout(Duration::from_secs(1)).is_ok() {}
+        assert!(notices_refs(), "the remote branch is noticed");
+        settle();
 
         // Everything that a refresh reads. An event from this would refresh forever.
         let path = wt.to_string_lossy();
-        crate::diff::diff_files(&path).unwrap();
+        crate::diff::diff_files(&path, None).unwrap();
         crate::diff::diff_base(&path).unwrap();
+        crate::diff::diff_file_patch(&path, "a.txt", None).unwrap();
         crate::git::worktree_status(&path).unwrap();
+        crate::publish::uncommitted(&path).unwrap();
         crate::publish::push_target(&path).unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "a refresh causes no other");
         let _ = std::fs::remove_dir_all(&base);

@@ -42,15 +42,18 @@ export function DiffView({
   file,
   refreshNonce,
   remoteRepoId,
+  base,
   onShown,
 }: {
   worktreeId: string;
   path: string;
   file: string;
-  /** Bumped by DiffPanel on every worktrees-changed event, so an open diff
-   *  re-fetches instead of going stale while the file list beneath it updates. */
+  /** Bumped by DiffPanel after each refresh of the file list, so an open diff
+   *  re-fetches instead of going stale. */
   refreshNonce: number;
   remoteRepoId?: string;
+  /** What the file list was compared with; see `ReviewSource`. */
+  base?: string;
   /** Told which patch is on screen, and null when none is. Must be stable. */
   onShown?: (file: string, patch: string | null) => void;
 }) {
@@ -83,7 +86,7 @@ export function DiffView({
 
   useEffect(() => {
     let cancelled = false;
-    void readFilePatch({ path, remoteRepoId }, file)
+    void readFilePatch({ path, remoteRepoId, base }, file)
       .then((patch) => {
         if (cancelled) return;
         setLoaded((prev) => prev?.source === source && prev.patch === patch
@@ -97,7 +100,7 @@ export function DiffView({
     return () => {
       cancelled = true;
     };
-  }, [source, path, file, refreshNonce, remoteRepoId]);
+  }, [source, path, file, refreshNonce, remoteRepoId, base]);
 
   const shown = current ? current.patch : null;
   useEffect(() => {

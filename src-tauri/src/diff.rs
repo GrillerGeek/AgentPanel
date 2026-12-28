@@ -153,7 +153,7 @@ fn detect_base(worktree_path: &str) -> Option<Base> {
 /// The revision the review diff is taken against. Without a base this is
 /// `"HEAD"`, which degrades the panel to uncommitted changes only rather than
 /// failing.
-pub fn detect_base_rev(worktree_path: &str) -> String {
+fn detect_base_rev(worktree_path: &str) -> String {
     detect_base(worktree_path).map_or_else(|| "HEAD".to_string(), |base| base.rev)
 }
 
@@ -164,12 +164,12 @@ pub fn diff_base(worktree_path: &str) -> Result<DiffBase, String> {
         return Err(format!("not a git repository: {worktree_path}"));
     }
     let Some(base) = detect_base(worktree_path) else {
-        return Ok(DiffBase { label: "HEAD".to_string(), commits: 0 });
+        return Ok(DiffBase { label: "HEAD".to_string(), commits: 0, rev: "HEAD".to_string() });
     };
     let range = format!("{}..HEAD", base.rev);
     let count = run_git(worktree_path, &["rev-list", "--count", &range, "--"])?;
     let commits = count.trim().parse().map_err(|_| format!("git rev-list gave no number: {count}"))?;
-    Ok(DiffBase { label: base.branch, commits })
+    Ok(DiffBase { label: base.branch, commits, rev: base.rev })
 }
 
 /// A file is treated as binary if a NUL byte appears in its first 8 KiB —
@@ -246,7 +246,12 @@ impl Drop for BaseIndex {
 impl BaseIndex {
     /// `None` if none of `files` is in the base.
     fn new(worktree_path: &str, base: &str, files: &HashSet<&str>) -> Result<Option<Self>, String> {
-        let tree = run_git(worktree_path, &["ls-tree", "-r", "-z", "--full-tree", base])?;
+        // Asked for by name, since the whole tree can be large. It reads no names from its
+        // input, and a command line can be too short for all.
+        let mut tree = String::new();
+        for names in files.iter().copied().collect::<Vec<_>>().chunks(100) {
+            tree += &run_git(worktree_path, &[&["ls-tree", "-r", "-z", "--full-tree", base, "--"], names].concat())?;
+        }
         // "<mode> <type> <id>\t<path>", which `update-index` reads too.
         let entries: String = tree
             .split('\0')
@@ -318,7 +323,9 @@ fn parse_numstat(numstat: &str) -> Vec<DiffFile> {
 /// A non-git folder or a clean tree yields an empty list, and a repo with no
 /// commits only its untracked files. A failing git is an error, so that it
 /// doesn't look like "no changes".
-pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
+///
+/// `base` is the `rev` of `diff_base`; without it, the base is looked up.
+pub fn diff_files(worktree_path: &str, base: Option<&str>) -> Result<Vec<DiffFile>, String> {
     if !Path::new(worktree_path).is_dir() {
         return Err(format!("not a directory: {worktree_path}"));
     }
@@ -330,7 +337,7 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     // --name-status carries the add/modify/delete letter. Joined on path. All
     // lists are read with -z, as git quotes some names otherwise.
     let has_commits = has_commits(worktree_path)?;
-    let base = detect_base_rev(worktree_path);
+    let base = base.map_or_else(|| detect_base_rev(worktree_path), str::to_string);
     let (name_status, numstat, status) = if has_commits {
         let diff = |format| run_git(worktree_path, &["diff", "--no-renames", "-z", format, &base, "--"]);
         // Untracked files are listed below.
@@ -444,10 +451,12 @@ fn untracked_patch(worktree_path: &str, file: &str) -> Result<String, String> {
     if full.is_dir() {
         // git lists a repository inside this one as a single untracked folder.
         let Ok(target) = fs::read_link(&full) else { return Ok(String::new()) };
+        // Git writes it with "/" on Windows too.
+        let target = target.to_string_lossy();
+        let target = if cfg!(windows) { target.replace('\\', "/") } else { target.into_owned() };
         // For a link to a folder, `--no-index` would look inside the folder.
         return Ok(format!(
-            "diff --git a/{file} b/{file}\nnew file mode 120000\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1 @@\n+{}\n\\ No newline at end of file\n",
-            target.to_string_lossy()
+            "diff --git a/{file} b/{file}\nnew file mode 120000\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file\n"
         ));
     }
     let args = ["diff", "--full-index", "--no-index", "--", "/dev/null", file];
@@ -470,11 +479,17 @@ fn untracked_patch(worktree_path: &str, file: &str) -> Result<String, String> {
 ///
 /// With `--full-index`, since that line is all that tells two versions of a binary
 /// file apart, and the length of short ids changes as a repository grows.
-pub fn diff_file_patch(worktree_path: &str, file: &str) -> Result<String, String> {
+///
+/// `base` is as in `diff_files`.
+pub fn diff_file_patch(worktree_path: &str, file: &str, base: Option<&str>) -> Result<String, String> {
     if !is_work_tree(worktree_path)? {
         return Ok(String::new());
     }
-    let base = if has_commits(worktree_path)? { Some(detect_base_rev(worktree_path)) } else { None };
+    let base = if has_commits(worktree_path)? {
+        Some(base.map_or_else(|| detect_base_rev(worktree_path), str::to_string))
+    } else {
+        None
+    };
 
     // The same question as in `diff_files`, so that the patch agrees with the list.
     let untracked = run_git(worktree_path, &["ls-files", "-z", "--others", "--exclude-standard", "--", file])?;
@@ -530,6 +545,7 @@ mod tests {
         run_raw(dir, &["init", "-b", "main"]);
         run_raw(dir, &["config", "user.email", "test@example.com"]);
         run_raw(dir, &["config", "user.name", "Test"]);
+        run_raw(dir, &["config", "core.autocrlf", "false"]);
         fs::write(dir.join("README.md"), "hi\n").unwrap();
         run_raw(dir, &["add", "."]);
         run_raw(dir, &["commit", "-m", "init"]);
@@ -633,7 +649,7 @@ mod tests {
         // (c) an untracked new file
         fs::write(repo.join("brand-new.txt"), "x\ny\nz\n").unwrap();
 
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         let by: std::collections::HashMap<_, _> =
             files.iter().map(|f| (f.path.as_str(), f)).collect();
 
@@ -649,6 +665,43 @@ mod tests {
         assert_eq!(by["brand-new.txt"].added, 3);
 
         assert!(files.windows(2).all(|w| w[0].path <= w[1].path), "sorted by path");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_base_that_was_looked_up_before_is_used_as_it_is() {
+        let base_dir = scratch("givenbase");
+        let repo = feature_repo(&base_dir);
+        commit_file(&repo, "a.txt", "a\n");
+        let path = repo.to_string_lossy();
+        let main = diff_base(&path).unwrap().rev;
+        assert_eq!(main, detect_base_rev(&path));
+        let names = |base: &str| diff_files(&path, Some(base)).unwrap().into_iter().map(|f| f.path).collect::<Vec<_>>();
+        assert_eq!(names(&main), ["a.txt"]);
+        assert_eq!(diff_file_patch(&path, "a.txt", Some(&main)).unwrap(), patch_of(&repo, "a.txt"));
+        assert_eq!(names(&head_sha(&repo)), [""; 0]);
+        assert_eq!(diff_file_patch(&path, "a.txt", Some(&head_sha(&repo))).unwrap(), "");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    /// More than fit in one question to git.
+    #[test]
+    fn many_files_removed_from_git_are_compared_with_what_is_on_disk() {
+        let base_dir = scratch("manyremoved");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        let folder = repo.join("some").join("folder");
+        fs::create_dir_all(&folder).unwrap();
+        let write = |text: &str| (0..250).for_each(|i| fs::write(folder.join(format!("[{i}].txt")), text).unwrap());
+        write("one\n");
+        run_raw(&repo, &["add", "."]);
+        run_raw(&repo, &["commit", "-m", "many"]);
+        run_raw(&repo, &["checkout", "-b", "feature"]);
+        run_raw(&repo, &["rm", "-r", "--cached", "some"]);
+        write("two\n");
+        let files = listed(&repo);
+        assert_eq!(files.len(), 250);
+        assert!(files.iter().all(|(_, status, _)| status == "modified"), "{files:?}");
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -682,7 +735,7 @@ mod tests {
         // Alone in the output of `git status`, whose first line then starts with a space.
         fs::write(repo.join("b.ts"), "b\nmore\n").unwrap();
 
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         let by = |p: &str| files.iter().find(|f| f.path == p).unwrap().uncommitted;
         assert!(!by("a.ts"));
         assert!(by("b.ts"));
@@ -703,7 +756,7 @@ mod tests {
         fs::write(repo.join("untracked.txt"), "u\n").unwrap();
         run_raw(&repo, &["config", "status.renames", "copies"]);
 
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         let uncommitted: Vec<_> = files.iter().filter(|f| f.uncommitted).map(|f| f.path.as_str()).collect();
         assert_eq!(uncommitted, ["README.md", "a-both.txt", "renamed.md", "staged.txt", "untracked.txt"]);
         assert_eq!(files.iter().filter(|f| !f.uncommitted).map(|f| f.path.as_str()).collect::<Vec<_>>(), ["gone.txt"]);
@@ -719,7 +772,7 @@ mod tests {
         for name in names {
             commit_file(&repo, name, "one\n");
         }
-        let find = |name: &str| diff_files(&repo.to_string_lossy()).unwrap().into_iter().find(|f| f.path == name);
+        let find = |name: &str| diff_files(&repo.to_string_lossy(), None).unwrap().into_iter().find(|f| f.path == name);
         for name in names {
             let file = find(name).unwrap_or_else(|| panic!("{name} is listed"));
             assert_eq!((file.status.as_str(), file.added, file.uncommitted), ("added", 1, false), "{name}");
@@ -772,7 +825,7 @@ mod tests {
         init_repo(&repo);
         fs::remove_file(repo.join("README.md")).unwrap();
 
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, "README.md");
         assert_eq!(files[0].status, "deleted");
@@ -784,7 +837,7 @@ mod tests {
         let base_dir = scratch("plainfolder");
         fs::create_dir_all(&base_dir).unwrap();
         fs::write(base_dir.join("loose.txt"), "hi\n").unwrap();
-        assert_eq!(diff_files(&base_dir.to_string_lossy()).unwrap().len(), 0);
+        assert_eq!(diff_files(&base_dir.to_string_lossy(), None).unwrap().len(), 0);
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -800,7 +853,7 @@ mod tests {
         let repo = base_dir.join("repo");
         init_repo(&repo);
         corrupt_index(&repo);
-        let err = diff_files(&repo.to_string_lossy()).unwrap_err();
+        let err = diff_files(&repo.to_string_lossy(), None).unwrap_err();
         assert!(err.contains("index"), "says what git said: {err}");
         let _ = fs::remove_dir_all(&base_dir);
     }
@@ -811,7 +864,7 @@ mod tests {
         let repo = base_dir.join("repo");
         init_repo(&repo);
         corrupt_index(&repo);
-        assert!(diff_file_patch(&repo.to_string_lossy(), "README.md").is_err());
+        assert!(diff_file_patch(&repo.to_string_lossy(), "README.md", None).is_err());
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -820,7 +873,7 @@ mod tests {
         let base_dir = scratch("lostrepo");
         fs::create_dir_all(&base_dir).unwrap();
         fs::write(base_dir.join(".git"), "gitdir: /nowhere/.git/worktrees/x\n").unwrap();
-        assert!(diff_files(&base_dir.to_string_lossy()).is_err());
+        assert!(diff_files(&base_dir.to_string_lossy(), None).is_err());
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -830,15 +883,16 @@ mod tests {
         let repo = base_dir.join("repo");
         fs::create_dir_all(&repo).unwrap();
         run_raw(&repo, &["init", "-b", "main"]);
-        assert_eq!(diff_files(&repo.to_string_lossy()).unwrap().len(), 0);
+        run_raw(&repo, &["config", "core.autocrlf", "false"]);
+        assert_eq!(diff_files(&repo.to_string_lossy(), None).unwrap().len(), 0);
 
         fs::write(repo.join("new.txt"), "a\n").unwrap();
         fs::write(repo.join("staged.txt"), "b\n").unwrap();
         run_raw(&repo, &["add", "staged.txt"]);
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["new.txt"]);
-        assert!(diff_file_patch(&repo.to_string_lossy(), "new.txt").unwrap().contains("+a"));
-        assert_eq!(diff_file_patch(&repo.to_string_lossy(), "staged.txt").unwrap(), "");
+        assert!(diff_file_patch(&repo.to_string_lossy(), "new.txt", None).unwrap().contains("+a"));
+        assert_eq!(diff_file_patch(&repo.to_string_lossy(), "staged.txt", None).unwrap(), "");
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -849,7 +903,7 @@ mod tests {
         init_repo(&repo);
         run_raw(&repo, &["branch", "-m", "work"]); // no main, so the base is HEAD
         fs::write(repo.join("HEAD"), "x\n").unwrap();
-        assert_eq!(diff_files(&repo.to_string_lossy()).unwrap()[0].path, "HEAD");
+        assert_eq!(diff_files(&repo.to_string_lossy(), None).unwrap()[0].path, "HEAD");
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -861,7 +915,7 @@ mod tests {
         fs::write(repo.join("README.md"), "hi\nthere\n\n").unwrap();
         run_raw(&repo, &["commit", "-am", "more"]);
         fs::write(repo.join("README.md"), "hello\nthere\n\n").unwrap();
-        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
+        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md", None).unwrap();
         assert!(patch.ends_with(" there\n \n"), "{patch:?}");
         let _ = fs::remove_dir_all(&base_dir);
     }
@@ -872,18 +926,18 @@ mod tests {
         let repo = base_dir.join("repo");
         init_repo(&repo);
         run_raw(&repo, &["rm", "README.md"]);
-        assert_eq!(diff_files(&repo.to_string_lossy()).unwrap()[0].status, "deleted");
-        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
+        assert_eq!(diff_files(&repo.to_string_lossy(), None).unwrap()[0].status, "deleted");
+        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md", None).unwrap();
         assert!(patch.contains("-hi"), "{patch}");
         let _ = fs::remove_dir_all(&base_dir);
     }
 
     fn listed(repo: &Path) -> Vec<(String, String, bool)> {
-        diff_files(&repo.to_string_lossy()).unwrap().into_iter().map(|f| (f.path, f.status, f.uncommitted)).collect()
+        diff_files(&repo.to_string_lossy(), None).unwrap().into_iter().map(|f| (f.path, f.status, f.uncommitted)).collect()
     }
 
     fn patch_of(repo: &Path, name: &str) -> String {
-        diff_file_patch(&repo.to_string_lossy(), name).unwrap()
+        diff_file_patch(&repo.to_string_lossy(), name, None).unwrap()
     }
 
     #[test]
@@ -922,7 +976,7 @@ mod tests {
         let mut expected = names.map(|n| (n.to_string(), "modified".to_string(), true)).to_vec();
         expected.push(("same.bin".to_string(), "deleted".to_string(), true));
         assert_eq!(listed(&repo), expected);
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         assert_eq!((files[0].added, files[0].removed, files[0].binary), (1, 1, false));
         assert!(files[1].binary);
 
@@ -993,7 +1047,7 @@ mod tests {
             let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
             fs::File::options().write(true).open(repo.join(name)).unwrap().set_modified(old).unwrap();
         }
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         let listed: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.uncommitted)).collect();
         assert_eq!(listed, [("edit.bin", true), ("work.bin", false)]);
         let _ = fs::remove_dir_all(&base_dir);
@@ -1010,8 +1064,8 @@ mod tests {
         fs::File::options().write(true).open(repo.join("README.md")).unwrap().set_modified(old).unwrap();
         let index = || fs::read(repo.join(".git").join("index")).unwrap();
         let before = index();
-        diff_files(&repo.to_string_lossy()).unwrap();
-        diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
+        diff_files(&repo.to_string_lossy(), None).unwrap();
+        diff_file_patch(&repo.to_string_lossy(), "README.md", None).unwrap();
         assert!(index() == before, "a lock on the index can make an agent's git command fail");
         let _ = fs::remove_dir_all(&base_dir);
     }
@@ -1021,7 +1075,7 @@ mod tests {
         let base_dir = scratch("clean");
         let repo = base_dir.join("repo");
         init_repo(&repo);
-        assert_eq!(diff_files(&repo.to_string_lossy()).unwrap().len(), 0);
+        assert_eq!(diff_files(&repo.to_string_lossy(), None).unwrap().len(), 0);
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -1032,7 +1086,7 @@ mod tests {
         init_repo(&repo);
         fs::write(repo.join("blob.bin"), [0x00, 0x01, 0x02, 0x00]).unwrap();
 
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         let blob = files.iter().find(|f| f.path == "blob.bin").unwrap();
         assert!(blob.binary);
         assert_eq!(blob.added, 0);
@@ -1049,7 +1103,7 @@ mod tests {
         let huge = vec![b'\n'; (LINE_COUNT_CAP + 1) as usize];
         fs::write(repo.join("huge.txt"), &huge).unwrap();
 
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         let huge_file = files.iter().find(|f| f.path == "huge.txt").unwrap();
         assert!(!huge_file.binary, "plain text, just large");
         assert_eq!(huge_file.added, 0, "line count must be skipped, not computed");
@@ -1068,7 +1122,7 @@ mod tests {
         bytes[last] = 0;
         fs::write(repo.join("mostly-text.dat"), &bytes).unwrap();
 
-        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let files = diff_files(&repo.to_string_lossy(), None).unwrap();
         let f = files.iter().find(|f| f.path == "mostly-text.dat").unwrap();
         assert!(!f.binary, "the NUL past the cap must not be seen");
         let _ = fs::remove_dir_all(&base_dir);
@@ -1081,7 +1135,7 @@ mod tests {
         init_repo(&repo);
         fs::write(repo.join("README.md"), "hi\nthere\n").unwrap();
 
-        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
+        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md", None).unwrap();
         assert!(patch.contains("@@"), "has a hunk header: {patch}");
         assert!(patch.contains("+there"), "shows the added line: {patch}");
         let _ = fs::remove_dir_all(&base_dir);
@@ -1094,7 +1148,7 @@ mod tests {
         init_repo(&repo);
         fs::write(repo.join("new.txt"), "alpha\nbeta\n").unwrap();
 
-        let patch = diff_file_patch(&repo.to_string_lossy(), "new.txt").unwrap();
+        let patch = diff_file_patch(&repo.to_string_lossy(), "new.txt", None).unwrap();
         assert!(patch.contains("--- /dev/null"));
         assert!(patch.contains("@@ -0,0 +1,2 @@"));
         assert!(patch.contains("+alpha"));
@@ -1109,7 +1163,7 @@ mod tests {
         init_repo(&repo);
         fs::write(repo.join("blob.bin"), [0x00, 0xFF, 0x00]).unwrap();
 
-        let patch = diff_file_patch(&repo.to_string_lossy(), "blob.bin").unwrap();
+        let patch = diff_file_patch(&repo.to_string_lossy(), "blob.bin", None).unwrap();
         assert!(patch.contains("Binary file"));
         assert!(!patch.contains('\u{0}'), "must not dump raw bytes");
         let _ = fs::remove_dir_all(&base_dir);
@@ -1117,8 +1171,16 @@ mod tests {
 
     #[test]
     fn committing_a_new_file_unchanged_does_not_change_its_patch() {
+        // Windows' git converts line ends unless told otherwise.
+        for autocrlf in ["false", "true"] {
+            new_files_keep_their_patch(autocrlf);
+        }
+    }
+
+    fn new_files_keep_their_patch(autocrlf: &str) {
         let base_dir = scratch("samepatch");
         let repo = feature_repo(&base_dir);
+        run_raw(&repo, &["config", "core.autocrlf", autocrlf]);
         let mut names = vec!["text.txt", "one line.txt", "no newline.txt", "crlf.txt", "empty.txt", "blob.bin", "-dash.txt"];
         for (name, content) in names.iter().zip(["a\nb\n", "a\n", "a\nb", "a\r\nb\r\n", "", "a\0b", "a\n"]) {
             fs::write(repo.join(name), content).unwrap();
@@ -1132,16 +1194,16 @@ mod tests {
         // Without the "index" line, which only matters for binary files.
         let patches = || -> Vec<String> {
             names.iter().map(|name| {
-                let patch = diff_file_patch(&repo.to_string_lossy(), name).unwrap();
+                let patch = diff_file_patch(&repo.to_string_lossy(), name, None).unwrap();
                 let binary = patch.contains("Binary files");
                 patch.lines().filter(|l| binary || !l.starts_with("index ")).map(|l| format!("{l}\n")).collect()
             }).collect()
         };
         let untracked = patches();
         run_raw(&repo, &["add", "."]);
-        assert_eq!(patches(), untracked, "staged");
+        assert_eq!(patches(), untracked, "staged, autocrlf={autocrlf}");
         run_raw(&repo, &["commit", "-m", "all"]);
-        assert_eq!(patches(), untracked, "committed");
+        assert_eq!(patches(), untracked, "committed, autocrlf={autocrlf}");
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -1151,7 +1213,7 @@ mod tests {
         let repo = feature_repo(&base_dir);
         commit_file(&repo, "[ab].txt", "mine\n");
         commit_file(&repo, "a.txt", "other\n");
-        let patch = diff_file_patch(&repo.to_string_lossy(), "[ab].txt").unwrap();
+        let patch = diff_file_patch(&repo.to_string_lossy(), "[ab].txt", None).unwrap();
         assert!(patch.contains("+mine") && !patch.contains("+other"), "{patch}");
         let _ = fs::remove_dir_all(&base_dir);
     }
@@ -1165,7 +1227,7 @@ mod tests {
         for name in ["tracked.bin", "new.bin"] {
             let patch_with = |content: &str| {
                 fs::write(repo.join(name), content).unwrap();
-                diff_file_patch(&repo.to_string_lossy(), name).unwrap()
+                diff_file_patch(&repo.to_string_lossy(), name, None).unwrap()
             };
             let first = patch_with("a\0b");
             assert_ne!(first, patch_with("a\0c"), "{name}");
@@ -1180,7 +1242,7 @@ mod tests {
         fs::create_dir_all(&base_dir).unwrap();
         fs::write(base_dir.join("loose.txt"), "hi\n").unwrap();
         assert_eq!(
-            diff_file_patch(&base_dir.to_string_lossy(), "loose.txt").unwrap(),
+            diff_file_patch(&base_dir.to_string_lossy(), "loose.txt", None).unwrap(),
             ""
         );
         let _ = fs::remove_dir_all(&base_dir);

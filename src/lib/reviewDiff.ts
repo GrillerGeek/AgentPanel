@@ -8,6 +8,8 @@ import { placeComments } from "./placeComments";
 export interface ReviewSource {
   path: string;
   remoteRepoId?: string;
+  /** The `rev` of the `DiffBase`, if that was read; otherwise it is looked up again. */
+  base?: string;
 }
 
 /** Null when the worktree is unknown, or remote without its repository. */
@@ -24,10 +26,10 @@ export function reviewSource(
   return { path, remoteRepoId };
 }
 
-export function readDiffFiles({ path, remoteRepoId }: ReviewSource): Promise<DiffFile[]> {
+export function readDiffFiles({ path, remoteRepoId, base }: ReviewSource): Promise<DiffFile[]> {
   return remoteRepoId
     ? invoke("remote_worktree_diff", { repoId: remoteRepoId, path })
-    : invoke("worktree_diff", { path });
+    : invoke("worktree_diff", { path, base });
 }
 
 /** Null when there is nothing to say: for a remote worktree, a plain folder, or
@@ -43,10 +45,10 @@ export async function readDiffBase({ path, remoteRepoId }: ReviewSource): Promis
   }
 }
 
-export function readFilePatch({ path, remoteRepoId }: ReviewSource, file: string): Promise<string> {
+export function readFilePatch({ path, remoteRepoId, base }: ReviewSource, file: string): Promise<string> {
   return remoteRepoId
     ? invoke("remote_worktree_file_patch", { repoId: remoteRepoId, path, file })
-    : invoke("worktree_file_patch", { path, file });
+    : invoke("worktree_file_patch", { path, file, base });
 }
 
 /** The hunks of commented files. Null: the file is no longer in the diff.

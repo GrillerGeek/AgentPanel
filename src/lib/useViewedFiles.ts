@@ -27,12 +27,16 @@ export function useViewedFiles(
   path: string | undefined,
   remoteRepoId: string | undefined,
   files: DiffFile[] | null,
+  /** what `files` were compared with; see `ReviewSource` */
+  base: string | undefined,
 ) {
   const saved = useStore((s) => (worktreeId && s.viewedFiles[worktreeId]) || NONE);
   const setViewed = useStore((s) => s.setViewed);
   /** the hashes of viewed files as they are now, as far as known */
   const [current, setCurrent] = useState<{ worktreeId: string | null; hashes: Record<string, string> }>({ worktreeId, hashes: NONE });
   const checkerRef = useRef<Checker | null>(null);
+  const baseRef = useRef(base);
+  baseRef.current = base;
 
   useEffect(() => {
     setCurrent({ worktreeId, hashes: NONE });
@@ -55,7 +59,7 @@ export function useViewedFiles(
         waiting.delete(file);
         const before = savedHash(file);
         if (before === undefined) continue;
-        const hash = await readFilePatch({ path, remoteRepoId }, file).then(patchHash, () => null);
+        const hash = await readFilePatch({ path, remoteRepoId, base: baseRef.current }, file).then(patchHash, () => null);
         if (stopped) return;
         // Marked meanwhile, so this answer may be older than what was marked.
         if (savedHash(file) === before) note(file, hash);
@@ -96,7 +100,7 @@ export function useViewedFiles(
     if (!worktreeId || !path) return;
     const checker = checkerRef.current;
     try {
-      const hash = patchHash(shown ?? await readFilePatch({ path, remoteRepoId }, file));
+      const hash = patchHash(shown ?? await readFilePatch({ path, remoteRepoId, base }, file));
       setViewed(worktreeId, file, hash);
       checker?.note(file, hash);
       // What was on screen may be out of date already.

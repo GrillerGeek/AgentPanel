@@ -183,6 +183,8 @@ export interface DiffBase {
   /** the branch, or `HEAD` when none was found: only uncommitted changes are shown */
   label: string;
   commits: number;
+  /** the commit that is compared with, to read the list and the patches against */
+  rev: string;
 }
 
 /** What there is to commit in a worktree (mirrors Rust `Uncommitted`). */
@@ -196,6 +198,8 @@ export interface UncommittedFile {
   path: string;
   /** removed from git, but still in the folder; not ticked at first */
   kept: boolean;
+  /** different once the content is */
+  stamp: string;
 }
 
 /** Where pushing a worktree's branch would take it (mirrors Rust `PushTarget`). */

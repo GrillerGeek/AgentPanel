@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { commitFiles, dropOutdated, pushBranch, readPublishable, type Publishable } from "../lib/publish";
+import { commitFiles, dropOutdated, pushBranch, readPublishable, readPush, type Publishable } from "../lib/publish";
 import type { ViewState } from "../lib/reviewProgress";
 import { NOT_PUBLISHED, useStore } from "../state/store";
 import type { DiffBase, DiffFile, PushTarget, UncommittedFile } from "../types";
@@ -16,14 +16,16 @@ function whyNoPush(error: string): string {
 
 /** Commits the uncommitted files that are ticked, and pushes the branch after asking.
  *  For a local git worktree. Shows nothing when there is nothing to do or to say. */
-export function CommitBox({ worktreeId, path, files, stateOf, base }: {
+export function CommitBox({ worktreeId, path, files, stateOf, base, refs }: {
   worktreeId: string;
   path: string;
-  /** the review's diff; a new list each time it is read, and what there is to commit and
-   *  push is then read again too. That can include files that aren't in the diff. */
+  /** the review's diff; a new list each time it is read, and what there is to commit is
+   *  then read again too. That can include files that aren't in the diff. */
   files: DiffFile[];
   stateOf: (file: string) => ViewState;
   base: DiffBase;
+  /** different once branches or remotes have changed; where to push is then read again */
+  refs: number;
 }) {
   const { message, ticks, busy, error, done, ended } = useStore((s) => s.publish[worktreeId] ?? NOT_PUBLISHED);
   const setPublish = useStore((s) => s.setPublish);
@@ -31,10 +33,13 @@ export function CommitBox({ worktreeId, path, files, stateOf, base }: {
   const pr = useStore((s) => s.prs[worktreeId]);
   const [now, setNow] = useState<Publishable | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
+  const pushRef = useRef<{ key: string; push: ReturnType<typeof readPush> } | null>(null);
 
   useEffect(() => {
     let stale = false;
-    readPublishable(path).then(
+    const key = JSON.stringify([path, refs, ended]);
+    if (pushRef.current?.key !== key) pushRef.current = { key, push: readPush(path) };
+    readPublishable(path, pushRef.current.push).then(
       (next) => {
         if (stale) return;
         setNow(next);
@@ -44,7 +49,7 @@ export function CommitBox({ worktreeId, path, files, stateOf, base }: {
       (err) => { if (!stale) setReadError(String(err)); },
     );
     return () => { stale = true; };
-  }, [worktreeId, path, files, ended]);
+  }, [worktreeId, path, files, refs, ended]);
 
   // Where finished work goes, if that is known.
   const defaultBranch = base.label === "HEAD" ? null : base.label.replace(/^origin\//, "");
@@ -68,9 +73,10 @@ export function CommitBox({ worktreeId, path, files, stateOf, base }: {
 
   const push = async (to: PushTarget) => {
     const straight = to.branch === defaultBranch ? ` It goes straight to ${to.branch}, the default branch.` : "";
+    const follows = to.setsUpstream ? ` From then on, this branch follows ${to.remote}/${to.branch}.` : "";
     const confirmed = await requestConfirm({
       message: `Push ${to.branch} to ${to.remote}?`,
-      detail: `This pushes ${plural(to.ahead, "commit")}, up to ${to.commit.slice(0, 7)}.${straight}`,
+      detail: `This pushes ${plural(to.ahead, "commit")}, up to ${to.commit.slice(0, 7)}.${straight}${follows}`,
       confirmLabel: "Push",
     });
     if (confirmed) void pushBranch(worktreeId, path, to);

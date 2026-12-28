@@ -213,18 +213,97 @@ describe("a failed refresh", () => {
   });
 });
 
+describe("refreshing", () => {
+  const file = (path: string): DiffFile => ({ path, status: "modified", added: 1, removed: 0, binary: false, uncommitted: true });
+  /** The lists asked for and not answered yet. */
+  let pending: ((files: DiffFile[]) => void)[];
+  let changed = () => {};
+  const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter(([c]) => c === cmd).map(([, args]) => args);
+  const settle = () => act(() => vi.advanceTimersByTimeAsync(300));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    pending = [];
+    vi.mocked(listen).mockImplementation(async (_, handler) => {
+      changed = () => handler({ payload: "files" } as never);
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation((cmd) => {
+      if (cmd === "worktree_diff") return new Promise((resolve) => pending.push(resolve as never)) as never;
+      return Promise.resolve(cmd === "worktree_diff_base" ? { label: "main", commits: 1, rev: "abc" } : "@@ -1,1 +1,1 @@\n+x\n") as never;
+    });
+    activateWorktree();
+  });
+  afterEach(() => { vi.useRealTimers(); useStore.setState({ viewedFiles: {} }); });
+
+  it("waits for the one that runs, then runs once more for all that came meanwhile", async () => {
+    render(<DiffPanel />);
+    await settle();
+    for (let i = 0; i < 3; i++) { changed(); await settle(); }
+    expect(pending).toHaveLength(1);
+    await act(async () => pending[0]([file("first.ts")]));
+    expect(screen.getByText("first.ts")).toBeInTheDocument();
+    await settle();
+    expect(pending).toHaveLength(2);
+    await act(async () => pending[1]([file("last.ts")]));
+    expect(screen.getByText("last.ts")).toBeInTheDocument();
+    await settle();
+    expect(pending).toHaveLength(2);
+    changed();
+    await settle();
+    expect(pending).toHaveLength(3);
+  });
+
+  it("does not wait for another worktree, nor read that one again", async () => {
+    render(<DiffPanel />);
+    await settle();
+    changed();
+    await settle();
+    act(() => useStore.setState({
+      worktrees: { r1: ["/wt1", "/wt2"].map((id) => ({ id, repoId: "r1", path: id, name: "b", branch: "b", isPrimary: false })) },
+      terminals: [{ id: "t2", worktreeId: "/wt2", cwd: "/wt2", title: "c", panes: [{ id: "p2" }] }],
+      activeTabId: "t2",
+    }));
+    await settle();
+    expect(calls("worktree_diff")).toMatchObject([{ path: "/wt1" }, { path: "/wt2" }]);
+    await act(async () => { pending[0]([file("old.ts")]); pending[1]([file("new.ts")]); });
+    await settle();
+    expect(screen.queryByText("old.ts")).toBeNull();
+    expect(screen.getByText("new.ts")).toBeInTheDocument();
+    expect(pending).toHaveLength(2);
+  });
+
+  it("looks the base up once, for the list and all patches", async () => {
+    render(<DiffPanel />);
+    await settle();
+    await act(async () => pending[0]([file("a.ts"), file("b.ts")]));
+    await act(async () => screen.getByRole("checkbox", { name: "Viewed b.ts" }).click());
+    await act(async () => screen.getByText("a.ts").click());
+    vi.mocked(invoke).mockClear();
+    changed();
+    await settle();
+    await act(async () => pending[1]([file("a.ts"), file("b.ts")]));
+    await settle();
+    expect(calls("worktree_diff_base")).toEqual([{ path: "/wt1" }]);
+    expect(calls("worktree_diff")).toEqual([{ path: "/wt1", base: "abc" }]);
+    const patches = calls("worktree_file_patch");
+    expect(patches).toHaveLength(2);
+    for (const name of ["a.ts", "b.ts"]) expect(patches).toContainEqual({ path: "/wt1", file: name, base: "abc" });
+  });
+});
+
 describe("the comparison", () => {
   const remote: RemoteTarget = {
     endpoint: { executable: "hc", session: "work" }, coreId: "c", machine: "devbox", machineId: "m", session: null,
   };
   const file = (path: string, uncommitted: boolean): DiffFile =>
     ({ path, status: "modified", added: 1, removed: 0, binary: false, uncommitted });
-  const answerWith = (files: DiffFile[], base: DiffBase | null) =>
+  const answerWith = (files: DiffFile[], base: Omit<DiffBase, "rev"> | null) =>
     vi.mocked(invoke).mockImplementation(async (cmd) => {
       if (cmd.endsWith("file_patch")) return "@@ -1,1 +1,1 @@\n const a = 1;\n" as never;
       if (cmd !== "worktree_diff_base") return files as never;
       if (!base) throw "not a git repository";
-      return base as never;
+      return { ...base, rev: "abc" } as never;
     });
   /** The group titles and files, in the order shown. */
   const rows = () => within(screen.getByRole("list")).getAllByRole("listitem")
@@ -261,7 +340,7 @@ describe("the comparison", () => {
     useStore.getState().updateSettings({ wrapDiff: true });
     render(<DiffPanel />);
     await screen.findByText("a.ts");
-    const toggle = screen.getByRole("checkbox", { name: "Wrap long lines" });
+    const toggle = screen.getByRole("checkbox", { name: "Wrap lines" });
     expect(toggle).toBeChecked();
     await userEvent.click(toggle);
     expect(toggle).not.toBeChecked();

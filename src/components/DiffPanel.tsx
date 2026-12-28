@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useStore, selectActiveWorktreeId } from "../state/store";
+import { oneAtATime } from "../lib/oneAtATime";
 import { readDiffBase, readDiffFiles, reviewSource } from "../lib/reviewDiff";
 import { parseDraftKey } from "../lib/diffDrafts";
 import { isUnsent } from "../lib/reviewProgress";
@@ -82,35 +83,53 @@ export function DiffPanel() {
   const [files, setFiles] = useState<DiffFile[] | null>(null);
   const [base, setBase] = useState<DiffBase | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Bumped alongside every refresh triggered by a worktrees-changed event, and
-  // handed down to DiffView so its open patch re-fetches too (I5) — otherwise
-  // the file list below updates while the hunks stay pinned to a stale patch.
+  // Bumped after every refresh, and handed down to DiffView so its open patch
+  // re-fetches too (I5) — otherwise the file list below updates while the hunks
+  // stay pinned to a stale patch.
   const [refreshNonce, setRefreshNonce] = useState(0);
-  const reqRef = useRef(0);
-  const viewed = useViewedFiles(activeWorktreeId, worktreePath, remoteRepoId, files);
+  /** counts the refreshes that followed a change of branches or remotes */
+  const [refs, setRefs] = useState(0);
+  /** whether they have changed since the last refresh */
+  const refsChangedRef = useRef(false);
+  /** the `refresh` of what is shown; null while the panel is closed */
+  const currentRef = useRef<(() => void) | null>(null);
+  const viewed = useViewedFiles(activeWorktreeId, worktreePath, remoteRepoId, files, base?.rev);
   /** the patch of the open file that is on screen */
   const shownRef = useRef<{ file: string; patch: string } | null>(null);
   const noteShown = useCallback((file: string, patch: string | null) => {
     shownRef.current = patch === null ? null : { file, patch };
   }, []);
 
-  const refresh = useCallback(async () => {
-    // Overlapping refreshes are normal here: the panel re-fetches on every
-    // worktrees-changed event AND on worktree switch. Ignore any response that
-    // is no longer the newest request, or a slow older call can land last and
-    // show the wrong worktree's files.
-    const seq = ++reqRef.current;
-    if (!worktreePath) {
-      if (remoteActive) setError("Remote project identity is unavailable; add the repository again.");
-      return;
-    }
-    try {
-      const source = { path: worktreePath, remoteRepoId };
-      const [next, nextBase] = await Promise.all([readDiffFiles(source), readDiffBase(source)]);
-      if (seq === reqRef.current) { setFiles(next); setBase(nextBase); setError(null); }
-    } catch (err) {
-      if (seq === reqRef.current) { setError(String(err)); }
-    }
+  // An agent that works causes many worktrees-changed events, and a refresh of a large
+  // repository takes long, so they don't overlap. Another worktree has its own
+  // `refresh`, which doesn't wait for this one. What this one still answers is then
+  // ignored, or it would show the wrong worktree's files.
+  const refresh = useMemo(() => {
+    const run: () => void = oneAtATime(async () => {
+      if (currentRef.current !== run) return;
+      if (!worktreePath) {
+        if (remoteActive) setError("Remote project identity is unavailable; add the repository again.");
+        return;
+      }
+      const refsChanged = refsChangedRef.current;
+      refsChangedRef.current = false;
+      try {
+        const source = { path: worktreePath, remoteRepoId };
+        const nextBase = await readDiffBase(source);
+        const next = await readDiffFiles({ ...source, base: nextBase?.rev });
+        if (currentRef.current !== run) return;
+        setFiles(next);
+        setBase(nextBase);
+        setError(null);
+        if (refsChanged) setRefs((n) => n + 1);
+      } catch (err) {
+        if (currentRef.current !== run) return;
+        setError(String(err));
+        if (refsChanged) refsChangedRef.current = true;
+      }
+      setRefreshNonce((n) => n + 1);
+    });
+    return run;
   }, [worktreePath, remoteRepoId, remoteActive]);
 
   // Clear the previous worktree's files (and any file it had selected) the
@@ -126,7 +145,9 @@ export function DiffPanel() {
 
   useEffect(() => {
     if (!diffOpen) return;
-    void refresh();
+    currentRef.current = refresh;
+    refresh();
+    return () => { currentRef.current = null; };
   }, [diffOpen, refresh, published]);
 
   // Reuse the existing worktree file watcher (spec R7) rather than polling.
@@ -135,12 +156,10 @@ export function DiffPanel() {
     let unlisten: (() => void) | undefined;
     let timer: number | undefined;
     let disposed = false;
-    void listen("worktrees-changed", () => {
+    void listen<"refs" | "files">("worktrees-changed", ({ payload }) => {
+      if (payload !== "files") refsChangedRef.current = true;
       if (timer) clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        void refresh();
-        setRefreshNonce((n) => n + 1);
-      }, 250);
+      timer = window.setTimeout(refresh, 250);
     }).then((un) => {
       if (disposed) un();
       else unlisten = un;
@@ -209,6 +228,7 @@ export function DiffPanel() {
             worktreeId={activeWorktreeId}
             path={worktreePath}
             remoteRepoId={remoteRepoId}
+            base={base?.rev}
             file={f.path}
             refreshNonce={refreshNonce}
             onShown={noteShown}
@@ -235,7 +255,7 @@ export function DiffPanel() {
           </span>
         )}
         <div className="diff-panel-actions">
-          {remoteRepoId && <Button variant="quiet" onClick={() => { setRefreshNonce((n) => n + 1); void refresh(); }}>Refresh remote diff</Button>}
+          {remoteRepoId && <Button variant="quiet" onClick={refresh}>Refresh remote diff</Button>}
           <SendReview key={activeWorktreeId} worktreeId={activeWorktreeId} count={unsentCount} />
           <Button
             variant="quiet"
@@ -254,7 +274,7 @@ export function DiffPanel() {
         {drafts > 0 && <span className="send-drafts">{drafts} draft{drafts === 1 ? "" : "s"} not included</span>}
         <label className="diff-check">
           <input type="checkbox" checked={wrap} onChange={(e) => updateSettings({ wrapDiff: e.target.checked })} />
-          Wrap long lines
+          Wrap lines
         </label>
       </div>
       {error && !!files?.length && (
@@ -285,6 +305,7 @@ export function DiffPanel() {
           files={files}
           stateOf={viewed.stateOf}
           base={base}
+          refs={refs}
         />
       )}
     </aside>
