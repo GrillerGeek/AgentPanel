@@ -9,8 +9,11 @@ export interface TerminalConnection {
   dispose(terminate: boolean): Promise<void>;
 }
 
-export async function startInitialCommand(connection: TerminalConnection, command?: string): Promise<void> {
-  if (command && connection.created) await connection.write(command + "\r");
+/** Resolves true when the command was sent, false when there was nothing to start. */
+export async function startInitialCommand(connection: TerminalConnection, command?: string): Promise<boolean> {
+  if (!command || !connection.created) return false;
+  await connection.write(command + "\r");
+  return true;
 }
 
 type RuntimeEvent = { kind: "output"; data: string; bytes: number }

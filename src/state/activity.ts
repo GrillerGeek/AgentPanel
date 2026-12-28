@@ -56,6 +56,14 @@ const AWAITING_PATTERNS: RegExp[] = [
 ];
 
 export interface PaneRuntime {
+  /** An agent was started here (see `markAgentPane`). */
+  agent: boolean;
+  /** The command that started the agent. */
+  command?: string;
+  /** When Enter was last pressed in the agent. */
+  submittedAt?: number;
+  /** What has been typed since the last Enter. */
+  line?: string;
   externalState?: AgentState;
   lastOutputAt: number;
   tail: string;

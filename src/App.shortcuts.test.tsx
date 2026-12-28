@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { useStore } from "./state/store";
+import { forgetPane, noteRuntimeState } from "./state/agentRuntime";
 
 // Pin the platform so the shortcuts are the same on every machine that runs this.
 vi.mock("./lib/platform", () => ({ IS_MAC: false }));
@@ -21,6 +22,7 @@ vi.mock("./Terminal", () => ({ TerminalPane: () => null }));
 vi.mock("./components/TelemetryBanner", () => ({ TelemetryBanner: () => null }));
 
 const s = () => useStore.getState();
+const forgetPanes = () => ["p1", "p2"].forEach(forgetPane);
 
 beforeEach(async () => {
   Element.prototype.scrollIntoView = vi.fn(); // jsdom has none; the palette calls it
@@ -31,14 +33,15 @@ beforeEach(async () => {
   useStore.setState({
     terminals: [{ id: "t1", worktreeId: "/wt1", cwd: "/wt1", title: "feature", panes: [{ id: "p1" }, { id: "p2" }] }],
     activeTabId: "t1",
-    agentStatus: { p1: "running", p2: "running" },
   });
+  for (const id of ["p1", "p2"]) noteRuntimeState(id, "running");
   await screen.findByRole("button", { name: "Close left pane" });
 });
 
 afterEach(() => {
   if (s().confirmState) s().resolveConfirm(false);
   cleanup();
+  forgetPanes();
   useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], repositories: [], worktrees: {} });
 });
 
@@ -106,7 +109,8 @@ describe("closing from the window", () => {
 
   it("closes one idle tab however long Ctrl+W is held, and keeps the key from the shell", async () => {
     const tab = s().terminals[0];
-    useStore.setState({ terminals: [tab, { ...tab, id: "t2" }, { ...tab, id: "t3" }], agentStatus: {} });
+    forgetPanes();
+    useStore.setState({ terminals: [tab, { ...tab, id: "t2" }, { ...tab, id: "t3" }] });
     for (const repeat of [false, true, true]) {
       // fireEvent returns false when the key was consumed
       let passedOn = true;
@@ -133,7 +137,7 @@ describe("closing from the window", () => {
   });
 
   it("closes the pane its button names", async () => {
-    useStore.setState({ agentStatus: {} });
+    forgetPanes();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Close right pane" })); });
     expect(s().terminals[0].panes.map((p) => p.id)).toEqual(["p1"]);
   });

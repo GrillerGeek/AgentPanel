@@ -33,7 +33,7 @@ describe("per-pane runtime persistence", () => {
   });
 
   it("never treats quiet output or a missing report as successful completion", () => {
-    const runtime = { lastOutputAt: 0, tail: "Do you want to continue?", exited: false, externalState: reportedState(null) };
+    const runtime = { lastOutputAt: 0, tail: "Do you want to continue?", exited: false, agent: false, externalState: reportedState(null) };
     expect(detectAgentState(runtime, 999999)).toBe("unknown");
     runtime.externalState = "disconnected";
     expect(detectAgentState(runtime, 999999)).toBe("disconnected");

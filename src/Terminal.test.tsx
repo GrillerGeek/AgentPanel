@@ -9,15 +9,16 @@ vi.mock("./lib/terminalRuntime", () => ({ openTerminal: mocks.open, startInitial
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => vi.fn()) }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: vi.fn(), writeText: vi.fn() }));
-vi.mock("./state/agentRuntime", () => ({ noteOutput: vi.fn(), noteExit: vi.fn(), forgetPane: vi.fn(), noteRuntimeState: vi.fn(), reportedState: (value: any) => value }));
+vi.mock("./state/agentRuntime", () => ({ noteOutput: vi.fn(), noteExit: vi.fn(), forgetPane: vi.fn(), noteRuntimeState: vi.fn(), markAgentPane: vi.fn(), noteInput: vi.fn(), reportedState: (value: any) => value }));
 import { TerminalPane } from "./Terminal";
+import { markAgentPane, noteInput } from "./state/agentRuntime";
 import { livePaneIds, snapshotAll } from "./lib/scrollbackRegistry";
 const connection = () => ({ id: 10, created: true, write: vi.fn(async () => {}), resize: vi.fn(async () => {}), dispose: vi.fn(async () => {}) });
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1)); vi.stubGlobal("cancelAnimationFrame", vi.fn());
-  mocks.state = { settings: { shell: "/bin/sh", terminalEnv: "", syncLoginPath: false, pathSyncHintShown: true, theme: "tokyo-night", webgl: true, fontFamily: "Menlo", fontSize: 14, persistScrollback: true },
+  mocks.state = { settings: { shell: "/bin/sh", terminalEnv: "", syncLoginPath: false, pathSyncHintShown: true, theme: "tokyo-night", webgl: true, fontFamily: "Menlo", fontSize: 14, persistScrollback: true, agentCommands: ["claude"] },
     setPaneSession: vi.fn(), inheritTabTitle: vi.fn(), pushToast: vi.fn(), updateSettings: vi.fn(), terminals: [{ panes: [{ id: "pane" }] }], confirmState: null };
   mocks.term = { cols: 80, rows: 24, capabilities: { styledHistory: "supported" }, write: vi.fn(), whenIdle: vi.fn(async () => {}), fit: vi.fn(), paste: vi.fn(),
     getSelection: vi.fn(() => ({ status: "supported", value: "" })), hasSelection: vi.fn(() => false), clearSelection: vi.fn(), setKeyHandler: vi.fn(), isMouseTracking: vi.fn(() => false),
@@ -26,7 +27,7 @@ beforeEach(() => {
     restoreStyledHistory: vi.fn(async (data: string) => { mocks.term.write(data); await mocks.term.whenIdle(); return { status: "supported", value: undefined }; }),
     serializeStyledHistory: vi.fn(() => ({ status: "supported", value: "\x1b[31mhistory" })), setAppearance: vi.fn(), setVisibility: vi.fn(), search: vi.fn(), clearSearch: vi.fn(), focus: vi.fn(), dispose: vi.fn() };
   mocks.factory.mockReturnValue(mocks.term); mocks.invoke.mockImplementation(async (command: string) => command === "scrollback_load" ? "saved ANSI" : undefined);
-  mocks.open.mockImplementation(async (options) => { mocks.output = options.output; return connection(); }); mocks.initial.mockResolvedValue(undefined);
+  mocks.open.mockImplementation(async (options) => { mocks.output = options.output; return connection(); }); mocks.initial.mockResolvedValue(true);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -106,6 +107,28 @@ describe("TerminalPane renderer boundary", () => {
     expect(view.queryByPlaceholderText("Find in terminal")).toBeNull(); expect(mocks.term.clearSearch).toHaveBeenCalledOnce(); expect(mocks.term.focus).toHaveBeenCalledOnce();
     openFind(); await userEvent.keyboard("{Escape}");
     expect(view.queryByPlaceholderText("Find in terminal")).toBeNull(); expect(mocks.term.focus).toHaveBeenCalledTimes(2);
+  });
+  it("marks the pane as an agent only when its command was started", async () => {
+    const view = render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
+    expect(markAgentPane).toHaveBeenCalledExactlyOnceWith("pane", "claude");
+    view.unmount(); vi.mocked(markAgentPane).mockClear();
+    mocks.initial.mockResolvedValue(false);
+    render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
+    expect(mocks.initial).toHaveBeenCalledTimes(2); expect(markAgentPane).not.toHaveBeenCalled();
+  });
+  it("does not mark a pane that closed while its command was being sent", async () => {
+    let started!: (value: boolean) => void; mocks.initial.mockReturnValue(new Promise((resolve) => { started = resolve; }));
+    const view = render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
+    view.unmount(); await act(async () => { started(true); });
+    expect(markAgentPane).not.toHaveBeenCalled();
+  });
+  it("follows typing that reaches the terminal, and none that a question blocks", async () => {
+    render(<TerminalPane paneId="pane" />); await settle();
+    const send = mocks.term.onData.mock.calls[0][0];
+    mocks.state.confirmState = { message: "Close?" }; send("x");
+    expect(noteInput).not.toHaveBeenCalled();
+    mocks.state.confirmState = null; send("claude\r");
+    expect(noteInput).toHaveBeenCalledExactlyOnceWith("pane", "claude\r", ["claude"], expect.any(Number));
   });
   it("forwards original bytes and exact consumed callback to the adapter", async () => {
     render(<TerminalPane paneId="pane" />); await settle(); const consumed = vi.fn();

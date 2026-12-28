@@ -112,6 +112,7 @@ describe("detectAgentState", () => {
     lastOutputAt: NOW,
     tail: "",
     exited: false,
+    agent: true,
     ...o,
   });
 

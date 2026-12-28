@@ -13,7 +13,7 @@ import {
   type ClipboardDeps,
 } from "./lib/terminalClipboard";
 import { useStore } from "./state/store";
-import { noteOutput, noteExit, forgetPane, noteRuntimeState, reportedState } from "./state/agentRuntime";
+import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteRuntimeState, reportedState } from "./state/agentRuntime";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneWriter, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
@@ -204,7 +204,7 @@ export function TerminalPane({
     let canPersistHistory = false;
 
     // Stream PTY output -> xterm, and feed the activity tracker (drives the
-    // agent running/idle/awaiting status dots).
+    // agent running/idle/awaiting status dots and the question before closing).
     const output = (chunk: string, consumed: () => void) => {
       if (disposed || rendererFailed) return;
       const bytes = decodeBase64(chunk);
@@ -307,14 +307,20 @@ export function TerminalPane({
       if (paneId) setPaneSession(paneId, opened.id);
       // Only a newly created terminal receives quick launch; reconnect never
       // replays a command into an existing shell/agent/approval dialog.
-      if (ready) await startInitialCommand(opened, initialCommand);
+      const started = ready && await startInitialCommand(opened, initialCommand);
+      // The command always comes from an agent button. After unmount the pane is
+      // already forgotten, so don't add it back.
+      if (started && !disposed && paneId && initialCommand) markAgentPane(paneId, initialCommand);
     };
     void restoreThenSpawn().catch((err) => {
       if (!disposed) { term.write(`\r\n[terminal connection error] ${err}\r\n`); if (runtime) disconnected(String(err)); }
     });
 
     const dataSub = term.onData((data) => {
-      if (connection && ready && !useStore.getState().confirmState) void connection.write(data).catch(failedInput);
+      const { confirmState, settings } = useStore.getState();
+      if (!connection || !ready || confirmState) return;
+      if (paneId) noteInput(paneId, data, settings.agentCommands, Date.now());
+      void connection.write(data).catch(failedInput);
     });
 
     // Agent CLIs (claude, codex) report session context via OSC title sequences;

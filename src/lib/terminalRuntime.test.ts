@@ -34,7 +34,7 @@ describe("persistent terminal transport", () => {
     expect(invoke).not.toHaveBeenCalledWith("herdr_ack", expect.anything());
     opts.output.mock.calls[0][1]();
     expect(invoke).toHaveBeenCalledWith("herdr_ack", { id: 7, bytes: 2 });
-    await startInitialCommand(session, "codex");
+    expect(await startInitialCommand(session, "codex")).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith("herdr_write", expect.anything());
     await session.dispose(false);
     expect(invoke).toHaveBeenCalledWith("herdr_detach", { id: 7 });
@@ -56,7 +56,7 @@ describe("persistent terminal transport", () => {
   it("only submits quick launch for a newly created terminal and explicitly terminates on request", async () => {
     vi.mocked(invoke).mockResolvedValue({ id: 9, created: true, binding });
     const session = await openTerminal(options());
-    await startInitialCommand(session, "claude");
+    expect(await startInitialCommand(session, "claude")).toBe(true);
     expect(invoke).toHaveBeenCalledWith("herdr_write", { id: 9, data: "claude\r" });
     await session.dispose(true);
     expect(invoke).toHaveBeenCalledWith("herdr_terminate", { id: 9 });

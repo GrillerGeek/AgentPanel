@@ -49,14 +49,20 @@ repository, how many terminals it has if there are two or more, and what its age
 | Status | Meaning |
 | --- | --- |
 | **Needs your input** (yellow) | The agent is waiting for an answer |
-| **Working** (green) | The terminal is producing output |
-| **Idle** | Nothing new is happening |
+| **Working** (green) | The agent is producing output |
+| **Idle** | Nothing new is happening, or no agent was started here |
 | **Exited** | The program has ended |
 | **Failed** (red) | The agent reported an error |
 | **Disconnected** | The connection is lost; reconnect to see the program |
 | **No status** | Nothing is known yet, or the program does not report it |
 
 If a session has several terminals, the row shows the one that needs you most.
+
+In a Local PTY terminal, AgentPanel knows an agent is there when you start it with its button or
+type one of the agent commands from Settings, such as `claude`. Other programs, such as a build,
+show **Idle** even while they print. So does an agent started from shell history with the arrow
+keys, with Tab completion, or through an alias. If you quit an agent but keep its shell open, the
+terminal still counts as an agent's until the shell ends.
 
 **Repositories** lists each repository with its worktrees. **primary** marks the repository's own
 folder. ↑ and ↓ count commits ahead of and behind upstream, ● counts changed files, and #
@@ -133,10 +139,11 @@ program. A terminal can therefore keep running after its tab disappears.
 
 Close the current terminal with **Ctrl+W** on Windows and Linux, or **Cmd+W** on macOS, where
 Ctrl+W goes to the shell and deletes a word. AgentPanel asks first when closing would end an
-agent that is running or waiting for input, whether you use the close button on a tab or pane,
-the keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
-terminal in a worktree at once asks too. If agents there are still active, it says how many and
-always asks; if none are, **Don't ask again** turns off the question. Questions about closing or
+agent that is running or waiting for input, or another program that is printing or waiting at a
+question, such as a build. It asks whether you use the close button on a tab or pane, the
+keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
+terminal in a worktree at once asks too. If agents there are still active, it says how many. It
+always asks while anything there is busy; otherwise **Don't ask again** turns off the question. Questions about closing or
 deleting start on **Cancel**, so a key meant for the terminal does not confirm them. Holding the
 shortcut closes only one tab. Detaching never asks.
 
