@@ -9,9 +9,12 @@ vi.mock("./lib/terminalRuntime", () => ({ openTerminal: mocks.open, startInitial
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => vi.fn()) }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: vi.fn(), writeText: vi.fn() }));
-vi.mock("./state/agentRuntime", () => ({ noteOutput: vi.fn(), noteExit: vi.fn(), forgetPane: vi.fn(), noteRuntimeState: vi.fn(), markAgentPane: vi.fn(), noteInput: vi.fn(), reportedState: (value: any) => value }));
+vi.mock("./state/agentRuntime", async (original) => {
+  const real = await original<typeof import("./state/agentRuntime")>();
+  return { ...real, markAgentPane: vi.fn(real.markAgentPane), noteInput: vi.fn(real.noteInput) };
+});
 import { TerminalPane } from "./Terminal";
-import { markAgentPane, noteInput } from "./state/agentRuntime";
+import { agentCommand, forgetPane, isAgentPane, markAgentPane, noteInput, submittedAt } from "./state/agentRuntime";
 import { livePaneIds, snapshotAll } from "./lib/scrollbackRegistry";
 const connection = () => ({ id: 10, created: true, write: vi.fn(async () => {}), resize: vi.fn(async () => {}), dispose: vi.fn(async () => {}) });
 beforeEach(() => {
@@ -29,7 +32,7 @@ beforeEach(() => {
   mocks.factory.mockReturnValue(mocks.term); mocks.invoke.mockImplementation(async (command: string) => command === "scrollback_load" ? "saved ANSI" : undefined);
   mocks.open.mockImplementation(async (options) => { mocks.output = options.output; return connection(); }); mocks.initial.mockResolvedValue(true);
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); forgetPane("pane"); vi.unstubAllGlobals(); });
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 describe("TerminalPane renderer boundary", () => {
   it("finishes saved ANSI and restore banner before capture registration and shell spawn", async () => {
@@ -121,6 +124,27 @@ describe("TerminalPane renderer boundary", () => {
     const view = render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
     view.unmount(); await act(async () => { started(true); });
     expect(markAgentPane).not.toHaveBeenCalled();
+  });
+  it("still knows the agent after a Herdr terminal reconnects, until its pane closes", async () => {
+    const view = render(<TerminalPane paneId="pane" initialCommand="claude" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    mocks.term.onData.mock.calls[0][0]("hi\r");
+    const sent = submittedAt("pane"); expect(sent).toEqual(expect.any(Number));
+    act(() => { mocks.open.mock.calls[0][0].disconnected("connection lost"); });
+    mocks.initial.mockResolvedValue(false); // the program is already there
+    fireEvent.click(view.getByRole("button", { name: "Reconnect" })); await settle();
+    expect(mocks.open).toHaveBeenCalledTimes(2); expect(markAgentPane).toHaveBeenCalledOnce();
+    expect(isAgentPane("pane")).toBe(true); expect(agentCommand("pane")).toBe("claude"); expect(submittedAt("pane")).toBe(sent);
+    mocks.state.terminals = []; view.unmount();
+    expect(isAgentPane("pane")).toBe(false);
+  });
+  it("forgets the agent when a local terminal starts a new shell", async () => {
+    const view = render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
+    mocks.term.onData.mock.calls[0][0]("hi\r"); expect(isAgentPane("pane")).toBe(true);
+    mocks.initial.mockResolvedValue(false);
+    act(() => { mocks.failure(new Error("parse failed")); });
+    fireEvent.click(view.getByRole("button", { name: "Retry" })); await settle();
+    expect(mocks.open).toHaveBeenCalledTimes(2);
+    expect(isAgentPane("pane")).toBe(false); expect(agentCommand("pane")).toBeUndefined(); expect(submittedAt("pane")).toBeUndefined();
   });
   it("follows typing that reaches the terminal, and none that a question blocks", async () => {
     render(<TerminalPane paneId="pane" />); await settle();

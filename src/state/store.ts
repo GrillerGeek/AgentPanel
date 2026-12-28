@@ -19,7 +19,7 @@ import type {
   WorktreeStatus,
 } from "../types";
 import { aggregateAgentState, agentStateLabel, type AgentState } from "./activity";
-import { isAgentPane, isPaneBusy, snapshotStates } from "./agentRuntime";
+import { paneBusy } from "./agentRuntime";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
 import { pasteToPane } from "../lib/paneWriters";
@@ -336,12 +336,8 @@ function withoutKey(drafts: Record<string, string>, key: string): Record<string,
  *  among them are doing. Read live, since `agentStatus` shows a plain shell as idle. */
 function interruptedBy(panes: Pane[]): { busy: number; agents: AgentState[] } {
   const now = Date.now();
-  const busy = panes.filter((p) => isPaneBusy(p.id, now));
-  const states = snapshotStates(now);
-  const agents = busy
-    .filter((p) => isAgentPane(p.id))
-    .map((p): AgentState => (states[p.id] === "awaiting" ? "awaiting" : "running"));
-  return { busy: busy.length, agents };
+  const busy = panes.flatMap((p) => paneBusy(p.id, now) ?? []);
+  return { busy: busy.length, agents: busy.filter((b) => b.agent).map((b) => b.state) };
 }
 
 const OTHER_PROGRAM_ENDS = "Something here is still running — closing ends it.";

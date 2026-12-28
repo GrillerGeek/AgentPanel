@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "./store";
 import { invoke } from "@tauri-apps/api/core";
-import { forgetPane, markAgentPane, noteExit, noteOutput } from "./agentRuntime";
+import { forgetPane, markAgentPane, noteExit, noteOutput, noteRuntimeState } from "./agentRuntime";
 import type { HerdrRuntime, RemoteTarget, TerminalTab } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
@@ -67,6 +67,27 @@ describe("requestCloseTab", () => {
     agent("p2", "running");
     void s().requestCloseTab("t1");
     expect(s().confirmState?.detail).toBe("An agent here is running — closing ends its session.");
+  });
+
+  it("calls whatever Herdr reports as working or waiting an agent, marked or not", () => {
+    useStore.setState({ terminals: [{ ...t1, panes: [{ id: "p1", runtime: herdr }] }] });
+    for (const [state, doing] of [["running", "running"], ["awaiting", "waiting for input"]] as const) {
+      noteRuntimeState("p1", state);
+      void s().requestCloseTab("t1");
+      expect(s().confirmState?.detail).toBe(`An agent here is ${doing} — closing ends its session.`);
+      s().resolveConfirm(false);
+    }
+  });
+
+  it("says an agent at a question is waiting even when Herdr reports something else", () => {
+    useStore.setState({ terminals: [{ ...t1, panes: [{ id: "p1", runtime: herdr }] }] });
+    agent("p1", "awaiting");
+    for (const state of ["unknown", "idle"] as const) {
+      noteRuntimeState("p1", state);
+      void s().requestCloseTab("t1");
+      expect(s().confirmState?.detail).toBe("An agent here is waiting for input — closing ends its session.");
+      s().resolveConfirm(false);
+    }
   });
 
   it("asks about a busy program without calling it an agent", () => {
@@ -207,6 +228,14 @@ describe("requestCloseSession", () => {
     await s().requestCloseSession("/wt1");
     expect(s().confirmState).toBeNull();
     expect(s().terminals).toHaveLength(0);
+  });
+
+  it("counts a working agent that Herdr reports beside a marked one", () => {
+    useStore.setState({ terminals: [{ ...t1, panes: [{ id: "p1" }, { id: "p2", runtime: herdr }] }] });
+    agent("p1", "running");
+    noteRuntimeState("p2", "running");
+    void s().requestCloseSession("/wt1");
+    expect(s().confirmState?.detail).toBe("2 agents are still active here — closing ends their sessions. Your code isn't affected.");
   });
 
   it("always asks about a busy program, without counting it as an agent", () => {

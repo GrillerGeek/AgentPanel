@@ -67,15 +67,18 @@ const programName = (line: string) => line.trim().split(/\s+/)[0].split(/[\\/]/)
  *
  * Known limits: only typed and pasted text is seen. A command recalled from
  * history with the arrow keys, completed with Tab, or run through an alias does
- * not mark the pane. Neither can this tell a shell from another program that
- * reads a line starting with an agent's name.
+ * not mark the pane. Moving the cursor is not followed either: text typed or
+ * deleted after that is taken to be at the end of the line. Nor can this tell a
+ * shell from another program that reads a line starting with an agent's name.
  */
 export function noteInput(paneId: string, data: string, agentCommands: string[], now: number): void {
   const r = entry(paneId);
   if (r.exited) return;
   // A line break inside a bracketed paste is text; it doesn't submit the line.
+  // Alt+Backspace deletes a word, as Ctrl+W does.
   const typed = data
     .replace(PASTE, (_, text: string) => text.replace(/[\x00-\x1f\x7f]+/g, " "))
+    .replace(/\x1b[\x7f\b]/g, "\x17")
     .replace(ESCAPES, "");
   let line = r.line ?? "";
   for (const ch of typed) {
@@ -131,21 +134,42 @@ export function noteExit(paneId: string, code?: number): void {
   r.line = undefined;
 }
 
+/** Start over for a new connection to the same program, keeping what is known
+ *  about the agent in it. */
+export function noteReconnect(paneId: string): void {
+  const old = runtime.get(paneId);
+  forgetPane(paneId);
+  if (!old?.agent) return;
+  const r = entry(paneId);
+  r.agent = true;
+  r.command = old.command;
+  r.submittedAt = old.submittedAt;
+}
+
 /** Drop a pane when its terminal unmounts. */
 export function forgetPane(paneId: string): void {
   runtime.delete(paneId);
 }
 
-const isWorking = (state: AgentState) => state === "running" || state === "awaiting";
+type BusyState = "running" | "awaiting";
+const isBusyState = (state?: AgentState): state is BusyState => state === "running" || state === "awaiting";
 
 /**
- * Whether closing the pane would interrupt something, agent or not: it printed
- * recently, waits at a question, or its runtime reports it working or waiting.
+ * What closing the pane would interrupt, agent or not, or null for nothing. The
+ * pane is busy when its runtime reports it working or waiting, and otherwise when
+ * it printed recently or waits at a question. Only agents are reported that way,
+ * so such a pane has an agent even if nobody saw it start.
  */
-export function isPaneBusy(paneId: string, now: number): boolean {
+export function paneBusy(paneId: string, now: number): { state: BusyState; agent: boolean } | null {
   const r = runtime.get(paneId);
-  if (!r) return false;
-  return isWorking(detectAgentState(r, now)) || isWorking(detectAgentState({ ...r, externalState: undefined }, now));
+  if (!r || r.exited) return null;
+  if (isBusyState(r.externalState)) return { state: r.externalState, agent: true };
+  const state = detectAgentState({ ...r, externalState: undefined }, now);
+  return isBusyState(state) ? { state, agent: r.agent } : null;
+}
+
+export function isPaneBusy(paneId: string, now: number): boolean {
+  return paneBusy(paneId, now) !== null;
 }
 
 /** Derive every tracked pane's current state at time `now`. A local pane without

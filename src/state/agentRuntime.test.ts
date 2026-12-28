@@ -100,6 +100,7 @@ describe("noteInput", () => {
     ["a corrected typo", "clad\x7fude\r"],
     ["a line cleared with Ctrl+U", "git status\x15claude\r"],
     ["a word deleted with Ctrl+W", "vim \x17claude\r"],
+    ["a word deleted with Alt+Backspace", "vim \x1b\x7fclaude\r"],
     ["a line abandoned with Ctrl+C", "git status\x03claude\r"],
     ["an earlier command", "ls\rclaude\r"],
     ["a bracketed paste", "\x1b[200~claude --resume\x1b[201~\r"],
@@ -114,6 +115,7 @@ describe("noteInput", () => {
     ["the name is an argument", "man claude\r"],
     ["the name is a folder", "claude/run.sh\r"],
     ["the line is empty", "\r"],
+    ["the name was deleted with Alt+Backspace", "claude\x1b\x7fls\r"],
     ["the name was deleted", "claude\x15ls\r"],
     ["a paste was not submitted", "\x1b[200~claude\r\x1b[201~"],
   ])("does not mark the pane when %s", (_, data) => {

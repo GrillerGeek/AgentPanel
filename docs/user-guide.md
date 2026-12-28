@@ -143,9 +143,9 @@ agent that is running or waiting for input, or another program that is printing 
 question, such as a build. It asks whether you use the close button on a tab or pane, the
 keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
 terminal in a worktree at once asks too. If agents there are still active, it says how many. It
-always asks while anything there is busy; otherwise **Don't ask again** turns off the question. Questions about closing or
-deleting start on **Cancel**, so a key meant for the terminal does not confirm them. Holding the
-shortcut closes only one tab. Detaching never asks.
+always asks while anything there is busy; otherwise **Don't ask again** turns off the question.
+Questions about closing or deleting start on **Cancel**, so a key meant for the terminal does not
+confirm them. Holding the shortcut closes only one tab. Detaching never asks.
 
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
 **Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It

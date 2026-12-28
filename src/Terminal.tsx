@@ -13,7 +13,7 @@ import {
   type ClipboardDeps,
 } from "./lib/terminalClipboard";
 import { useStore } from "./state/store";
-import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteRuntimeState, reportedState } from "./state/agentRuntime";
+import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteReconnect, noteRuntimeState, reportedState } from "./state/agentRuntime";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneWriter, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
@@ -364,7 +364,12 @@ export function TerminalPane({
       titleSub.dispose();
       errorSub.dispose();
       unlistenExit?.();
-      if (paneId) forgetPane(paneId);
+      // A Herdr program outlives its connection, so an agent in it is still there
+      // after a reconnect. A local pane gets a new shell.
+      if (paneId) {
+        if (runtime && !terminateOnUnmount()) noteReconnect(paneId);
+        else forgetPane(paneId);
+      }
       if (connection) void connection.dispose(terminateOnUnmount()).catch((err) => pushToast(`Could not close terminal: ${err}`));
       if (paneId) {
         if (!runtime && canPersistHistory && useStore.getState().settings.persistScrollback) {
