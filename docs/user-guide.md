@@ -97,9 +97,9 @@ then works on, it counts as finished once more at the end. An answer shorter tha
 missed. AgentPanel knows an agent is there when you start it with its button or type one of the
 agent commands from Settings, but not when you use shell history, Tab completion or an alias. If you
 quit such an agent but keep its shell open, the terminal still counts as an agent's until the shell
-ends. The same is true of any agent that is killed instead of quitting; one killed while it waits
-for you keeps showing **Needs your input**. Other programs, such as a build, show **Idle** even
-while they print.
+ends, or until you try to send a review there and AgentPanel finds the agent gone. The same is true
+of any agent that is killed instead of quitting; one killed while it waits for you keeps showing
+**Needs your input**. Other programs, such as a build, show **Idle** even while they print.
 
 **Repositories** lists each repository with its worktrees, its own folder first and the rest by
 name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
@@ -299,13 +299,27 @@ is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or
 lines were removed.
 
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
-write a comment. **Send to agent** puts every saved comment for the worktree into the agent's
-terminal; press Enter there to send them.
+write a comment. The button at the top puts every saved comment for the worktree into an agent's
+terminal and takes you there; press Enter to send them. Sending keeps the comments. They only go to
+an agent of this worktree, never to a plain shell:
+
+- With one agent, the button names it, such as **Send 2 to claude**, whichever tab is showing.
+- With several, **Send 2 to agent** opens a menu of their tabs and what each agent is doing.
+- With none, **Start claude to send** starts the first agent command from Settings in this worktree.
+  When the button changes to **Send 2 to claude** and the agent is ready, click it to send.
+
+If the agent is waiting for an answer, AgentPanel asks before it pastes, because the comments could
+end up in the agent's question. If neither the system nor the agent says that it still runs, as can
+happen on Windows and in Herdr terminals, AgentPanel asks you. If the agent has quit, nothing is
+pasted and your comments stay.
+
+In **Review**:
 
 - Save with **Add comment** or Ctrl+Enter (Cmd+Enter also works on macOS).
 - Text you have not saved is kept as a draft for that line or file. It is still there after you
   click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
-  open that place again to continue. **Cancel** deletes the draft. Drafts are not sent.
+  open that place again to continue. **Cancel** deletes the draft. Drafts are not sent; the top of
+  **Review** says how many there are, such as **1 draft not included**.
 - **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
   until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
   comment.

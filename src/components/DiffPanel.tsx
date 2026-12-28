@@ -5,6 +5,7 @@ import { useStore, selectActiveWorktreeId } from "../state/store";
 import type { DiffFile } from "../types";
 import { Button } from "./Button";
 import { DiffView } from "./DiffView";
+import { SendReview } from "./SendReview";
 
 /** Short marker shown before a file's path, and what it means. */
 const STATUS_MARK: Record<string, { mark: string; words: string }> = {
@@ -65,7 +66,6 @@ export function DiffPanel() {
   const commentCount = useStore(
     (s) => (activeWorktreeId ? s.diffComments[activeWorktreeId]?.length ?? 0 : 0),
   );
-  const sendReviewToAgent = useStore((s) => s.sendReviewToAgent);
   const clearDiffComments = useStore((s) => s.clearDiffComments);
   const requestConfirm = useStore((s) => s.requestConfirm);
   const [files, setFiles] = useState<DiffFile[]>([]);
@@ -151,14 +151,7 @@ export function DiffPanel() {
         <span className="panel-title">Review</span>
         <div className="diff-panel-actions">
           {remoteRepoId && <Button variant="quiet" onClick={() => { setRefreshNonce((n) => n + 1); void refresh(); }}>Refresh remote diff</Button>}
-          <Button
-            variant={commentCount ? "primary" : "standard"}
-            disabled={commentCount === 0}
-            title="Insert every comment into the active agent's terminal"
-            onClick={() => void sendReviewToAgent(activeWorktreeId)}
-          >
-            Send {commentCount || ""} to agent
-          </Button>
+          <SendReview key={activeWorktreeId} worktreeId={activeWorktreeId} count={commentCount} />
           <Button
             variant="quiet"
             disabled={commentCount === 0}

@@ -4,6 +4,7 @@ import { render, screen, waitFor, cleanup, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DiffPanel } from "./DiffPanel";
 import { draftKey } from "../lib/diffDrafts";
+import { forgetPane, markAgentPane, noteProgramReport } from "../state/agentRuntime";
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -291,6 +292,113 @@ describe("review details", () => {
     expect(send).not.toHaveClass("btn-primary");
     expect(screen.getByRole("button", { name: "Clear" })).toHaveClass("btn-quiet");
     act(() => useStore.setState({ diffComments: { "/wt1": [{ id: "c", file: "a.ts", line: 1, code: "a", body: "b" }] } }));
-    expect(screen.getByRole("button", { name: "Send 1 to agent" })).toHaveClass("btn-primary");
+    expect(screen.getByRole("button", { name: "Start claude to send" })).toHaveClass("btn-primary");
+  });
+});
+
+describe("sending the review", () => {
+  const comment = (id: string) => ({ id, file: "a.ts", line: 1, code: "a", body: "b" });
+  const sendReviewToAgent = vi.fn();
+  const runAgentInActive = vi.fn();
+  const real = useStore.getState();
+  /** The panel with two comments, and these tabs in its worktree. */
+  const renderWith = (...tabs: { id: string; title: string; panes: string[] }[]) => {
+    vi.mocked(invoke).mockResolvedValue([]);
+    activateWorktree();
+    useStore.setState({
+      terminals: tabs.map((t) => ({ ...t, worktreeId: "/wt1", cwd: "/wt1", panes: t.panes.map((id) => ({ id })) })),
+      activeTabId: tabs[0].id,
+      diffComments: { "/wt1": [comment("c1"), comment("c2")] },
+      diffDrafts: {},
+      settings: { ...real.settings, agentCommands: ["claude --continue", "codex"] },
+      sendReviewToAgent, runAgentInActive,
+    });
+    render(<DiffPanel />);
+  };
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  beforeEach(() => { sendReviewToAgent.mockReset(); runAgentInActive.mockReset(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    for (const id of ["p1", "p2", "p3"]) forgetPane(id);
+    useStore.setState({
+      sendReviewToAgent: real.sendReviewToAgent, runAgentInActive: real.runAgentInActive, settings: real.settings, diffDrafts: {},
+    });
+  });
+
+  it("names the only agent, also when another tab is showing", async () => {
+    markAgentPane("p2", "codex");
+    renderWith({ id: "t1", title: "b", panes: ["p1"] }, { id: "t2", title: "b · codex", panes: ["p2"] });
+    await userEvent.click(button("Send 2 to codex"));
+    expect(sendReviewToAgent).toHaveBeenCalledExactlyOnceWith("/wt1", "p2");
+  });
+
+  it("lets you choose between several agents by tab name and status", async () => {
+    markAgentPane("p1", "claude");
+    noteProgramReport("p2", { state: "blocked", app: "codex" });
+    renderWith({ id: "t1", title: "b · claude", panes: ["p1"] }, { id: "t2", title: "fix login", panes: ["p2"] });
+    const send = button("Send 2 to agent");
+    expect(send).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(send);
+    expect(sendReviewToAgent).not.toHaveBeenCalled();
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual(["claudeIdle", "fix loginNeeds your input"]);
+    expect(items[0]).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(sendReviewToAgent).toHaveBeenCalledExactlyOnceWith("/wt1", "p2");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("closes the menu on Escape and returns the focus to the button", async () => {
+    markAgentPane("p1", "claude");
+    markAgentPane("p2", "claude");
+    renderWith({ id: "t1", title: "b", panes: ["p1", "p2"] });
+    await userEvent.click(button("Send 2 to agent"));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(button("Send 2 to agent")).toHaveFocus();
+    expect(sendReviewToAgent).not.toHaveBeenCalled();
+  });
+
+  it("starts the first agent when none runs, once, and offers to send when it does", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderWith({ id: "t1", title: "b", panes: ["p1"] });
+    await user.click(button("Start claude to send"));
+    expect(runAgentInActive).toHaveBeenCalledExactlyOnceWith("claude --continue", "/wt1");
+    expect(sendReviewToAgent).not.toHaveBeenCalled();
+    expect(button("Starting claude…")).toBeDisabled();
+    markAgentPane("p1", "claude");
+    act(() => vi.advanceTimersByTime(1100));
+    expect(button("Send 2 to claude")).toBeEnabled();
+  });
+
+  it("offers to start the agent again when it did not start", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderWith({ id: "t1", title: "b", panes: ["p1"] });
+    await user.click(button("Start claude to send"));
+    act(() => vi.advanceTimersByTime(10_100));
+    expect(button("Start claude to send")).toBeEnabled();
+  });
+
+  it("notices within a second that the agent quit, though nothing in the store changed", () => {
+    vi.useFakeTimers();
+    noteProgramReport("p1", { state: "idle", app: "claude" });
+    renderWith({ id: "t1", title: "b", panes: ["p1"] });
+    expect(button("Send 2 to claude")).toBeEnabled();
+    noteProgramReport("p1", { state: "clear" });
+    act(() => vi.advanceTimersByTime(1000));
+    expect(button("Start claude to send")).toBeEnabled();
+  });
+
+  it("says how many drafts of this worktree are not included", () => {
+    markAgentPane("p1", "claude");
+    renderWith({ id: "t1", title: "b", panes: ["p1"] });
+    expect(screen.queryByText(/not included/)).toBeNull();
+    act(() => useStore.setState({ diffDrafts: { [draftKey("/wt1", "a.ts", 9)]: "x", [draftKey("/wt2", "a.ts", 9)]: "y" } }));
+    expect(screen.getByText("1 draft not included")).toBeInTheDocument();
+    act(() => useStore.getState().setDiffDraft(draftKey("/wt1", "a.ts", 1, "c1"), "an unfinished edit"));
+    expect(screen.getByText("2 drafts not included")).toBeInTheDocument();
   });
 });

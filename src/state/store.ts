@@ -19,10 +19,12 @@ import type {
   WorktreeStatus,
 } from "../types";
 import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
-import { agentCommand, isAgentPane, isUntouched, markAgentPane, paneBusy } from "./agentRuntime";
+import {
+  agentCommand, agentName, isAgentPane, isUntouched, markAgentPane, noteShellInFront, paneBusy, runningAgentState, stateIsReported,
+} from "./agentRuntime";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
-import { pasteToPane, runInPane } from "../lib/paneWriters";
+import { focusPane, pasteToPane, runInPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import { displayLabels } from "../lib/tabLabels";
 import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
@@ -241,8 +243,8 @@ interface AppState {
   duplicateActiveTerminal: () => void;
   /** run `command` in the active terminal if that is local, not split and still
    *  untouched, and otherwise in a new terminal in the same worktree. Always a new
-   *  one if new terminals open in Herdr. */
-  runAgentInActive: (command: string) => void;
+   *  one if new terminals open in Herdr. With `worktreeId`, always in that worktree. */
+  runAgentInActive: (command: string, worktreeId?: string) => void;
   /** add a second pane to the active tab (split) */
   splitActiveTab: () => void;
   /** close one pane; if it was the tab's last pane, close the tab */
@@ -281,8 +283,10 @@ interface AppState {
   /** open/close the diff review panel */
   toggleDiff: () => void;
   setSelectedDiffFile: (file: string | null) => void;
-  /** insert every review comment for a worktree into its active agent terminal */
-  sendReviewToAgent: (worktreeId: string) => Promise<void>;
+  /** insert every review comment for a worktree into the terminal of one of its
+   *  `reviewTargets`, and go there. Asks first if the agent waits for an answer, or
+   *  if nothing says that it still runs. The comments stay. */
+  sendReviewToAgent: (worktreeId: string, paneId: string) => Promise<void>;
   setUpdate: (status: AppState["updateStatus"], version?: string | null) => void;
   /** replace what is known about the agents (called by the 1s ticker) */
   setAgentStatus: (status: Record<string, AgentState>, unseenFinished: Record<string, true>) => void;
@@ -790,8 +794,10 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
-  runAgentInActive: (command) => {
-    const active = get().terminals.find((t) => t.id === get().activeTabId);
+  runAgentInActive: (command, worktreeId) => {
+    const { terminals, activeTabId } = get();
+    const inWorktree = worktreeId === undefined ? terminals : terminals.filter((t) => t.worktreeId === worktreeId);
+    const active = inWorktree.find((t) => t.id === activeTabId) ?? (worktreeId === undefined ? undefined : inWorktree.at(-1));
     if (!active || active.attachment) return;
     const title = `${active.title} · ${command}`;
     const [pane, second] = active.panes;
@@ -1038,34 +1044,77 @@ export const useStore = create<AppState>((set, get) => ({
 
   setSelectedDiffFile: (file) => set({ selectedDiffFile: file }),
 
-  sendReviewToAgent: async (worktreeId) => {
-    const s = get();
-    const comments = s.diffComments[worktreeId] ?? [];
-    if (comments.length === 0) {
-      s.pushToast("No review comments to send.", "info");
+  sendReviewToAgent: async (worktreeId, paneId) => {
+    // What the user has said yes to. Each answer takes time, so everything is
+    // checked again after it.
+    let agreed = { unsure: false, waiting: false };
+    for (;;) {
+      const busy = await programInFront(paneId);
+      // No waiting from here to the paste, so what is checked still holds then.
+      const { diffComments, pushToast, requestConfirm, setActiveTab, syncAgentCommands } = get();
+      const comments = diffComments[worktreeId] ?? [];
+      if (comments.length === 0) {
+        pushToast("No review comments to send.", "info");
+        return;
+      }
+      const now = Date.now();
+      const target = reviewTargets(get(), worktreeId).find((t) => t.paneId === paneId);
+      if (target && busy === false && !noteShellInFront(paneId, now)) {
+        pushToast(`${target.agent ?? "The agent"} is still starting. Try again in a moment.`, "info");
+        return;
+      }
+      if (!target || busy === false) {
+        syncAgentCommands();
+        pushToast("That agent is no longer running. Your comments are still here.");
+        return;
+      }
+
+      const agent = target.agent ?? "the agent";
+      const reported = stateIsReported(paneId, now) && target.state !== "unknown";
+      const unsure = busy === null && !reported && !agreed.unsure;
+      const waiting = target.state === "awaiting" && !agreed.waiting;
+      if (unsure || waiting) {
+        const toShell = "If only its shell is left, that gets the comments instead.";
+        const confirmed = await requestConfirm(waiting ? {
+          message: `${target.agent ?? "The agent"} is waiting for an answer.`,
+          detail: "The comments could end up in its question."
+            + (unsure ? ` AgentPanel also can't tell whether ${agent} is still running in this terminal. ${toShell}` : ""),
+          confirmLabel: "Paste anyway",
+          danger: true,
+        } : {
+          message: `Is ${agent} still running in this terminal?`,
+          detail: `AgentPanel can't tell. ${toShell}`,
+          confirmLabel: "Paste comments",
+          danger: true,
+        });
+        if (!confirmed) return;
+        agreed = { unsure: agreed.unsure || unsure, waiting: agreed.waiting || waiting };
+        continue;
+      }
+
+      // Inserted, not submitted (spec D6): the user reads it in the agent's own
+      // input box and presses Enter. Auto-submitting could fire a large prompt at
+      // an agent that is mid-task.
+      //
+      // Routed through term.paste() (via the pane-writer registry), NEVER
+      // pty_write directly: composeReviewPrompt is always multi-line, and a bare
+      // `\n` written straight to a PTY is Enter to readline — a raw pty_write
+      // would EXECUTE the review comments as shell commands in a plain shell
+      // pane. term.paste() consults the terminal's actual bracketed-paste mode,
+      // exactly like a real clipboard paste (see paneWriters.ts and
+      // terminalClipboard.ts's "exactly one paste pipeline"). If there's no live
+      // pane to paste into, that's an error to surface, not a fallback to write.
+      if (!pasteToPane(paneId, composeReviewPrompt(comments))) {
+        pushToast("Couldn't reach that terminal. Your comments are still here.");
+        return;
+      }
+      setActiveTab(target.tabId);
+      // Two frames: showing a tab focuses its first pane in the next one.
+      requestAnimationFrame(() => requestAnimationFrame(() => focusPane(paneId)));
+      const one = comments.length === 1;
+      pushToast(`Inserted ${comments.length} comment${one ? "" : "s"}. Press Enter in the terminal to send ${one ? "it" : "them"}.`, "info");
       return;
     }
-    const paneId = s.terminals.find((t) => t.id === s.activeTabId)?.panes[0]?.id;
-    // Inserted, not submitted (spec D6): the user reads it in the agent's own
-    // input box and presses Enter. Auto-submitting could fire a large prompt at
-    // an agent that is mid-task or waiting on a different question.
-    //
-    // Routed through term.paste() (via the pane-writer registry), NEVER
-    // pty_write directly: composeReviewPrompt is always multi-line, and a bare
-    // `\n` written straight to a PTY is Enter to readline — a raw pty_write
-    // would EXECUTE the review comments as shell commands in a plain shell
-    // pane. term.paste() consults the terminal's actual bracketed-paste mode,
-    // exactly like a real clipboard paste (see paneWriters.ts and
-    // terminalClipboard.ts's "exactly one paste pipeline"). If there's no live
-    // pane to paste into, that's an error to surface, not a fallback to write.
-    if (!paneId || !pasteToPane(paneId, composeReviewPrompt(comments))) {
-      s.pushToast("Open a terminal in this worktree first.", "error");
-      return;
-    }
-    s.pushToast(
-      `Inserted ${comments.length} comment(s) — press Enter in the terminal to send.`,
-      "info",
-    );
   },
 
   setUpdate: (status, version) =>
@@ -1250,20 +1299,62 @@ export const useStore = create<AppState>((set, get) => ({
   },
 }));
 
+/** A worktree's tabs, with the names the tab bar shows. */
+function labelledTabs(s: AppState, worktreeId: string): { tab: TerminalTab; label: string }[] {
+  const tabs = s.terminals.filter((t) => t.worktreeId === worktreeId);
+  const branch = worktreeLabels(s.repositories, s.worktrees)[worktreeId]?.branch;
+  const labels = displayLabels(tabs.map((t) => t.title), branch);
+  return tabs.map((tab, i) => ({ tab, label: labels[i] }));
+}
+
+export interface ReviewTarget {
+  paneId: string;
+  tabId: string;
+  /** the tab's name, and which side if both sides of a split run an agent */
+  label: string;
+  /** what to call the agent, if known */
+  agent?: string;
+  state: AgentState;
+}
+
+/** The panes of a worktree that run an agent now, in the order of their tabs. A
+ *  helper like `worktreeLabels`, not a selector. It also reads what
+ *  `agentRuntime` knows, which can change without the store. */
+export function reviewTargets(s: AppState, worktreeId: string): ReviewTarget[] {
+  const now = Date.now();
+  return labelledTabs(s, worktreeId).flatMap(({ tab, label }) => {
+    const running = tab.panes.flatMap((pane, i) => {
+      const state = runningAgentState(pane.id, now);
+      return state ? [{ paneId: pane.id, state, side: i === 0 ? "left" : "right" }] : [];
+    });
+    return running.map(({ paneId, state, side }) => ({
+      paneId, tabId: tab.id, label: running.length > 1 ? `${label}, ${side}` : label, agent: agentName(paneId), state,
+    }));
+  });
+}
+
+/** Whether a program, rather than the shell, is in front in the pane's terminal.
+ *  Null when the system can't say, as for Herdr terminals and on Windows. */
+async function programInFront(paneId: string): Promise<boolean | null> {
+  const { terminals, paneSessions } = useStore.getState();
+  const pane = terminals.flatMap((t) => t.panes).find((p) => p.id === paneId);
+  const id = paneSessions[paneId];
+  if (!pane || pane.runtime || id === undefined) return null;
+  return invoke<boolean | null>("pty_foreground_busy", { id }).catch(() => null);
+}
+
 /** Ask before closing `panes` of `tab` if an agent or another program in
  *  them is busy. Resolves true when closing should go ahead. */
 async function confirmClosingPanes(tab: TerminalTab, panes: Pane[]): Promise<boolean> {
-  const { terminals, paneSessions, repositories, worktrees, requestConfirm } = useStore.getState();
+  const { paneSessions, requestConfirm } = useStore.getState();
   const { busy, agents } = interruptedBy(panes);
   if (onlyDetaches(tab) || !busy) return true;
   // closeTab and closePane ask their own question about a Herdr pane that never
   // connected. Leave it to them, so nobody answers two questions for one close.
   if (panes.some((p) => stopsHerdrProgram(p) && paneSessions[p.id] === undefined)) return true;
 
-  const siblings = terminals.filter((t) => t.worktreeId === tab.worktreeId);
-  const branch = worktreeLabels(repositories, worktrees)[tab.worktreeId]?.branch;
   const state = aggregateAgentState(agents);
-  const label = displayLabels(siblings.map((t) => t.title), branch)[siblings.indexOf(tab)];
+  const label = labelledTabs(useStore.getState(), tab.worktreeId).find((t) => t.tab === tab)?.label;
   return requestConfirm({
     message: panes.length < tab.panes.length ? `Close this pane of "${label}"?` : `Close "${label}"?`,
     detail: state ? `An agent here is ${agentStateLabel(state)} — closing ends its session.` : OTHER_PROGRAM_ENDS,

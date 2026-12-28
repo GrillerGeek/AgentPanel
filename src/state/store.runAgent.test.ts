@@ -107,6 +107,14 @@ describe("runAgentInActive", () => {
     expect(isAgentPane("p1")).toBe(false);
   });
 
+  it("starts in the given worktree even when another one is active", () => {
+    useStore.setState({ terminals: [tab(), tab({ id: "t2", worktreeId: "/wt2", cwd: "/wt2", title: "other", panes: [{ id: "p2" }] })] });
+    s().runAgentInActive("claude", "/wt2");
+    expect(ran).toEqual([]);
+    expect(s().terminals[2]).toMatchObject({ worktreeId: "/wt2", cwd: "/wt2", title: "other · claude" });
+    expect(s().activeTabId).toBe(s().terminals[2].id);
+  });
+
   it("adds a tab next to a remote terminal", () => {
     const remote = { endpoint: { executable: "/hc", session: "work" }, coreId: "a", machine: "box", machineId: "m", session: null };
     open({ remote });

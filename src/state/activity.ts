@@ -73,6 +73,8 @@ export interface PaneRuntime {
   agent: boolean;
   /** The command that starts the agent again. */
   command?: string;
+  /** When that command was last sent to the shell. */
+  startedAt?: number;
   /** What the agent calls itself in its reports. */
   reportedName?: string;
   /** When a prompt, or an answer after the first prompt, was last sent to the agent. */

@@ -296,6 +296,7 @@ pub fn run() {
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
+            pty::pty_foreground_busy,
             pty::pty_close,
             pty::detect_login_path,
             herdr_commands::herdr_open,

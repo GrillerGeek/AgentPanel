@@ -315,7 +315,11 @@ export function TerminalPane({
         if (result.status !== "supported") throw new Error(result.reason);
         return result.value;
       });
-      if (paneId) registerPaneWriter(paneId, (text) => term.paste(text));
+      if (paneId) registerPaneWriter(paneId, (text) => {
+        // Anything typed or pasted now is dropped (see onData below).
+        if (!connection || !ready) throw new Error("not connected");
+        term.paste(text);
+      }, () => term.focus());
 
       const env = runtime?.attachOnly || runtime?.target ? null : await resolveSpawnEnv(shell, terminalEnv, syncLoginPath);
       // Persist retry semantics before sending a possibly creating request.

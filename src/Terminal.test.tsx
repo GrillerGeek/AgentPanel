@@ -16,7 +16,7 @@ vi.mock("./state/agentRuntime", async (original) => {
 import { TerminalPane } from "./Terminal";
 import { agentCommand, agentName, forgetPane, isAgentPane, isUntouched, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
 import { PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
-import { runInPane } from "./lib/paneWriters";
+import { focusPane, pasteToPane, runInPane } from "./lib/paneWriters";
 import { livePaneIds, snapshotAll } from "./lib/scrollbackRegistry";
 const connection = () => ({ id: 10, created: true, write: vi.fn(async () => {}), resize: vi.fn(async () => {}), dispose: vi.fn(async () => {}) });
 beforeEach(() => {
@@ -96,6 +96,13 @@ describe("TerminalPane renderer boundary", () => {
     const reconnect = view.getByRole("button", { name: "Reconnect" }); expect(reconnect).toHaveClass("btn");
     fireEvent.click(reconnect); await settle();
     expect(mocks.open).toHaveBeenCalledTimes(2); expect(view.queryByRole("button", { name: "Reconnect" })).toBeNull();
+  });
+  it("takes pasted text and the focus from the app, but no text once the connection is lost", async () => {
+    render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    expect(pasteToPane("pane", "review")).toBe(true); expect(mocks.term.paste).toHaveBeenCalledExactlyOnceWith("review");
+    focusPane("pane"); expect(mocks.term.focus).toHaveBeenCalledOnce();
+    act(() => { mocks.open.mock.calls[0][0].disconnected("core went away"); });
+    expect(pasteToPane("pane", "review")).toBe(false); expect(mocks.term.paste).toHaveBeenCalledOnce();
   });
   it("finds text with the keys and the named buttons, and returns the focus to the terminal", async () => {
     const view = render(<TerminalPane paneId="pane" />); await settle();

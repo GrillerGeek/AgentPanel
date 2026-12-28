@@ -261,6 +261,26 @@ pub fn pty_write(state: State<'_, PtyManager>, id: u32, data: String) -> Result<
     Ok(())
 }
 
+/// Whether a program, rather than the shell itself, is in front in the terminal.
+#[cfg(unix)]
+fn foreground_busy(session: &PtySession) -> Option<bool> {
+    // The shell is a session leader, so its pid is also its process group.
+    let shell = i32::try_from(session.pid?).ok()?;
+    Some(session.master.process_group_leader()? != shell)
+}
+/// ConPTY has no foreground process group.
+#[cfg(not(unix))]
+fn foreground_busy(_session: &PtySession) -> Option<bool> {
+    None
+}
+
+/// `Some(false)` when only the shell is left in the terminal, `Some(true)` when it
+/// runs a program, and `None` when the system can't say.
+#[tauri::command]
+pub fn pty_foreground_busy(state: State<'_, PtyManager>, id: u32) -> Option<bool> {
+    foreground_busy(state.sessions.lock().ok()?.get(&id)?)
+}
+
 /// Resize the PTY when the xterm viewport changes.
 #[tauri::command]
 pub fn pty_resize(
@@ -326,5 +346,41 @@ mod tests {
         assert_eq!(env.get("TERM").map(String::as_str), Some("screen-256color"));
         // An explicit empty value still wins — the user chose to blank it.
         assert_eq!(env.get("COLORTERM").map(String::as_str), Some(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tells_the_shell_from_a_program_in_front() {
+        use std::time::{Duration, Instant};
+
+        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.arg("-i");
+        let child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+        // Read the output, or the shell could block on a full terminal.
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+        let mut session = PtySession {
+            writer: pair.master.take_writer().unwrap(),
+            master: pair.master,
+            pid: child.process_id(),
+            child,
+        };
+        let becomes = |session: &PtySession, busy: bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while foreground_busy(session) != Some(busy) {
+                assert!(Instant::now() < deadline, "never became {busy}");
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        becomes(&session, false);
+        session.writer.write_all(b"sleep 60\n").unwrap();
+        becomes(&session, true);
+        session.writer.write_all(b"\x03").unwrap();
+        becomes(&session, false);
+        kill_process_tree(session.pid.unwrap());
+        let _ = session.child.wait();
     }
 }
