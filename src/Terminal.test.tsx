@@ -14,7 +14,7 @@ vi.mock("./state/agentRuntime", async (original) => {
   return { ...real, markAgentPane: vi.fn(real.markAgentPane), noteInput: vi.fn(real.noteInput) };
 });
 import { TerminalPane } from "./Terminal";
-import { agentCommand, forgetPane, isAgentPane, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
+import { agentCommand, agentName, forgetPane, isAgentPane, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
 import { PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { livePaneIds, snapshotAll } from "./lib/scrollbackRegistry";
 const connection = () => ({ id: 10, created: true, write: vi.fn(async () => {}), resize: vi.fn(async () => {}), dispose: vi.fn(async () => {}) });
@@ -166,7 +166,7 @@ describe("TerminalPane renderer boundary", () => {
     render(<TerminalPane paneId="pane" />); await settle();
     const session = await mocks.open.mock.results[0].value;
     mocks.output(btoa("x"), vi.fn()); mocks.report("state=blocked:app=demo");
-    expect(snapshotStates(Date.now()).pane).toBe("awaiting"); expect(agentCommand("pane")).toBe("demo");
+    expect(snapshotStates(Date.now()).pane).toBe("awaiting"); expect(agentName("pane")).toBe("demo");
     mocks.report("state=working:id=t1"); mocks.report("state=nonsense");
     expect(snapshotStates(Date.now()).pane).toBe("awaiting");
     mocks.report("state=done"); expect(takeReportedDone("pane")).toBe(true);

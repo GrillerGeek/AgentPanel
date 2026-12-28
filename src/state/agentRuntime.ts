@@ -40,11 +40,17 @@ export function isAgentPane(paneId: string): boolean {
   return runtime.get(paneId)?.agent ?? false;
 }
 
-/** The command that started the pane's agent, if it is an agent pane. When nobody
- *  saw it start, this is the name the program gave itself: fine to show, but it
- *  comes from program output, so don't run it. */
+/** The configured command that started the pane's agent. Undefined when nobody saw
+ *  it start. */
 export function agentCommand(paneId: string): string | undefined {
   return runtime.get(paneId)?.command;
+}
+
+/** What to call the pane's agent: the program that was started, or else the name
+ *  it gave itself. That one comes from program output, so only show it. */
+export function agentName(paneId: string): string | undefined {
+  const r = runtime.get(paneId);
+  return (r?.command && programName(r.command)) || r?.reportedName;
 }
 
 /** When Enter was last pressed in the pane's agent. */
@@ -121,6 +127,7 @@ export function reportedState(state: string | null): AgentState {
 function forgetAgent(r: PaneRuntime): void {
   r.agent = false;
   r.command = undefined;
+  r.reportedName = undefined;
   r.submittedAt = undefined;
   r.line = undefined;
   r.reported = undefined;
@@ -146,7 +153,7 @@ export function noteProgramReport(paneId: string, { state, app }: ProgramReport)
   else if (state !== "idle") r.reportedDone = false;
   r.reported = { state: reportedState(state), done };
   r.agent = true;
-  r.command ??= app;
+  if (app) r.reportedName = app;
 }
 
 /** Whether the pane's agent has reported being done since this was last asked. */
@@ -199,16 +206,18 @@ const isBusyState = (state?: AgentState): state is BusyState => state === "runni
 
 /**
  * What closing the pane would interrupt, agent or not, or null for nothing. The
- * pane is busy when its runtime reports it working or waiting, and otherwise when
- * it printed recently or waits at a question. Only agents are reported that way,
- * so such a pane has an agent even if nobody saw it start.
+ * pane is busy when it is reported as working or waiting, and otherwise when it
+ * printed recently or waits at a question: the agent that reported idle may have
+ * been killed, and something else started. Herdr only reports agents that way, so
+ * such a pane has an agent even if nobody saw it start.
  */
 export function paneBusy(paneId: string, now: number): { state: BusyState; agent: boolean } | null {
   const r = runtime.get(paneId);
   if (!r || r.exited) return null;
   if (isBusyState(r.externalState)) return { state: r.externalState, agent: true };
-  const state = detectAgentState({ ...r, externalState: undefined }, now);
-  return isBusyState(state) ? { state, agent: r.agent } : null;
+  const local = { ...r, externalState: undefined };
+  const state = [local, { ...local, reported: undefined }].map((p) => detectAgentState(p, now)).find(isBusyState);
+  return state ? { state, agent: r.agent } : null;
 }
 
 export function isPaneBusy(paneId: string, now: number): boolean {

@@ -41,6 +41,6 @@ export function parseProgramReport(data: string): ProgramReport | null {
   }
   const state = STATES.find((s) => s === values.get("state"));
   if (!state || values.has("id")) return null;
-  const app = values.get("app")?.replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, APP_MAX);
+  const app = values.get("app")?.replace(/[^A-Za-z0-9._-]/g, "").slice(0, APP_MAX);
   return app ? { state, app } : { state };
 }

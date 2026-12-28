@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  agentCommand, forgetPane, isAgentPane, isPaneBusy, markAgentPane, noteExit, noteInput, noteOutput,
+  agentCommand, agentName, forgetPane, isAgentPane, isPaneBusy, markAgentPane, noteExit, noteInput, noteOutput,
   noteProgramReport, noteRuntimeState, snapshotStates, submittedAt, takeReportedDone,
 } from "./agentRuntime";
 
@@ -193,13 +193,25 @@ describe("noteProgramReport", () => {
     noteProgramReport("p1", { state, app: "demo" });
     expect(stateOf("p1")).toBe(shown);
     expect(isAgentPane("p1")).toBe(true);
-    expect(agentCommand("p1")).toBe("demo");
   });
 
-  it("keeps the command that is already known", () => {
-    markAgentPane("p1", "claude --resume");
+  it("shows the newest name a program gives itself, but never as a command", () => {
+    noteProgramReport("p1", { state: "working", app: "demo" });
+    expect(agentName("p1")).toBe("demo");
+    noteProgramReport("p1", { state: "idle", app: "other" });
+    noteProgramReport("p1", { state: "working" });
+    expect(agentName("p1")).toBe("other");
+    expect(agentCommand("p1")).toBeUndefined();
+    noteProgramReport("p1", { state: "clear" });
+    expect(agentName("p1")).toBeUndefined();
+  });
+
+  it("names the agent after the command that started it, whatever it reports", () => {
     noteProgramReport("p1", { state: "idle", app: "demo" });
-    expect(agentCommand("p1")).toBe("claude --resume");
+    markAgentPane("p1", "/opt/bin/claude --resume");
+    noteProgramReport("p1", { state: "idle", app: "demo" });
+    expect(agentCommand("p1")).toBe("/opt/bin/claude --resume");
+    expect(agentName("p1")).toBe("claude");
   });
 
   it("takes precedence over what the text and timing suggest", () => {
@@ -207,9 +219,19 @@ describe("noteProgramReport", () => {
     noteProgramReport("p1", { state: "idle" });
     expect(stateOf("p1")).toBe("idle");
     expect(stateOf("p1", NOW + 1000)).toBe("idle");
-    expect(isPaneBusy("p1", NOW)).toBe(false);
     noteProgramReport("p1", { state: "working" });
     expect(stateOf("p1", NOW + 5000)).toBe("running");
+    expect(isPaneBusy("p1", NOW + 5000)).toBe(true);
+  });
+
+  it.each(["idle", "done", "error"] as const)("is busy after %s while something prints or asks", (state) => {
+    noteProgramReport("p1", { state });
+    expect(isPaneBusy("p1", NOW)).toBe(false);
+    noteOutput("p1", "building"); // the agent was killed, and a build started
+    expect(isPaneBusy("p1", NOW)).toBe(true);
+    expect(stateOf("p1")).toBe(state === "error" ? "failed" : "idle");
+    expect(isPaneBusy("p1", NOW + 5000)).toBe(false);
+    noteOutput("p1", "\r\nContinue?");
     expect(isPaneBusy("p1", NOW + 5000)).toBe(true);
   });
 
