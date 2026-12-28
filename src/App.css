@@ -965,7 +965,7 @@ kbd {
   padding: 0 10px 8px;
 }
 .sidebar-search {
-  flex: 1 1 120px;
+  flex: 1 1 100%;
   min-width: 0;
   box-sizing: border-box;
   height: var(--ctl);

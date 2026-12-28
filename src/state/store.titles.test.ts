@@ -121,6 +121,23 @@ describe("session restore", () => {
     expect(useStore.getState().terminals[0].title).toBe("✳ old session");
   });
 
+  it("returns to the tab that was active, or else to its worktree or the first tab", () => {
+    const wt = (id: string): Worktree => ({ id, repoId: "r1", path: id, name: id, branch: id, isPrimary: false });
+    const saved = (worktreeId: string, title: string) => ({ worktreeId, cwd: "/x", title, panes: 1 });
+    const activeAfter = (activeIndex: number) => {
+      localStorage.setItem("agentpanel.session", JSON.stringify({ activeIndex, tabs: [
+        saved("gone", "a"), saved("wt1", "b"), saved("wt2", "c"), saved("wt2", "d"),
+        // Can't be restored: a local tab with a remote program.
+        { ...saved("wt2", "e"), paneIds: ["p9"], runtimeByPane: { p9: { target: {} } } },
+      ] }));
+      useStore.setState({ terminals: [], activeTabId: null, worktrees: { r1: [wt("wt1"), wt("wt2")] } });
+      useStore.getState().restoreSession();
+      const { terminals, activeTabId } = useStore.getState();
+      return terminals.find((t) => t.id === activeTabId)?.title;
+    };
+    expect([3, 1, 4, 0, -1].map(activeAfter)).toEqual(["d", "b", "c", "b", "b"]);
+  });
+
   it("remembers that the user renamed a tab, for when an agent starts in it", () => {
     const wt: Worktree = { id: "wt1", repoId: "r1", path: "C:/repo", name: "main", branch: "main", isPrimary: true };
     useStore.setState({ worktrees: { r1: [wt] } });

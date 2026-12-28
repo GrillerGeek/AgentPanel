@@ -234,9 +234,8 @@ function App() {
   }, [refreshStatuses]);
 
   // Poll PR/CI status less often (slower-changing, hits the network via gh),
-  // and only while visible.
+  // and only while visible. loadRepositories looks it up first.
   useEffect(() => {
-    void refreshPrs();
     const t = setInterval(() => {
       if (!document.hidden) void refreshPrs();
     }, 30000);
@@ -302,9 +301,9 @@ function App() {
       const action = matchAction(e, SHORTCUTS);
       const digit = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9";
       if (!action && !digit) return;
-      // Holding the close key closes one tab. Repeats are still taken, even with
-      // a question open or no tab left, so they never reach the shell or window.
-      if (action === "closeTerminal" && e.repeat) {
+      // Holding the key closes one tab, or moves on once. Repeats are still taken, even
+      // with a question open or no tab left, so they never reach the shell or window.
+      if ((action === "closeTerminal" || action === "nextWaiting") && e.repeat) {
         e.preventDefault();
         e.stopPropagation();
         return;

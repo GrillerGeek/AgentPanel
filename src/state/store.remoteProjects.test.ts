@@ -33,6 +33,21 @@ it("restores remote viewers before an unavailable host finishes project discover
   release([wt]); await loading;
 });
 
+it("looks up pull requests once when the local worktrees have loaded, without waiting for a host", async () => {
+  const repo = { name: "project", path: wt.path, isGit: true, defaultBranch: null };
+  useStore.setState({ prs: {} });
+  let release!: (value: unknown) => void;
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "list_repositories") return [{ ...repo, id: "local" }, { ...repo, id: wt.repoId, remote }];
+    if (cmd === "list_worktrees") return (args as { repoId: string }).repoId === "local" ? [local] : new Promise((resolve) => { release = resolve; });
+    return cmd === "worktree_pr" ? null : status;
+  });
+  const loading = useStore.getState().loadRepositories();
+  await vi.waitFor(() => expect(useStore.getState().prs).toEqual({ [local.id]: null }));
+  release([wt]); await loading;
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "worktree_pr")).toHaveLength(1);
+});
+
 it("routes equal paths by machine identity, never watches remote paths locally, and marks failed status unavailable", async () => {
   const repo = (id: string, target?: RemoteTarget) => ({ id, path: "/same/path", name: "project", isGit: true, defaultBranch: null, remote: target });
   useStore.setState({ repositories: [repo("local"), repo(wt.repoId, remote)], worktrees: { local: [local], [wt.repoId]: [wt] } });

@@ -132,6 +132,17 @@ describe("Ctrl+Shift+A", () => {
     expect(s().activeTabId).toBe("t2");
   });
 
+  it("moves once however long it is held, and keeps the key from the terminal", () => {
+    waiting();
+    act(() => useStore.setState({ agentStatus: { p1: "awaiting", p3: "awaiting" } }));
+    const hold = () => fireEvent.keyDown(window, { key: "A", ctrlKey: true, shiftKey: true, repeat: true });
+    press();
+    expect(hold()).toBe(false);
+    expect(s().activeTabId).toBe("t2");
+    act(() => void s().requestConfirm({ message: "Remove?" }));
+    expect(hold()).toBe(false);
+  });
+
   it("stays put when nothing needs you, and keeps the key from the terminal", () => {
     expect(press()).toBe(false);
     expect(s().activeTabId).toBe("t1");

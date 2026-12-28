@@ -444,6 +444,7 @@ export const useStore = create<AppState>((set, get) => ({
     const remoteLoads = Promise.all(repositories.filter((r) => r.remote).map((r) => get().loadWorktrees(r.id)));
     await Promise.all(repositories.filter((r) => !r.remote).map((r) => get().loadWorktrees(r.id)));
     get().restoreSession();
+    void get().refreshPrs();
     await remoteLoads;
     await get().refreshStatuses();
   },
@@ -683,8 +684,8 @@ export const useStore = create<AppState>((set, get) => ({
             };
           });
           const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
-          const activeTabId = tabs.find((t) => t.worktreeId === activeSaved?.worktreeId)?.id ?? tabs[0].id;
-          set({ terminals: tabs, activeTabId });
+          const active = tabs[valid.indexOf(activeSaved)] ?? tabs.find((t) => t.worktreeId === activeSaved.worktreeId) ?? tabs[0];
+          set({ terminals: tabs, activeTabId: active.id });
         }
       }
     } catch (err) {
