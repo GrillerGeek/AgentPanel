@@ -103,7 +103,7 @@ pub(crate) fn try_git(repo: &str, args: &[&str]) -> Option<String> {
 
 /// Whether `repo` is inside a git working tree. A plain folder is not, which is
 /// no error; one whose repository can't be read is.
-fn is_work_tree(repo: &str) -> Result<bool, String> {
+pub(crate) fn is_work_tree(repo: &str) -> Result<bool, String> {
     match run_git(repo, &["rev-parse", "--is-inside-work-tree"]) {
         Ok(out) => Ok(out.trim() == "true"),
         // Without "(or any ...", git followed a link to a repository that is gone.

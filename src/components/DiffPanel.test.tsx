@@ -255,16 +255,16 @@ describe("the comparison", () => {
   it.each([
     ["with a comparison", { label: "main", commits: 1 }],
     ["without a comparison", null],
-  ])("has a button for wrapping long lines %s", async (_, base) => {
+  ])("has a checkbox for wrapping long lines %s", async (_, base) => {
     answerWith([file("a.ts", true)], base);
     activateWorktree();
     useStore.getState().updateSettings({ wrapDiff: true });
     render(<DiffPanel />);
     await screen.findByText("a.ts");
-    const toggle = screen.getByRole("button", { name: "Wrap long lines" });
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    const toggle = screen.getByRole("checkbox", { name: "Wrap long lines" });
+    expect(toggle).toBeChecked();
     await userEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).not.toBeChecked();
     expect(useStore.getState().settings.wrapDiff).toBe(false);
     useStore.getState().updateSettings({ wrapDiff: true });
   });
@@ -659,6 +659,8 @@ describe("sending the review", () => {
     expect(screen.queryByText(/not included/)).toBeNull();
     act(() => useStore.setState({ diffDrafts: { [draftKey("/wt1", "a.ts", 9)]: "x", [draftKey("/wt2", "a.ts", 9)]: "y" } }));
     expect(screen.getByText("1 draft not included")).toBeInTheDocument();
+    // In the header it would push the buttons to a second line.
+    expect(screen.getByText("1 draft not included").closest("header")).toBeNull();
     act(() => useStore.getState().setDiffDraft(draftKey("/wt1", "a.ts", 1, "c1"), "an unfinished edit"));
     expect(screen.getByText("2 drafts not included")).toBeInTheDocument();
   });

@@ -331,6 +331,7 @@ pub fn run() {
             commands::worktree_diff_base,
             commands::worktree_file_patch,
             commands::worktree_files,
+            commands::worktree_uncommitted,
             commands::commit_files,
             commands::push_target,
             commands::push_branch,

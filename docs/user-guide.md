@@ -305,7 +305,7 @@ the name are the lines added and removed, with zeros left out. In a diff, each b
 is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
 lines were removed.
 
-Long lines wrap. To scroll them sideways instead, click **Wrap long lines** below the top of
+Long lines wrap. To scroll them sideways instead, untick **Wrap long lines** below the top of
 **Review**, or turn off **Wrap long lines in Review** in **Settings**.
 
 The line at the top says what a local worktree is compared with, such as **Compared with
@@ -353,8 +353,8 @@ In **Review**:
 - Text you have not saved is kept as a draft for that line or file. It is still there after you
   click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
   open that place again, or click **Edit** if the draft is listed by itself, to continue.
-  **Cancel** deletes the draft. Drafts are not sent; the top of **Review** says how many there
-  are, such as **1 draft not included**.
+  **Cancel** deletes the draft. Drafts are not sent; the line below the top of **Review** says how
+  many there are, such as **1 draft not included**.
 - **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
   until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
   comment. If you change the text of a sent comment, it counts as not sent.
@@ -384,7 +384,9 @@ It also forgets which files were viewed.
 
 ## Commit and push
 
-For a local git worktree, the end of **Review** lists the uncommitted files, all ticked. To commit:
+For a local git worktree, **Commit** at the end of **Review** lists every file with uncommitted
+changes. That can include a file that the review doesn't show, because your change brings it back to
+how it was in the branch you compare with. To commit:
 
 1. Untick the files to leave out. Only ticked files are committed, each as it is on disk; what is
    staged of other files stays staged. If you haven't ticked **Viewed** for some of them, or they
@@ -393,22 +395,35 @@ For a local git worktree, the end of **Review** lists the uncommitted files, all
    your message stays. The message and ticks are also kept when you close **Review** or go to
    another worktree, until AgentPanel quits.
 
+Some files need care:
+
+- One that was removed from git but is still in the folder is not ticked at first. If it is unchanged
+  or ignored by git, it can't be committed here; commit it in a terminal.
+- A git repository inside the worktree can't be committed here. A line below the files names it.
+- During a merge, git refuses to commit only some files, so finish the merge in a terminal.
+
 **Push** appears when the branch has commits that its remote doesn't have, as far as is known on
-this computer. It always asks first, and names the branch and the remote, such as **Push feat/search
-to origin?** If that is the default branch, the question says that the push goes straight to it. The
-branch is pushed under its own name, even if it was started from another one such as origin/main,
-and no other branches or tags are pushed. The remote is the one git is set to push the branch to, or
-else origin. Afterwards there is a button for the branch's open pull request, if the `gh` CLI finds
-one, or a reminder to open one.
+this computer. It always asks first, and names the branch, the remote and the last commit, such as
+**Push feat/search to origin?** and **This pushes 2 commits, up to 1a2b3c4.** If that is the default
+branch, the question says that the push goes straight to it. If the branch gets another commit before
+you answer, nothing is pushed, and you can push again. The branch is pushed under its own name, even
+if it was started from another one such as origin/main, and no other branches or tags are pushed. The
+remote is the one git is set to push the branch to, or else origin. Afterwards there is a button for
+the branch's open pull request, if the `gh` CLI finds one, or a reminder to open one.
 
 AgentPanel never forces a push. If the remote has newer commits, ask the agent to bring them in, then
-push again. If there is no remote, or no branch is checked out, **Review** says so instead.
+push again. If there is no remote, or no branch is checked out, **Review** says so instead. What the
+last commit or push did stays in view until the files, the branch or its commits change.
 
-Hooks run with the same environment variables and PATH as a new local terminal. Nothing can ask for
-a password here: if git needs one, push from a terminal once, or set up a credential helper or SSH
-agent. A file that was removed from git but is still in the folder, and is listed as deleted, can't be
-committed here. Untick it, or commit it in a terminal. During a merge, git refuses to commit only some
-files, so finish the merge in a terminal. AgentPanel doesn't merge branches.
+Hooks get what AgentPanel itself was started with, plus the environment variables from **Settings**
+and, on macOS, the PATH of your login shell if that is turned on. That is what a new local terminal
+starts with. They don't get what your shell's own start-up files for terminals add, such as
+`.zshrc` or `.bashrc`, so a tool that only those set up may not be found. During a push, messages
+are in English. Nothing can ask for a password here: if git needs one, push from a terminal once, or
+set up a credential helper or SSH agent.
+
+There is no time limit. A hook or push that never ends keeps **Commit** and **Push** of that worktree
+unavailable until you restart AgentPanel. AgentPanel doesn't merge branches.
 
 ## Review remote Git changes
 

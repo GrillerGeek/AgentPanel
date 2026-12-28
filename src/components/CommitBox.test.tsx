@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore } from "../state/store";
-import type { DiffFile, PushTarget } from "../types";
+import type { DiffFile, PushTarget, UncommittedFile } from "../types";
 import { CommitBox } from "./CommitBox";
 import { DiffPanel } from "./DiffPanel";
 
@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn().mockResolvedValue(undefined) }));
 
-const TARGET: PushTarget = { remote: "origin", branch: "feat/search", setsUpstream: true, ahead: 2 };
+const TARGET: PushTarget = { remote: "origin", branch: "feat/search", setsUpstream: true, commit: "1234567890abcdef", ahead: 2 };
 const file = (path: string, uncommitted = true): DiffFile =>
   ({ path, status: "modified", added: 1, removed: 0, binary: false, uncommitted });
 const state = () => useStore.getState();
@@ -22,18 +22,31 @@ const state = () => useStore.getState();
 let answers: Record<string, unknown>;
 const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter(([name]) => name === cmd).map(([, args]) => args);
 
-function renderCommitBox({ files = ["a.ts", "b.ts"], viewed }: { files?: string[]; viewed?: string[] } = {}) {
-  const box = (paths: string[]) => (
+const plain = (path: string): UncommittedFile => ({ path, kept: false });
+
+/** `files` can be committed; `inDiff` are those that the review shows. */
+async function renderCommitBox({ files = ["a.ts", "b.ts"], inDiff = files, viewed = files, nested = [] }: {
+  files?: string[]; inDiff?: string[]; viewed?: string[]; nested?: string[];
+} = {}) {
+  answers.worktree_uncommitted = { files: files.map(plain), nested };
+  const box = () => (
     <CommitBox
       worktreeId="/wt1"
       path="/wt1"
-      files={paths.map((path) => file(path))}
-      stateOf={(path) => ((viewed ?? files).includes(path) ? "viewed" : "new")}
+      files={inDiff.map((path) => file(path))}
+      stateOf={(path) => (viewed.includes(path) ? "viewed" : "new")}
       base={{ label: "origin/main", commits: 0 }}
     />
   );
-  const view = render(box(files));
-  return { ...view, showFiles: (paths: string[]) => view.rerender(box(paths)) };
+  const view = render(box());
+  await act(async () => {});
+  /** The review was read again, and so are these. */
+  const reread = async (next?: UncommittedFile[]) => {
+    if (next) answers.worktree_uncommitted = { files: next, nested };
+    view.rerender(box());
+    await act(async () => {});
+  };
+  return { ...view, reread };
 }
 const message = () => screen.getByRole("textbox", { name: "Commit message" });
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -53,7 +66,7 @@ afterEach(cleanup);
 
 describe("committing", () => {
   it("warns about files nobody has viewed", async () => {
-    renderCommitBox({ files: ["a.ts", "b.ts"], viewed: ["a.ts"] });
+    await renderCommitBox({ files: ["a.ts", "b.ts"], viewed: ["a.ts"] });
     expect(screen.getByText("1 file hasn't been viewed.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Commit 2 files" })).toBeDisabled(); // no message yet
     await userEvent.click(screen.getByRole("checkbox", { name: "b.ts" }));
@@ -62,7 +75,7 @@ describe("committing", () => {
 
   it("commits the ticked files with the terminal's environment, then clears the message", async () => {
     state().updateSettings({ terminalEnv: "TOKEN=x" });
-    renderCommitBox({ files: ["a.ts", "b.ts", "c.ts"] });
+    await renderCommitBox({ files: ["a.ts", "b.ts", "c.ts"] });
     for (const box of screen.getAllByRole("checkbox")) expect(box).toBeChecked();
     await userEvent.click(screen.getByRole("checkbox", { name: "b.ts" }));
     await userEvent.type(message(), "Add search");
@@ -75,31 +88,92 @@ describe("committing", () => {
   });
 
   it("can't commit without files or with a blank message", async () => {
-    renderCommitBox({ files: ["a.ts"] });
+    await renderCommitBox({ files: ["a.ts"] });
     await userEvent.type(message(), "  ");
     expect(button("Commit 1 file")).toBeDisabled();
     await userEvent.type(message(), "Add");
     expect(button("Commit 1 file")).toBeEnabled();
     await userEvent.click(screen.getByRole("checkbox", { name: "a.ts" }));
-    expect(button("Commit 0 files")).toBeDisabled();
+    expect(button("Commit")).toBeDisabled();
   });
 
   it("shows git's reason and keeps the message when committing fails", async () => {
     answers.commit_files = () => { throw "lint: a.ts is wrong"; };
-    renderCommitBox();
+    const { reread } = await renderCommitBox();
     await userEvent.type(message(), "Add search");
     await userEvent.click(button("Commit 2 files"));
     expect(await screen.findByRole("alert")).toHaveTextContent("lint: a.ts is wrong");
     expect(message()).toHaveValue("Add search");
     expect(button("Commit 2 files")).toBeEnabled();
+    await reread();
+    expect(screen.getByRole("alert")).toBeVisible();
+    await reread([plain("a.ts")]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops an old result once the files or the branch are different", async () => {
+    const { reread } = await renderCommitBox();
+    await userEvent.type(message(), "Add search");
+    answers.worktree_uncommitted = { files: [], nested: [] };
+    await userEvent.click(button("Commit 2 files"));
+    expect(await screen.findByText("Committed as abc1234.")).toBeVisible();
+    await reread();
+    expect(screen.getByText("Committed as abc1234.")).toBeVisible();
+    answers.push_target = { ...TARGET, branch: "other", ahead: 0 };
+    await reread();
+    expect(screen.queryByText(/Committed as/)).toBeNull();
+  });
+
+  it("shows a file that is back to how the base has it, and doesn't call it not viewed", async () => {
+    await renderCommitBox({ files: ["a.ts", "undone.ts"], inDiff: ["a.ts"], viewed: [] });
+    expect(screen.getAllByText("Back to how it was in origin/main")).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: /^undone.ts/ })).toBeChecked();
+    expect(screen.getByText("1 file hasn't been viewed.")).toBeVisible();
+    expect(button("Commit 2 files")).toBeInTheDocument();
+  });
+
+  it("leaves out a file that was removed from git but kept, unless it is ticked", async () => {
+    const { reread } = await renderCommitBox();
+    await reread([plain("a.ts"), { path: "secret.env", kept: true }]);
+    const kept = () => screen.getByRole("checkbox", { name: /^secret.env/ });
+    expect(kept()).not.toBeChecked();
+    expect(screen.getByText("Removed from git, but still in the folder")).toBeVisible();
+    expect(button("Commit 1 file")).toBeInTheDocument();
+    await userEvent.click(kept());
+    expect(button("Commit 2 files")).toBeInTheDocument();
+  });
+
+  it("says why a repository inside this one is not listed", async () => {
+    await renderCommitBox({ files: ["a.ts"], nested: ["sub/"] });
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByText("sub/ is a repository inside this one, so it can't be committed here.")).toBeVisible();
+  });
+
+  it("forgets that a file was unticked once it has no changes", async () => {
+    const { reread } = await renderCommitBox();
+    await userEvent.click(screen.getByRole("checkbox", { name: "b.ts" }));
+    await reread();
+    expect(screen.getByRole("checkbox", { name: "b.ts" })).not.toBeChecked();
+    await reread([plain("a.ts")]);
+    await reread([plain("a.ts"), plain("b.ts")]);
+    expect(screen.getByRole("checkbox", { name: "b.ts" })).toBeChecked();
+  });
+
+  it("has a heading over its files, and says when they can't be read", async () => {
+    const { reread } = await renderCommitBox();
+    expect(screen.getByRole("heading", { name: "Commit" })).toBeVisible();
+    answers.worktree_uncommitted = () => { throw "fatal: bad index"; };
+    await reread();
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't read the uncommitted files: fatal: bad index");
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
   });
 
   it("keeps the message and the choice of files while the box is away", async () => {
-    const { unmount } = renderCommitBox();
+    const { unmount } = await renderCommitBox();
     await userEvent.type(message(), "Half");
     await userEvent.click(screen.getByRole("checkbox", { name: "b.ts" }));
     unmount();
-    renderCommitBox({ files: ["a.ts", "b.ts", "new.ts"] });
+    await renderCommitBox({ files: ["a.ts", "b.ts", "new.ts"] });
     expect(message()).toHaveValue("Half");
     expect(screen.getAllByRole("checkbox").map((box) => (box as HTMLInputElement).checked)).toEqual([true, false, true]);
   });
@@ -108,11 +182,11 @@ describe("committing", () => {
     let finish = (_: string) => {};
     answers.commit_files = () => new Promise<string>((resolve) => { finish = resolve; });
     answers.push_target = TARGET;
-    const { unmount } = renderCommitBox();
+    const { unmount } = await renderCommitBox();
     await userEvent.type(message(), "Add search");
     await userEvent.click(button("Commit 2 files"));
     unmount();
-    renderCommitBox();
+    await renderCommitBox();
     expect(button("Committing…")).toBeDisabled();
     expect(message()).toHaveAttribute("readonly");
     expect(await screen.findByRole("button", { name: "Push 2 commits" })).toBeDisabled();
@@ -125,16 +199,16 @@ describe("committing", () => {
 
 describe("pushing", () => {
   it("offers nothing when there is nothing to push", async () => {
-    const { container } = renderCommitBox({ files: [] });
+    const { container } = await renderCommitBox({ files: [] });
     await waitFor(() => expect(calls("push_target")).toEqual([{ path: "/wt1" }]));
     expect(container).toBeEmptyDOMElement();
   });
 
   it("asks first, naming the target, and pushes exactly that", async () => {
     answers.push_target = TARGET;
-    renderCommitBox({ files: [] });
+    await renderCommitBox({ files: [] });
     await userEvent.click(await screen.findByRole("button", { name: "Push 2 commits" }));
-    expect(state().confirmState).toMatchObject({ message: "Push feat/search to origin?", detail: "This pushes 2 commits.", confirmLabel: "Push" });
+    expect(state().confirmState).toMatchObject({ message: "Push feat/search to origin?", detail: "This pushes 2 commits, up to 1234567.", confirmLabel: "Push" });
     expect(state().confirmState?.dontAskKey).toBeUndefined();
     await answerQuestion(false);
     expect(calls("push_branch")).toEqual([]);
@@ -150,11 +224,11 @@ describe("pushing", () => {
 
   it("says so when the push goes straight to the default branch", async () => {
     answers.push_target = { ...TARGET, branch: "main", ahead: 1 };
-    renderCommitBox({ files: [] });
+    await renderCommitBox({ files: [] });
     await userEvent.click(await screen.findByRole("button", { name: "Push 1 commit" }));
     expect(state().confirmState).toMatchObject({
       message: "Push main to origin?",
-      detail: "This pushes 1 commit. It goes straight to main, the default branch.",
+      detail: "This pushes 1 commit, up to 1234567. It goes straight to main, the default branch.",
     });
     await answerQuestion(true);
     expect(await screen.findByText("Pushed main to origin.")).toBeVisible();
@@ -171,7 +245,7 @@ describe("pushing", () => {
       repositories: [{ id: "r1", path: "/wt1", name: "r", isGit: true, defaultBranch: null }],
       worktrees: { r1: [{ id: "/wt1", repoId: "r1", path: "/wt1", name: "b", branch: "b", isPrimary: false }] },
     });
-    renderCommitBox({ files: [] });
+    await renderCommitBox({ files: [] });
     await userEvent.click(await screen.findByRole("button", { name: "Push 2 commits" }));
     await answerQuestion(true);
     await waitFor(() => expect(state().prs["/wt1"]).toBeTruthy());
@@ -190,10 +264,13 @@ describe("pushing", () => {
   ])("explains a failed push: %s", async (error, words) => {
     answers.push_target = TARGET;
     answers.push_branch = () => { throw error; };
-    renderCommitBox({ files: [] });
+    await renderCommitBox({ files: [] });
     await userEvent.click(await screen.findByRole("button", { name: "Push 2 commits" }));
     await answerQuestion(true);
     expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    // Read again, since the reason can be that something has changed.
+    await waitFor(() => expect(calls("push_target")).toHaveLength(2));
+    expect(screen.getByRole("alert")).toHaveTextContent(words);
     expect(button("Push 2 commits")).toBeEnabled();
   });
 
@@ -203,17 +280,17 @@ describe("pushing", () => {
     ["fatal: bad config", "Couldn't check what there is to push: fatal: bad config"],
   ])("says why it can't push: %s", async (error, words) => {
     answers.push_target = () => { throw error; };
-    renderCommitBox();
+    await renderCommitBox();
     expect(await screen.findByText(words)).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Push/ })).toBeNull();
     expect(button("Commit 2 files")).toBeInTheDocument();
   });
 
   it("looks again when the files were read again", async () => {
-    const { showFiles } = renderCommitBox({ files: ["a.ts"] });
+    const { reread } = await renderCommitBox({ files: ["a.ts"] });
     await waitFor(() => expect(calls("push_target")).toHaveLength(1));
     answers.push_target = { ...TARGET, ahead: 1 };
-    showFiles([]);
+    await reread([]);
     expect(await screen.findByRole("button", { name: "Push 1 commit" })).toBeEnabled();
   });
 });
@@ -233,6 +310,7 @@ describe("in the review panel", () => {
   const box = () => screen.queryByRole("region", { name: "Commit and push" });
   beforeEach(() => {
     answers.worktree_diff = answers.remote_worktree_diff = [file("a.ts"), file("done.ts", false)];
+    answers.worktree_uncommitted = { files: [plain("a.ts")], nested: [] };
     answers.worktree_diff_base = { label: "origin/main", commits: 1 };
     answers.worktree_file_patch = answers.remote_worktree_file_patch = "";
   });
@@ -245,6 +323,7 @@ describe("in the review panel", () => {
     expect(within(box()!).getByRole("checkbox", { name: "a.ts" })).toBeChecked();
     await userEvent.type(message(), "Add search");
     answers.worktree_diff = [file("a.ts", false), file("done.ts", false)];
+    answers.worktree_uncommitted = { files: [], nested: [] };
     answers.push_target = { ...TARGET, branch: "main", ahead: 1 };
     await userEvent.click(button("Commit 1 file"));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Commit message" })).toBeNull());
@@ -252,6 +331,13 @@ describe("in the review panel", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Push 1 commit" }));
     expect(state().confirmState?.detail).toContain("straight to main");
+  });
+
+  it("shows a change that brings everything back to the base", async () => {
+    answers.worktree_diff = [];
+    openPanel();
+    await screen.findByText("No changes in this worktree.");
+    expect(await screen.findByRole("checkbox", { name: /^a.ts/ })).toBeChecked();
   });
 
   it("is hidden for a remote worktree", async () => {
@@ -271,7 +357,7 @@ describe("in the review panel", () => {
   });
 
   it("forgets what was typed when the worktree goes", async () => {
-    useStore.setState({ publish: { "/wt1": { message: "Half", unticked: [] }, "/wt2": { message: "Other", unticked: [] } } });
+    useStore.setState({ publish: { "/wt1": { message: "Half", ticks: {} }, "/wt2": { message: "Other", ticks: {} } } });
     openPanel();
     await act(() => state().removeRepository("r1"));
     expect(Object.keys(state().publish)).toEqual(["/wt2"]);

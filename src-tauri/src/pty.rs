@@ -217,8 +217,16 @@ pub fn pty_spawn(
 
 /// Resolve PATH from a login shell (useful on macOS GUI launches where PATH is
 /// often minimal compared to Terminal.app).
+///
+/// Off the main thread: a login shell can take seconds to start, or wait for something.
 #[tauri::command]
-pub fn detect_login_path(shell: Option<String>) -> Result<String, String> {
+pub async fn detect_login_path(shell: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || login_path(shell))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn login_path(shell: Option<String>) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
         let shell_path = shell
@@ -319,6 +327,22 @@ pub fn pty_close(state: State<'_, PtyManager>, id: u32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn looks_up_the_login_path_off_the_calling_thread() {
+        use std::future::Future;
+        use std::os::unix::fs::PermissionsExt;
+        use std::task::{Context, Waker};
+        let shell = std::env::temp_dir().join(format!("agentpanel_slow_shell_{}", std::process::id()));
+        std::fs::write(&shell, "#!/bin/sh\nsleep 1\nprintf /slow/bin\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut lookup = Box::pin(detect_login_path(Some(shell.to_string_lossy().into_owned())));
+        let first = lookup.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(first.is_pending(), "it waited for the shell");
+        assert_eq!(tauri::async_runtime::block_on(lookup), Ok("/slow/bin".to_string()));
+        let _ = std::fs::remove_file(&shell);
+    }
 
     #[test]
     fn seeds_color_env_when_user_env_absent() {

@@ -1737,6 +1737,7 @@ kbd {
   padding: 7px 0;
 }
 .send-drafts {
+  flex: none;
   color: var(--fg-muted);
   font-size: var(--t-xs);
   white-space: nowrap;
@@ -1790,25 +1791,27 @@ kbd {
   flex: 0 0 auto;
   font-size: var(--t-xs);
 }
+/* As high as a file row, whatever is in it. */
 .diff-base-row {
+  flex: none;
   display: flex;
   align-items: center;
-  padding-right: 8px;
+  gap: 8px;
+  height: 32px;
+  padding-left: 14px;
 }
-.diff-wrap-toggle {
+.diff-base-row .diff-check {
   margin-left: auto;
-}
-.diff-wrap-toggle.btn[aria-pressed="true"] {
-  background: var(--selection);
-  color: var(--selection-fg);
+  padding-left: 0;
 }
 .diff-base {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
-  padding: 8px 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg-muted);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .diff-empty,
 .diff-loading {
@@ -1844,7 +1847,7 @@ kbd {
   color: var(--yellow);
   font-size: var(--t-xs);
 }
-.diff-viewed {
+.diff-check {
   flex: none;
   display: flex;
   align-items: center;
@@ -1855,7 +1858,7 @@ kbd {
   font-size: var(--t-xs);
   cursor: pointer;
 }
-.diff-viewed input {
+.diff-check input {
   margin: 0;
   accent-color: var(--accent);
 }
@@ -2019,6 +2022,13 @@ kbd {
   color: var(--yellow);
   font-size: var(--t-xs);
 }
+.diff-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-left: auto;
+}
 .btn + .diff-draft-mark {
   margin-left: 8px;
 }
@@ -2091,7 +2101,8 @@ kbd {
   border-top: 1px solid var(--border);
 }
 .diff-group h3,
-.diff-gone h3 {
+.diff-gone h3,
+.commit-box h3 {
   margin: 0;
   padding: 4px 14px;
   font-size: var(--t-sm);
@@ -2113,6 +2124,9 @@ kbd {
   padding: 12px 14px;
   border-top: 1px solid var(--border);
 }
+.commit-box h3 {
+  padding: 0;
+}
 .commit-box p {
   margin: 0;
   overflow-wrap: anywhere;
@@ -2129,9 +2143,9 @@ kbd {
 }
 .commit-files label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  height: var(--ctl-row);
+  column-gap: 8px;
   cursor: pointer;
 }
 .commit-files input {
@@ -2139,8 +2153,10 @@ kbd {
   margin: 0;
   accent-color: var(--accent);
 }
-.commit-files span {
+.commit-path {
+  flex: 1;
   min-width: 0;
+  line-height: var(--ctl-row);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2167,8 +2183,15 @@ kbd {
   color: var(--red);
   white-space: pre-wrap;
 }
-.commit-no-push {
+.commit-note {
   color: var(--fg-muted);
+  font-size: var(--t-xs);
+}
+/* On a line of its own, below the path. */
+.commit-files .commit-note {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  padding: 0 0 4px 21px;
 }
 .commit-actions {
   display: flex;

@@ -91,6 +91,24 @@ pub struct DiffBase {
     pub commits: usize,
 }
 
+/// A file with uncommitted changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UncommittedFile {
+    pub path: String,
+    /// It was removed from git, but is still in the folder.
+    pub kept: bool,
+}
+
+/// What there is to commit in a worktree.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Uncommitted {
+    pub files: Vec<UncommittedFile>,
+    /// Folders that are repositories of their own, which can't be committed here.
+    pub nested: Vec<String>,
+}
+
 /// Where pushing a worktree's branch would take it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +118,8 @@ pub struct PushTarget {
     pub branch: String,
     /// Pushing also makes that the branch's upstream.
     pub sets_upstream: bool,
+    /// The id of the last commit to push; empty before the first one.
+    pub commit: String,
     /// Commits that aren't pushed yet, as far as is known here.
     pub ahead: usize,
 }

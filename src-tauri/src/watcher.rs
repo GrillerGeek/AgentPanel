@@ -53,14 +53,14 @@ fn is_ignored(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name == ".git" || IGNORED.contains(&name)))
 }
 
-/// Whether `path`, relative to a git directory, says where a branch or a
-/// worktree's HEAD is. Commits, resets and checkouts write these; the commands
-/// that a refresh runs don't.
+/// Whether `path`, relative to a git directory, says where a branch, a remote's
+/// branch or a worktree's HEAD is. Commits, resets, checkouts, pushes and fetches
+/// write these; the commands that a refresh runs don't.
 fn is_ref_path(path: &Path) -> bool {
     let parts: Vec<&str> = path.components().map(|c| c.as_os_str().to_str().unwrap_or_default()).collect();
     match parts.as_slice() {
         ["HEAD" | "packed-refs"] | ["worktrees", _, "HEAD"] => true,
-        ["refs", "heads", .., name] => !name.ends_with(".lock"),
+        ["refs", "heads" | "remotes", .., name] => !name.ends_with(".lock"),
         _ => false,
     }
 }
@@ -126,7 +126,8 @@ fn watch(paths: &[String], on_change: impl Fn() + Send + 'static) -> notify::Res
         watched.worktrees.iter().map(|w| (w.clone(), RecursiveMode::Recursive)).collect();
     for dir in &watched.git_dirs {
         targets.push((dir.clone(), RecursiveMode::NonRecursive));
-        targets.push((dir.join("refs").join("heads"), RecursiveMode::Recursive));
+        // All of it, as `refs/remotes` may not exist before the first push or fetch.
+        targets.push((dir.join("refs"), RecursiveMode::Recursive));
         targets.push((dir.join("worktrees"), RecursiveMode::Recursive));
     }
 
@@ -188,7 +189,9 @@ mod tests {
         assert!(is_ref_change(Path::new("/r/.git/packed-refs")));
         assert!(!is_ref_change(Path::new("/r/.git/index")));
         assert!(!is_ref_change(Path::new("/r/.git/refs/heads/a.lock")));
-        for other in ["", "HEAD.lock", "worktrees/a", "worktrees/a/index", "logs/HEAD", "logs/refs/heads/a", "objects/ab/cd"] {
+        assert!(is_ref_change(Path::new("/r/.git/refs/remotes/origin/main")));
+        assert!(!is_ref_change(Path::new("/r/.git/refs/remotes/origin/main.lock")));
+        for other in ["", "refs/tags/v1", "HEAD.lock", "worktrees/a", "worktrees/a/index", "logs/HEAD", "logs/refs/heads/a", "objects/ab/cd"] {
             assert!(!is_ref_change(&Path::new("/r/.git").join(other)), "{other}");
         }
         assert!(!is_ref_change(Path::new("/r/refs/heads/a")));
@@ -261,6 +264,21 @@ mod tests {
 
         git(&wt, &["commit", "-m", "work"]);
         assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "the commit is noticed");
+        while rx.recv_timeout(Duration::from_secs(1)).is_ok() {}
+
+        // What a push or a fetch does, here the first one.
+        git(&repo, &["remote", "add", "origin", "."]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "the remote branch is noticed");
+        while rx.recv_timeout(Duration::from_secs(1)).is_ok() {}
+
+        // Everything that a refresh reads. An event from this would refresh forever.
+        let path = wt.to_string_lossy();
+        crate::diff::diff_files(&path).unwrap();
+        crate::diff::diff_base(&path).unwrap();
+        crate::git::worktree_status(&path).unwrap();
+        crate::publish::push_target(&path).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "a refresh causes no other");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

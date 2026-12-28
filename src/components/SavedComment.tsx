@@ -56,8 +56,10 @@ export function SavedComment({
         <summary>Resolved comment</summary>
         <div className="diff-comment">
           <span className="diff-comment-body">{comment.body}</span>
-          <Button variant="quiet" onClick={() => setResolved(worktreeId, comment.id, false)}>Reopen</Button>
-          {deleteButton}
+          <div className="diff-comment-actions">
+            <Button variant="quiet" onClick={() => setResolved(worktreeId, comment.id, false)}>Reopen</Button>
+            {deleteButton}
+          </div>
         </div>
       </details>
     );
@@ -66,18 +68,20 @@ export function SavedComment({
   return (
     <div className={`diff-comment${comment.sentAt ? " diff-comment-sent" : ""}`}>
       <span className="diff-comment-body">{comment.body}</span>
-      {comment.sentAt && (
-        <>
-          <span className="diff-sent-mark">Sent</span>
-          <Button variant="quiet" onClick={() => setResolved(worktreeId, comment.id, true)}>Resolve</Button>
-          <SendAgain worktreeId={worktreeId} commentId={comment.id} />
-        </>
-      )}
+      {comment.sentAt && <span className="diff-sent-mark">Sent</span>}
       {hasUnsavedEdit && <span className="diff-draft-mark">Unsaved edit</span>}
-      <Button variant="quiet" aria-label="Edit comment" onClick={() => setOpenEditor(key)}>
-        Edit
-      </Button>
-      {deleteButton}
+      <div className="diff-comment-actions">
+        {comment.sentAt && (
+          <>
+            <Button variant="quiet" onClick={() => setResolved(worktreeId, comment.id, true)}>Resolve</Button>
+            <SendAgain worktreeId={worktreeId} commentId={comment.id} />
+          </>
+        )}
+        <Button variant="quiet" aria-label="Edit comment" onClick={() => setOpenEditor(key)}>
+          Edit
+        </Button>
+        {deleteButton}
+      </div>
     </div>
   );
 }

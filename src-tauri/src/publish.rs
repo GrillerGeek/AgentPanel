@@ -3,13 +3,14 @@
 //! These run the user's hooks, so unlike the queries in `diff.rs` they get the
 //! environment of a terminal, and no git options that a hook would inherit.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use crate::diff;
-use crate::model::PushTarget;
+use crate::model::{PushTarget, Uncommitted, UncommittedFile};
 
 /// `push_target`'s errors when there is nowhere to push to, and `push_branch`'s when
 /// the remote has commits that this branch lacks. The frontend matches these texts.
@@ -45,6 +46,71 @@ fn check(out: &Output, command: &str) -> Result<(), String> {
     Err(if said.is_empty() { format!("git {command} failed") } else { said })
 }
 
+/// The uncommitted changes as `git status` gives them: two letters, and a path that ends in
+/// "/" if it is a repository of its own. A file can be in it twice, as removed and as new.
+fn changes(path: &str) -> Result<Vec<(String, String)>, String> {
+    // In a submodule, only another commit is something to commit here.
+    let args = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"];
+    let out = diff::run_git(path, &args)?;
+    Ok(out.split('\0').filter_map(|entry| Some((entry.get(..2)?.to_string(), entry.get(3..)?.to_string()))).collect())
+}
+
+/// The letters of a file that was removed from git, and not in a merge.
+const REMOVED: &str = "D ";
+
+#[derive(PartialEq)]
+enum OnDisk {
+    No,
+    Yes,
+    /// Only a name in other capitals leads to it, on a disk that ignores case.
+    OtherCase,
+}
+
+fn on_disk(path: &str, file: &str) -> OnDisk {
+    let mut dir = Path::new(path).to_path_buf();
+    if !dir.join(file).symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+        return OnDisk::No;
+    }
+    for part in file.split('/') {
+        let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
+        let names: Vec<String> = entries.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        if !names.iter().any(|name| name == part) && names.iter().any(|name| name.to_lowercase() == part.to_lowercase()) {
+            return OnDisk::OtherCase;
+        }
+        dir.push(part);
+    }
+    OnDisk::Yes
+}
+
+/// What can be committed in a worktree, whether or not it differs from the review base.
+/// Empty for a plain folder.
+pub fn uncommitted(path: &str) -> Result<Uncommitted, String> {
+    if !diff::is_work_tree(path)? {
+        return Ok(Uncommitted::default());
+    }
+    let mut files: BTreeMap<String, bool> = BTreeMap::new();
+    let mut nested = Vec::new();
+    for (letters, file) in changes(path)? {
+        if file.ends_with('/') {
+            nested.push(file);
+        } else if letters == REMOVED {
+            let kept = on_disk(path, &file) == OnDisk::Yes;
+            files.insert(file, kept);
+        } else {
+            files.entry(file).or_insert(false);
+        }
+    }
+    Ok(Uncommitted { files: files.into_iter().map(|(path, kept)| UncommittedFile { path, kept }).collect(), nested })
+}
+
+/// Paths as git reads them from its input with `-z`. A command line can be too short.
+fn lines<'a>(files: impl IntoIterator<Item = &'a str>) -> String {
+    files.into_iter().map(|file| format!("{file}\0")).collect()
+}
+
+const STAGE: [&str; 6] = ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"];
+const UNSTAGE: [&str; 4] = ["update-index", "--force-remove", "-z", "--stdin"];
+
 /// Commit `files` as they are on disk, and nothing else, and return the short hash.
 /// What is staged of other files stays staged.
 pub fn commit_files(path: &str, files: &[String], message: &str, env: &HashMap<String, String>) -> Result<String, String> {
@@ -52,40 +118,98 @@ pub fn commit_files(path: &str, files: &[String], message: &str, env: &HashMap<S
     if files.is_empty() {
         return Err("No files to commit.".into());
     }
+    // Git would record only a link to it, which is no use to anyone else.
+    if let Some(nested) = files.iter().find(|file| file.ends_with('/')) {
+        return Err(format!("{nested} is a repository inside this one, so it can't be committed here."));
+    }
     let chosen: HashSet<&str> = files.iter().map(String::as_str).collect();
-    // Removed from git but still in the folder: naming one would add it again, although
-    // the review lists it as deleted.
-    let on_disk = |file: &str| Path::new(path).join(file).symlink_metadata().is_ok_and(|m| !m.is_dir());
-    let listed = diff::diff_files(path)?;
-    if let Some(kept) = listed.iter().find(|f| f.status == "deleted" && chosen.contains(f.path.as_str()) && on_disk(&f.path)) {
-        return Err(format!(
-            "{} was removed from git but is still in the folder. That can't be committed here: untick it, or commit it in a terminal.",
-            kept.path
-        ));
+    let untracked = diff::run_git(path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let untracked: HashSet<&str> = untracked.split('\0').filter(|file| chosen.contains(file)).collect();
+
+    let mut old_names = HashSet::new();
+    let changes = changes(path)?;
+    for (_, file) in changes.iter().filter(|(letters, file)| letters == REMOVED && chosen.contains(file.as_str())) {
+        match on_disk(path, file) {
+            OnDisk::No => {}
+            OnDisk::OtherCase => {
+                old_names.insert(file.as_str());
+            }
+            // Naming it would add it to git again. That is right only for new text.
+            OnDisk::Yes => {
+                if !untracked.contains(file.as_str()) || is_as_committed(path, file, env)? {
+                    return Err(format!(
+                        "{file} was removed from git but is still in the folder. That can't be committed here: untick it, or commit it in a terminal."
+                    ));
+                }
+            }
+        }
     }
 
-    let untracked = diff::run_git(path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
-    let untracked: Vec<&str> = untracked.split('\0').filter(|file| chosen.contains(file)).collect();
-    // On stdin, since a command line can be too short for them. Not --literal-pathspecs:
-    // hooks inherit that, and then their own patterns match nothing.
-    let specs = |files: &[&str]| files.iter().map(|file| format!(":(literal){file}\0")).collect::<String>();
-    let from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-
-    let commit = || {
-        if !untracked.is_empty() {
-            check(&run(path, &[&["add"], &from_input[..]].concat(), env, &specs(&untracked))?, "add")?;
-        }
-        let chosen: Vec<&str> = files.iter().map(String::as_str).collect();
-        check(&run(path, &[&["commit", "-m", message], &from_input[..]].concat(), env, &specs(&chosen))?, "commit")
-    };
-    if let Err(e) = commit() {
-        if !untracked.is_empty() {
-            let added = untracked.iter().map(|file| format!("{file}\0")).collect::<String>();
-            let _ = run(path, &["update-index", "--force-remove", "-z", "--stdin"], env, &added);
-        }
-        return Err(e);
+    if old_names.is_empty() {
+        commit_paths(path, files, &untracked, message, env)?;
+    } else {
+        commit_renames(path, &old_names, &chosen, message, env)?;
     }
     Ok(diff::run_git(path, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
+}
+
+fn is_as_committed(path: &str, file: &str, env: &HashMap<String, String>) -> Result<bool, String> {
+    let now = run(path, &["hash-object", "--", file], env, "")?;
+    check(&now, "hash-object")?;
+    let committed = diff::run_git(path, &["rev-parse", &format!("HEAD:./{file}")])?;
+    Ok(String::from_utf8_lossy(&now.stdout).trim() == committed.trim())
+}
+
+fn commit_paths(path: &str, files: &[String], untracked: &HashSet<&str>, message: &str, env: &HashMap<String, String>) -> Result<(), String> {
+    // Not --literal-pathspecs: hooks inherit that, and then their own patterns match
+    // nothing.
+    let specs = |file: &str| format!(":(literal){file}\0");
+    let from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+    let commit = || {
+        if !untracked.is_empty() {
+            let new: String = untracked.iter().map(|file| specs(file)).collect();
+            check(&run(path, &[&["add"], &from_input[..]].concat(), env, &new)?, "add")?;
+        }
+        let all: String = files.iter().map(|file| specs(file)).collect();
+        check(&run(path, &[&["commit", "-m", message], &from_input[..]].concat(), env, &all)?, "commit")
+    };
+    commit().map_err(|e| {
+        if untracked.is_empty() {
+            return e;
+        }
+        let undone = run(path, &UNSTAGE, env, &lines(untracked.iter().copied())).and_then(|out| check(&out, UNSTAGE[0]));
+        match undone {
+            Ok(()) => e,
+            Err(why) => format!("{e}\nThe new files are still staged: {why}"),
+        }
+    })
+}
+
+/// Commit files of which some, `old_names`, only got other capitals. On a disk that ignores
+/// case, `git commit <files>` finds the old names there and keeps them, so this prepares an
+/// index of its own, and changes the real one only after the commit.
+fn commit_renames(path: &str, old_names: &HashSet<&str>, chosen: &HashSet<&str>, message: &str, env: &HashMap<String, String>) -> Result<(), String> {
+    // Git refuses this by itself only if files are named.
+    if ["MERGE_HEAD", "CHERRY_PICK_HEAD"].iter().any(|head| diff::try_git(path, &["rev-parse", "--verify", "--quiet", head]).is_some()) {
+        return Err("Git can't commit only some files during a merge or cherry-pick.".into());
+    }
+    let git_dir = diff::run_git(path, &["rev-parse", "--absolute-git-dir"])?;
+    let index = Path::new(git_dir.trim_end_matches(['\r', '\n'])).join("agentpanel-commit-index");
+    let mut own_index = env.clone();
+    own_index.insert("GIT_INDEX_FILE".into(), index.to_string_lossy().into_owned());
+    let others = lines(chosen.difference(old_names).copied());
+
+    let _ = fs::remove_file(&index);
+    let git = |args: &[&str], input: &str| check(&run(path, args, &own_index, input)?, args[0]);
+    let committed = git(&["read-tree", "HEAD"], "")
+        .and_then(|()| git(&UNSTAGE, &lines(old_names.iter().copied())))
+        .and_then(|()| git(&STAGE, &others))
+        .and_then(|()| git(&["commit", "-m", message], ""));
+    let _ = fs::remove_file(&index);
+    committed?;
+    run(path, &STAGE, env, &others)
+        .and_then(|out| check(&out, STAGE[0]))
+        .map_err(|why| format!("The commit was made, but git's list of staged files is out of date: {why}"))
 }
 
 /// The branch that is checked out, or `DETACHED_HEAD`.
@@ -95,6 +219,10 @@ fn current_branch(path: &str) -> Result<String, String> {
         Err(e) if e.code == Some(1) => Err(DETACHED_HEAD.into()),
         Err(e) => Err(e.message),
     }
+}
+
+fn head(path: &str) -> Result<String, String> {
+    Ok(diff::run_git(path, &["rev-parse", "HEAD"])?.trim().to_string())
 }
 
 /// Where the current branch would be pushed: always to a branch of its own name, since a
@@ -115,18 +243,20 @@ pub fn push_target(path: &str) -> Result<PushTarget, String> {
 
     let pushed = format!("refs/remotes/{remote}/{branch}");
     let (not_pushed, all) = (format!("^{pushed}"), format!("--remotes={remote}"));
-    let ahead = if !diff::has_commits(path)? {
+    let commit = if diff::has_commits(path)? { head(path)? } else { String::new() };
+    let ahead = if commit.is_empty() {
         0
     } else {
         let known = diff::try_git(path, &["rev-parse", "--verify", "--quiet", &pushed]).is_some();
         let without: &[&str] = if known { &[&not_pushed] } else { &["--not", &all] };
-        let count = diff::run_git(path, &[&["rev-list", "--count", "HEAD"], without, &["--"]].concat())?;
+        let count = diff::run_git(path, &[&["rev-list", "--count", &commit], without, &["--"]].concat())?;
         count.trim().parse().map_err(|_| format!("git rev-list gave no number: {count}"))?
     };
     Ok(PushTarget {
         remote: remote.to_string(),
         sets_upstream: upstream != format!("refs/heads/{branch}"),
         branch,
+        commit,
         ahead,
     })
 }
@@ -139,31 +269,37 @@ fn is_behind(stdout: &str) -> bool {
     })
 }
 
-/// Push the current branch to `target`, which the user confirmed, and nothing else.
-/// Never forced.
+/// Push the commit in `target`, which the user confirmed, and nothing else. Never forced.
 pub fn push_branch(path: &str, target: &PushTarget, env: &HashMap<String, String>) -> Result<(), String> {
-    let PushTarget { remote, branch, sets_upstream, .. } = target;
+    let PushTarget { remote, branch, sets_upstream, commit, .. } = target;
     if current_branch(path).as_ref() != Ok(branch) {
         return Err(format!("{branch} is no longer checked out here, so nothing was pushed."));
     }
-    let refspec = format!("HEAD:refs/heads/{branch}");
-    // Settings can make git push tags and submodules along.
-    let mut args = vec!["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no"];
-    if *sets_upstream {
-        args.push("--set-upstream");
+    if head(path)? != *commit {
+        return Err(format!("{branch} has changed since you were asked, so nothing was pushed. Push again to see what is new."));
     }
-    args.extend(["--", remote, &refspec]);
+    // By its id, as the branch can still move while git starts.
+    let refspec = format!("{commit}:refs/heads/{branch}");
+    // Settings can make git push tags and submodules along.
+    let args = ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", remote, &refspec];
     let out = run(path, &args, env, "")?;
     if !out.status.success() && is_behind(&String::from_utf8_lossy(&out.stdout)) {
         return Err(PUSH_REJECTED.into());
     }
-    check(&out, "push")
+    check(&out, "push")?;
+    if *sets_upstream {
+        // `--set-upstream` does nothing when a commit is pushed by its id.
+        for (key, value) in [("remote", remote.clone()), ("merge", format!("refs/heads/{branch}"))] {
+            diff::run_git(path, &["config", &format!("branch.{branch}.{key}"), &value])
+                .map_err(|e| format!("{branch} was pushed, but couldn't be linked to {remote}: {}", e.message))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
     use std::path::PathBuf;
 
     /// A repository on `main` with `a.ts`, `b.ts` and `gone.ts` committed.
@@ -289,6 +425,66 @@ mod tests {
         assert_eq!(repo.committed(), "A -dash.ts\nA [ab].ts\nD b.ts\nD gone.ts\nA staged.ts\nA with space é.ts");
     }
 
+    /// The files that can be committed, with "kept" after those still in the folder.
+    fn listed(repo: &Repo) -> Vec<String> {
+        let files = uncommitted(&repo.path).unwrap().files;
+        files.iter().map(|f| if f.kept { format!("{} kept", f.path) } else { f.path.clone() }).collect()
+    }
+
+    #[test]
+    fn lists_changes_that_bring_a_file_back_to_the_base() {
+        let repo = Repo::new("back");
+        repo.git(&["checkout", "-b", "feature"]);
+        repo.write("a.ts", "edited\n");
+        repo.commit("secret.ts");
+        repo.write("a.ts", "one\n");
+        fs::remove_file(repo.dir.join("secret.ts")).unwrap();
+        assert!(diff::diff_files(&repo.path).unwrap().is_empty(), "nothing differs from main");
+        assert_eq!(listed(&repo), ["a.ts", "secret.ts"]);
+        commit_files(&repo.path, &["a.ts".into(), "secret.ts".into()], "Undo", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "M a.ts\nD secret.ts");
+        assert_eq!(listed(&repo), [""; 0]);
+    }
+
+    #[test]
+    fn lists_what_needs_care_apart() {
+        let repo = Repo::new("care");
+        repo.git(&["rm", "--cached", "a.ts", "b.ts"]);
+        repo.git(&["rm", "gone.ts"]);
+        repo.write(".gitignore", "a.ts\n");
+        fs::create_dir_all(repo.dir.join("new")).unwrap();
+        repo.write("new/file é.ts", "new\n");
+        git_in(&repo.dir, &["init", "sub"]);
+        assert_eq!(listed(&repo), [".gitignore", "a.ts kept", "b.ts kept", "gone.ts", "new/file é.ts"]);
+        assert_eq!(uncommitted(&repo.path).unwrap().nested, ["sub/"]);
+
+        // With new text it can be committed, if the user wants that.
+        repo.write("b.ts", "new text\n");
+        assert_eq!(listed(&repo)[2], "b.ts kept");
+        commit_files(&repo.path, &["b.ts".into()], "Again", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "M b.ts");
+
+        let plain = repo.dir.with_file_name("plain");
+        fs::create_dir(&plain).unwrap();
+        fs::write(plain.join("a.txt"), "a").unwrap();
+        assert_eq!(uncommitted(&plain.to_string_lossy()).unwrap(), Uncommitted::default());
+    }
+
+    #[test]
+    fn a_case_rename_is_not_a_file_that_was_kept() {
+        let repo = Repo::new("caselist");
+        fs::create_dir(repo.dir.join("src")).unwrap();
+        repo.commit("src/x.ts");
+        repo.git(&["mv", "a.ts", "A.ts"]);
+        repo.git(&["mv", "src", "tmp"]);
+        repo.git(&["mv", "tmp", "Src"]);
+        assert_eq!(listed(&repo), ["A.ts", "Src/x.ts", "a.ts", "src/x.ts"]);
+        let files = listed(&repo);
+        commit_files(&repo.path, &files, "Rename", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "A A.ts\nA Src/x.ts\nD a.ts\nD src/x.ts");
+        assert_eq!(listed(&repo), [""; 0]);
+    }
+
     #[test]
     fn makes_the_first_commit() {
         let repo = Repo::new("first");
@@ -337,6 +533,62 @@ mod tests {
         assert!(before.contains("?? new.ts") && before.contains("A  staged.ts"), "{before}");
     }
 
+    #[test]
+    fn a_repository_inside_is_refused_and_not_staged() {
+        let repo = Repo::new("nested");
+        let inner = repo.dir.join("sub");
+        fs::create_dir(&inner).unwrap();
+        git_in(&inner, &["init"]);
+        git_in(&inner, &["-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "inner"]);
+        repo.write("a.ts", "two\n");
+        let before = status(&repo.path);
+        let err = commit_files(&repo.path, &["a.ts".into(), "sub/".into()], "Add", &no_env()).unwrap_err();
+        assert_eq!(err, "sub/ is a repository inside this one, so it can't be committed here.");
+        assert_eq!(status(&repo.path), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn says_when_a_failed_commit_could_not_be_cleaned_up() {
+        let repo = Repo::new("cleanup");
+        hook(&repo.dir.join(".git"), "pre-commit", "echo 'lint failed'; echo broken > .git/index; exit 1");
+        repo.write("new.ts", "two\n");
+        let err = commit_files(&repo.path, &["new.ts".into()], "Add", &no_env()).unwrap_err();
+        assert!(err.starts_with("lint failed\nThe new files are still staged: "), "{err}");
+    }
+
+    /// On a disk that ignores case, the old name still leads to the file.
+    #[test]
+    fn commits_a_rename_that_only_changes_case() {
+        let repo = Repo::new("case");
+        repo.write(".gitignore", "forced.ts\n");
+        repo.write("forced.ts", "new\n");
+        repo.git(&["add", "-f", "forced.ts"]);
+        repo.git(&["mv", "a.ts", "A.ts"]);
+        repo.git(&["rm", "gone.ts"]);
+        for name in ["b.ts", "left out.ts"] {
+            repo.write(name, "two\n");
+        }
+        repo.git(&["add", "left out.ts"]);
+        let files = ["a.ts", "A.ts", "b.ts", "gone.ts", "forced.ts"].map(String::from);
+        commit_files(&repo.path, &files, "Rename", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "A A.ts\nD a.ts\nM b.ts\nA forced.ts\nD gone.ts");
+        assert_eq!(status(&repo.path), "A  \"left out.ts\"\n?? .gitignore");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_case_rename_leaves_the_index_as_it_was() {
+        let repo = Repo::new("casefails");
+        repo.git(&["mv", "a.ts", "A.ts"]);
+        repo.write("new.ts", "new\n");
+        let before = status(&repo.path);
+        hook(&repo.dir.join(".git"), "pre-commit", "echo 'lint failed'; exit 1");
+        let files = ["a.ts", "A.ts", "new.ts"].map(String::from);
+        assert_eq!(commit_files(&repo.path, &files, "Rename", &no_env()).unwrap_err(), "lint failed");
+        assert_eq!(status(&repo.path), before);
+    }
+
     #[cfg(unix)]
     #[test]
     fn hooks_run_as_in_a_terminal() {
@@ -356,7 +608,8 @@ mod tests {
     fn says_what_would_be_pushed_and_where() {
         let repo = Repo::with_remote("target");
         let target = || push_target(&repo.path).unwrap();
-        assert_eq!(target(), PushTarget { remote: "origin".into(), branch: "main".into(), sets_upstream: false, ahead: 0 });
+        let head = || repo.git(&["rev-parse", "HEAD"]);
+        assert_eq!(target(), PushTarget { remote: "origin".into(), branch: "main".into(), sets_upstream: false, commit: head(), ahead: 0 });
         repo.commit("c.ts");
         assert_eq!(target().ahead, 1);
 
@@ -364,7 +617,7 @@ mod tests {
         repo.git(&["checkout", "-b", "feat/search", "--track", "origin/main"]);
         repo.commit("d.ts");
         repo.commit("e.ts");
-        let wanted = PushTarget { remote: "origin".into(), branch: "feat/search".into(), sets_upstream: true, ahead: 2 };
+        let wanted = PushTarget { remote: "origin".into(), branch: "feat/search".into(), sets_upstream: true, commit: head(), ahead: 2 };
         assert_eq!(target(), wanted);
         repo.git(&["branch", "--unset-upstream"]);
         assert_eq!(target(), wanted);
@@ -404,6 +657,12 @@ mod tests {
         );
         assert_eq!(repo.git(&["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/feat/search");
         assert_eq!(push_target(&repo.path).unwrap(), PushTarget { sets_upstream: false, ahead: 0, ..target.clone() });
+
+        // The question was about one commit; there are two now.
+        repo.commit("extra.ts");
+        let err = push_branch(&repo.path, &target, &no_env()).unwrap_err();
+        assert!(err.starts_with("feat/search has changed since you were asked, so nothing was pushed."), "{err}");
+        assert_eq!(repo.remote_git(&["rev-parse", "feat/search"]), head);
 
         repo.git(&["checkout", "-b", "other"]);
         repo.commit("d.ts");

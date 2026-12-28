@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { readDiffBase, readDiffFiles, reviewSource } from "../lib/reviewDiff";
+import { parseDraftKey } from "../lib/diffDrafts";
 import { isUnsent } from "../lib/reviewProgress";
 import { useViewedFiles } from "../lib/useViewedFiles";
 import type { DiffBase, DiffComment, DiffFile } from "../types";
@@ -70,12 +71,13 @@ export function DiffPanel() {
   const comments = useStore((s) => (activeWorktreeId && s.diffComments[activeWorktreeId]) || NO_COMMENTS);
   const commentCount = comments.length;
   const unsentCount = comments.filter(isUnsent).length;
+  const drafts = useStore((s) => Object.keys(s.diffDrafts).filter((key) => parseDraftKey(key)?.worktreeId === activeWorktreeId).length);
   const clearDiffComments = useStore((s) => s.clearDiffComments);
   const requestConfirm = useStore((s) => s.requestConfirm);
   const wrap = useStore((s) => s.settings.wrapDiff);
   const updateSettings = useStore((s) => s.updateSettings);
   /** counts the commits and pushes from the box below the list */
-  const published = useStore((s) => (activeWorktreeId ? s.publish[activeWorktreeId]?.finished : undefined));
+  const published = useStore((s) => (activeWorktreeId ? s.publish[activeWorktreeId]?.ended : undefined));
   /** null until the list has been read */
   const [files, setFiles] = useState<DiffFile[] | null>(null);
   const [base, setBase] = useState<DiffBase | null>(null);
@@ -189,7 +191,7 @@ export function DiffPanel() {
             )}
             {state === "changed" && <span className="diff-changed" title="Changed since you viewed it">Changed</span>}
           </button>
-          <label className="diff-viewed">
+          <label className="diff-check">
             <input
               type="checkbox"
               aria-label={`Viewed ${f.path}`}
@@ -247,15 +249,13 @@ export function DiffPanel() {
       </header>
 
       <div className="diff-base-row">
-        {base && <p className="diff-base">{comparison(base)}</p>}
-        <Button
-          variant="quiet"
-          className="diff-wrap-toggle"
-          aria-pressed={wrap}
-          onClick={() => updateSettings({ wrapDiff: !wrap })}
-        >
+        {base && <p className="diff-base" title={comparison(base)}>{comparison(base)}</p>}
+        {/* Not in the header, whose buttons it would move while a comment is typed. */}
+        {drafts > 0 && <span className="send-drafts">{drafts} draft{drafts === 1 ? "" : "s"} not included</span>}
+        <label className="diff-check">
+          <input type="checkbox" checked={wrap} onChange={(e) => updateSettings({ wrapDiff: e.target.checked })} />
           Wrap long lines
-        </Button>
+        </label>
       </div>
       {error && !!files?.length && (
         <p role="alert">Couldn't refresh the changed files, so this list may be out of date: {error}</p>

@@ -10,7 +10,7 @@ use tauri::{AppHandle, State};
 use crate::diff;
 use crate::git;
 use crate::gh;
-use crate::model::{DiffBase, DiffFile, PrInfo, PushTarget, Repository, Worktree, WorktreeStatus};
+use crate::model::{DiffBase, DiffFile, PrInfo, PushTarget, Repository, Uncommitted, Worktree, WorktreeStatus};
 use crate::publish;
 use crate::store::{self, AppStore};
 
@@ -362,6 +362,16 @@ pub async fn worktree_diff_base(path: String) -> Result<DiffBase, String> {
 #[tauri::command]
 pub async fn worktree_file_patch(path: String, file: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || diff::diff_file_patch(&path, &file))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The files that can be committed in a worktree.
+///
+/// Off the main thread for the same reason as `worktree_diff`.
+#[tauri::command]
+pub async fn worktree_uncommitted(path: String) -> Result<Uncommitted, String> {
+    tauri::async_runtime::spawn_blocking(move || publish::uncommitted(&path))
         .await
         .map_err(|e| e.to_string())?
 }

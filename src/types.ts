@@ -185,6 +185,19 @@ export interface DiffBase {
   commits: number;
 }
 
+/** What there is to commit in a worktree (mirrors Rust `Uncommitted`). */
+export interface Uncommitted {
+  files: UncommittedFile[];
+  /** folders that are repositories of their own, which can't be committed here */
+  nested: string[];
+}
+
+export interface UncommittedFile {
+  path: string;
+  /** removed from git, but still in the folder; not ticked at first */
+  kept: boolean;
+}
+
 /** Where pushing a worktree's branch would take it (mirrors Rust `PushTarget`). */
 export interface PushTarget {
   remote: string;
@@ -192,6 +205,8 @@ export interface PushTarget {
   branch: string;
   /** pushing also makes that the branch's upstream */
   setsUpstream: boolean;
+  /** the id of the last commit to push; empty before the first one */
+  commit: string;
   /** commits that aren't pushed yet, as far as is known here */
   ahead: number;
 }
@@ -199,15 +214,18 @@ export interface PushTarget {
 /** A worktree's commit message, and its last commit or push from Review. */
 export interface Publish {
   message: string;
-  /** uncommitted files that the user left out */
-  unticked: string[];
+  /** the user's own choices, by file */
+  ticks: Record<string, boolean>;
   busy?: "commit" | "push";
   /** why the last one failed */
   error?: string;
   /** what the last one did: the commit's short hash, or where it pushed */
   done?: { committed: string } | { pushed: PushTarget };
-  /** how many succeeded, to refresh the review after each */
-  finished?: number;
+  /** what there was to commit and push right after that; the result goes when this
+   *  changes */
+  seen?: string;
+  /** how many have ended, to refresh the review after each */
+  ended?: number;
 }
 
 /** The text a line had, and its neighbours in the new file, to find it again. */

@@ -2,7 +2,6 @@ import { useEffect, useReducer, useRef, useState, type KeyboardEvent } from "rea
 import { sessionStatusText } from "../state/activity";
 import { programName } from "../state/agentRuntime";
 import { checkStarted, reviewTargets, useStore, type ReviewTarget } from "../state/store";
-import { parseDraftKey } from "../lib/diffDrafts";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
@@ -29,7 +28,6 @@ export function SendReview({ worktreeId, count }: { worktreeId: string; count: n
   const targets = reviewTargets(useStore.getState(), worktreeId);
 
   const startCommand = useStore((s) => s.settings.agentCommands[0]);
-  const drafts = useStore((s) => Object.keys(s.diffDrafts).filter((key) => parseDraftKey(key)?.worktreeId === worktreeId).length);
   const sendReviewToAgent = useStore((s) => s.sendReviewToAgent);
   const runAgentInActive = useStore((s) => s.runAgentInActive);
 
@@ -57,7 +55,6 @@ export function SendReview({ worktreeId, count }: { worktreeId: string; count: n
 
   return (
     <>
-      {drafts > 0 && <span className="send-drafts">{drafts} draft{drafts === 1 ? "" : "s"} not included</span>}
       {count > 0 && isStarting ? (
         <Button variant={variant} disabled>Starting {none ? programName(startCommand) : agent}…</Button>
       ) : starts ? (

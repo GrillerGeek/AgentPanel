@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { NOT_PUBLISHED, useStore } from "../state/store";
-import type { Publish, PushTarget } from "../types";
+import type { Publish, PushTarget, Uncommitted } from "../types";
 import { resolveSpawnEnv } from "./spawnEnv";
 
 /** Run one commit or push of a worktree, unless one is running already. What comes of it
@@ -14,14 +14,15 @@ async function run(
   const { setPublish, refreshStatuses, settings } = useStore.getState();
   const before = useStore.getState().publish[worktreeId] ?? NOT_PUBLISHED;
   if (before.busy) return;
-  setPublish(worktreeId, { busy, error: undefined, done: undefined });
+  setPublish(worktreeId, { busy, error: undefined, done: undefined, seen: undefined });
+  const ended = (before.ended ?? 0) + 1;
   try {
     // Hooks need the PATH that they have in a terminal.
     const result = await work(await resolveSpawnEnv(settings.shell, settings.terminalEnv, settings.syncLoginPath));
-    setPublish(worktreeId, { ...result, busy: undefined, finished: (before.finished ?? 0) + 1 });
+    setPublish(worktreeId, { ...result, busy: undefined, ended });
     void refreshStatuses();
   } catch (err) {
-    setPublish(worktreeId, { busy: undefined, error: explain(String(err)) });
+    setPublish(worktreeId, { busy: undefined, error: explain(String(err)), ended });
   }
 }
 
@@ -47,4 +48,37 @@ export function pushBranch(worktreeId: string, path: string, target: PushTarget)
       ? `${target.remote} has newer commits. Ask the agent to bring them in, then push again.`
       : error),
   );
+}
+
+/** What there is to commit and push in a worktree. */
+export interface Publishable {
+  uncommitted: Uncommitted;
+  /** null when there is nowhere to push to; `noPush` then has the error */
+  target: PushTarget | null;
+  noPush: string | null;
+}
+
+export async function readPublishable(path: string): Promise<Publishable> {
+  const [uncommitted, push] = await Promise.all([
+    invoke<Uncommitted>("worktree_uncommitted", { path }),
+    invoke<PushTarget>("push_target", { path }).then(
+      (target) => ({ target, noPush: null }),
+      (err) => ({ target: null, noPush: String(err) }),
+    ),
+  ]);
+  return { uncommitted, ...push };
+}
+
+/** Forget what `now`, read after `ended` commits and pushes, makes out of date: choices for
+ *  files without changes, and the result of the last action once something is different
+ *  from right after it. */
+export function dropOutdated(worktreeId: string, now: Publishable, ended: number | undefined): void {
+  const { publish, setPublish } = useStore.getState();
+  const state = publish[worktreeId];
+  if (!state || state.busy || state.ended !== ended) return;
+  const listed = new Set(now.uncommitted.files.map((f) => f.path));
+  const ticks = Object.fromEntries(Object.entries(state.ticks).filter(([file]) => listed.has(file)));
+  const seen = JSON.stringify(now);
+  const old = state.seen !== undefined && state.seen !== seen;
+  setPublish(worktreeId, { ticks, ...(old ? { done: undefined, error: undefined, seen: undefined } : (state.done || state.error) && { seen }) });
 }

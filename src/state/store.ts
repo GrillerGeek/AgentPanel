@@ -179,7 +179,7 @@ function readViewedFiles(): Record<string, Record<string, string>> {
 }
 
 /** Nothing typed, committed or pushed yet. */
-export const NOT_PUBLISHED: Publish = { message: "", unticked: [] };
+export const NOT_PUBLISHED: Publish = { message: "", ticks: {} };
 
 let commentSeq = 0;
 const nextCommentId = () => `c${Date.now().toString(36)}${++commentSeq}`;

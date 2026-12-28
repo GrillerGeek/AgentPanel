@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { commitFiles, pushBranch } from "../lib/publish";
+import { commitFiles, dropOutdated, pushBranch, readPublishable, type Publishable } from "../lib/publish";
 import type { ViewState } from "../lib/reviewProgress";
 import { NOT_PUBLISHED, useStore } from "../state/store";
-import type { DiffBase, DiffFile, PushTarget } from "../types";
+import type { DiffBase, DiffFile, PushTarget, UncommittedFile } from "../types";
 import { Button } from "./Button";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -20,43 +19,58 @@ function whyNoPush(error: string): string {
 export function CommitBox({ worktreeId, path, files, stateOf, base }: {
   worktreeId: string;
   path: string;
-  /** the whole diff; a new list each time it is read, to look for commits to push too */
+  /** the review's diff; a new list each time it is read, and what there is to commit and
+   *  push is then read again too. That can include files that aren't in the diff. */
   files: DiffFile[];
   stateOf: (file: string) => ViewState;
   base: DiffBase;
 }) {
-  const { message, unticked, busy, error, done, finished } = useStore((s) => s.publish[worktreeId] ?? NOT_PUBLISHED);
+  const { message, ticks, busy, error, done, ended } = useStore((s) => s.publish[worktreeId] ?? NOT_PUBLISHED);
   const setPublish = useStore((s) => s.setPublish);
   const requestConfirm = useStore((s) => s.requestConfirm);
   const pr = useStore((s) => s.prs[worktreeId]);
-  const [target, setTarget] = useState<PushTarget | null>(null);
-  const [noPush, setNoPush] = useState<string | null>(null);
+  const [now, setNow] = useState<Publishable | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
-    invoke<PushTarget>("push_target", { path }).then(
-      (next) => { if (!stale) { setTarget(next); setNoPush(null); } },
-      (err) => { if (!stale) { setTarget(null); setNoPush(whyNoPush(String(err))); } },
+    readPublishable(path).then(
+      (next) => {
+        if (stale) return;
+        setNow(next);
+        setReadError(null);
+        dropOutdated(worktreeId, next, ended);
+      },
+      (err) => { if (!stale) setReadError(String(err)); },
     );
     return () => { stale = true; };
-  }, [path, files, finished]);
+  }, [worktreeId, path, files, ended]);
 
   // Where finished work goes, if that is known.
   const defaultBranch = base.label === "HEAD" ? null : base.label.replace(/^origin\//, "");
-  const uncommitted = files.filter((f) => f.uncommitted).map((f) => f.path);
-  const ticked = uncommitted.filter((file) => !unticked.includes(file));
-  const notViewed = ticked.filter((file) => stateOf(file) !== "viewed").length;
+  const uncommitted = now?.uncommitted.files ?? [];
+  const nested = now?.uncommitted.nested ?? [];
+  const target = now?.target ?? null;
+  const inDiff = new Set(files.map((f) => f.path));
+  // Not `ticks[path]` alone: a file can be called "constructor".
+  const isTicked = ({ path: file, kept }: UncommittedFile) => (Object.hasOwn(ticks, file) ? ticks[file] : !kept);
+  const ticked = uncommitted.filter(isTicked).map((f) => f.path);
+  const notViewed = ticked.filter((file) => inDiff.has(file) && stateOf(file) !== "viewed").length;
   const toPush = target !== null && target.ahead > 0;
-  // Not after another branch was checked out: the pull request is that branch's.
-  const pushed = done && "pushed" in done && (!target || target.branch === done.pushed.branch) ? done.pushed : null;
+  const pushed = done && "pushed" in done ? done.pushed : null;
   const committed = done && "committed" in done ? done.committed : null;
-  if (!uncommitted.length && !toPush && !noPush && !error && !pushed && !committed) return null;
+  if (!uncommitted.length && !nested.length && !toPush && !now?.noPush && !readError && !error && !done) return null;
+
+  const note = ({ path: file, kept }: UncommittedFile) => {
+    if (kept) return "Removed from git, but still in the folder";
+    return !inDiff.has(file) && defaultBranch ? `Back to how it was in ${base.label}` : null;
+  };
 
   const push = async (to: PushTarget) => {
     const straight = to.branch === defaultBranch ? ` It goes straight to ${to.branch}, the default branch.` : "";
     const confirmed = await requestConfirm({
       message: `Push ${to.branch} to ${to.remote}?`,
-      detail: `This pushes ${plural(to.ahead, "commit")}.${straight}`,
+      detail: `This pushes ${plural(to.ahead, "commit")}, up to ${to.commit.slice(0, 7)}.${straight}`,
       confirmLabel: "Push",
     });
     if (confirmed) void pushBranch(worktreeId, path, to);
@@ -66,19 +80,19 @@ export function CommitBox({ worktreeId, path, files, stateOf, base }: {
     <section className="commit-box" aria-label="Commit and push">
       {uncommitted.length > 0 && (
         <>
+          <h3>Commit</h3>
           <ul className="commit-files">
-            {uncommitted.map((file) => (
-              <li key={file}>
-                <label title={file}>
+            {uncommitted.map((f) => (
+              <li key={f.path}>
+                <label title={f.path}>
                   <input
                     type="checkbox"
-                    checked={!unticked.includes(file)}
+                    checked={isTicked(f)}
                     disabled={!!busy}
-                    onChange={(e) => setPublish(worktreeId, {
-                      unticked: e.target.checked ? unticked.filter((f) => f !== file) : [...unticked, file],
-                    })}
+                    onChange={(e) => setPublish(worktreeId, { ticks: { ...ticks, [f.path]: e.target.checked } })}
                   />
-                  <span>{file}</span>
+                  <span className="commit-path">{f.path}</span>
+                  {note(f) && <span className="commit-note">{note(f)}</span>}
                 </label>
               </li>
             ))}
@@ -97,6 +111,14 @@ export function CommitBox({ worktreeId, path, files, stateOf, base }: {
           )}
         </>
       )}
+      {nested.length > 0 && (
+        <p className="commit-note">
+          {nested.join(", ")} {nested.length === 1
+            ? "is a repository inside this one, so it can't be committed here."
+            : "are repositories inside this one, so they can't be committed here."}
+        </p>
+      )}
+      {readError && <p role="alert" className="commit-error">Couldn't read the uncommitted files: {readError}</p>}
       {error && <p role="alert" className="commit-error">{error}</p>}
       {(committed || pushed) && (
         <p role="status">{pushed ? `Pushed ${pushed.branch} to ${pushed.remote}.` : `Committed as ${committed}.`}</p>
@@ -106,14 +128,14 @@ export function CommitBox({ worktreeId, path, files, stateOf, base }: {
       ) : defaultBranch && pushed.branch !== defaultBranch && (
         <p>Next: open a pull request to bring this into {defaultBranch}.</p>
       ))}
-      {noPush && <p className="commit-no-push">{noPush}</p>}
+      {now?.noPush && <p className="commit-note">{whyNoPush(now.noPush)}</p>}
       <div className="commit-actions">
         {uncommitted.length > 0 && (
           <Button
             disabled={!!busy || !ticked.length || !message.trim()}
             onClick={() => void commitFiles(worktreeId, path, ticked, message)}
           >
-            {busy === "commit" ? "Committing…" : `Commit ${plural(ticked.length, "file")}`}
+            {busy === "commit" ? "Committing…" : ticked.length ? `Commit ${plural(ticked.length, "file")}` : "Commit"}
           </Button>
         )}
         {toPush && (
