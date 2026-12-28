@@ -51,6 +51,14 @@ it("gives the sidebar's search box a row of its own, above the filter buttons", 
   expect(css).toMatch(/\n\.sidebar-search \{[^}]*flex: 1 1 100%;/);
 });
 
+it("draws Review and Notes at least 280px wide, before the terminal's 360px", () => {
+  for (const panel of ["diff-panel", "notes-panel"]) {
+    expect(css).toMatch(new RegExp(`\\n\\.${panel} \\{[^}]*min-width: 280px;`));
+  }
+  // The panel, its 5px handle and the terminal's 8px of padding come out of its minimum.
+  expect(css).toMatch(/\n\.terminal-stack \{[^}]*min-width: min\(360px, 100% - 293px\);/);
+});
+
 it("keeps 12 characters of the branch in the toolbar", () => {
   expect(css).toMatch(/\n\.ctx-branch \{[^}]*flex:[^;]*, 12ch\);/);
 });

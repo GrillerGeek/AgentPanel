@@ -55,6 +55,81 @@ describe("ResizeHandle", () => {
   });
 });
 
+describe("ResizeHandle beside a panel drawn narrower than the saved width", () => {
+  const onCommit = vi.fn();
+  beforeEach(() => onCommit.mockReset());
+
+  /** The handle and a panel whose drawn width is what `drawn` returns. */
+  const renderBeside = (value: number, drawn: (saved: string) => number) => {
+    const view = render(
+      <div>
+        <ResizeHandle side="right" value={value} min={320} max={900} label="Resize Review" onCommit={onCommit} />
+        <aside />
+      </div>,
+    );
+    const sep = screen.getByRole("separator", { name: "Resize Review" });
+    const row = sep.parentElement as HTMLElement;
+    vi.spyOn(sep.nextElementSibling as HTMLElement, "getBoundingClientRect").mockImplementation(() => {
+      const width = drawn(row.style.getPropertyValue("--review-width"));
+      return { width, right: 1200 } as DOMRect;
+    });
+    // The handle measures the panel after it renders.
+    view.rerender(
+      <div>
+        <ResizeHandle side="right" value={value} min={320} max={900} label="Resize Review" onCommit={onCommit} />
+        <aside />
+      </div>,
+    );
+    sep.focus();
+    return { sep, row };
+  };
+
+  it("reports the drawn width", () => {
+    const { sep } = renderBeside(600, () => 500);
+    expect(sep).toHaveAttribute("aria-valuenow", "500");
+  });
+
+  it("shrinks from the drawn width", async () => {
+    renderBeside(600, () => 500);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(onCommit).toHaveBeenLastCalledWith(484);
+  });
+
+  it("keeps the saved width when growing can't show", async () => {
+    renderBeside(600, () => 500);
+    await userEvent.keyboard("{ArrowLeft}{End}");
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the saved width when the narrowest width can't show either", async () => {
+    renderBeside(600, () => 290);
+    await userEvent.keyboard("{ArrowRight}{Home}");
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  const drag = (sep: HTMLElement, clientX: number) => {
+    fireEvent.pointerDown(sep);
+    fireEvent(window, new MouseEvent("pointermove", { clientX }));
+    fireEvent(window, new MouseEvent("pointerup"));
+  };
+
+  /** At most 500px fit. */
+  const narrow = (saved: string) => Math.min(500, parseInt(saved || "600", 10));
+
+  it("keeps the saved width after a drag that does not change the drawn one", () => {
+    const { sep, row } = renderBeside(600, narrow);
+    drag(sep, 696);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(row.style.getPropertyValue("--review-width")).toBe("600px");
+  });
+
+  it("saves a drag that does change the drawn width", () => {
+    const { sep } = renderBeside(600, narrow);
+    drag(sep, 800);
+    expect(onCommit).toHaveBeenLastCalledWith(400);
+  });
+});
+
 describe("panel width in the app", () => {
   beforeEach(async () => {
     localStorage.clear();

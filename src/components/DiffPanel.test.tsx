@@ -250,6 +250,23 @@ describe("the comparison", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each([
+    ["with a comparison", { label: "main", commits: 1 }],
+    ["without a comparison", null],
+  ])("has a button for wrapping long lines %s", async (_, base) => {
+    answerWith([file("a.ts", true)], base);
+    activateWorktree();
+    useStore.getState().updateSettings({ wrapDiff: true });
+    render(<DiffPanel />);
+    await screen.findByText("a.ts");
+    const toggle = screen.getByRole("button", { name: "Wrap long lines" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(useStore.getState().settings.wrapDiff).toBe(false);
+    useStore.getState().updateSettings({ wrapDiff: true });
+  });
+
   it("groups uncommitted files before committed ones", async () => {
     answerWith([file("a.ts", false), file("b.ts", true), file("c.ts", false)], { label: "main", commits: 1 });
     activateWorktree();

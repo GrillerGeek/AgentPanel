@@ -71,6 +71,8 @@ export function DiffPanel() {
   const unsentCount = comments.filter(isUnsent).length;
   const clearDiffComments = useStore((s) => s.clearDiffComments);
   const requestConfirm = useStore((s) => s.requestConfirm);
+  const wrap = useStore((s) => s.settings.wrapDiff);
+  const updateSettings = useStore((s) => s.updateSettings);
   /** null until the list has been read */
   const [files, setFiles] = useState<DiffFile[] | null>(null);
   const [base, setBase] = useState<DiffBase | null>(null);
@@ -241,7 +243,17 @@ export function DiffPanel() {
         </div>
       </header>
 
-      {base && <p className="diff-base">{comparison(base)}</p>}
+      <div className="diff-base-row">
+        {base && <p className="diff-base">{comparison(base)}</p>}
+        <Button
+          variant="quiet"
+          className="diff-wrap-toggle"
+          aria-pressed={wrap}
+          onClick={() => updateSettings({ wrapDiff: !wrap })}
+        >
+          Wrap long lines
+        </Button>
+      </div>
       {error && !!files?.length && (
         <p role="alert">Couldn't refresh the changed files, so this list may be out of date: {error}</p>
       )}

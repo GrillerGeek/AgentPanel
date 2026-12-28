@@ -1476,8 +1476,9 @@ kbd {
 /* ---- Terminal stack (all panes mounted; only active visible) ---- */
 .terminal-stack {
   flex: 1 1 0;
-  /* Review and Notes give up width first. */
-  min-width: min(360px, 100%);
+  /* Review and Notes give up width first, down to their 280px. The other 13px are
+     the 5px handle and the padding here, which min-width leaves out. */
+  min-width: min(360px, 100% - 293px);
   min-height: 0;
   position: relative;
   padding: 4px;
@@ -1492,7 +1493,7 @@ kbd {
 
 .notes-panel {
   flex: 0 1 var(--review-width, 460px);
-  min-width: 0;
+  min-width: 280px;
   display: flex;
   flex-direction: column;
 }
@@ -1694,7 +1695,7 @@ kbd {
   display: flex;
   flex-direction: column;
   flex: 0 1 var(--review-width, 460px);
-  min-width: 0;
+  min-width: 280px;
   overflow: auto;
   background: var(--bg);
   font-size: var(--t-sm);
@@ -1789,7 +1790,21 @@ kbd {
   flex: 0 0 auto;
   font-size: var(--t-xs);
 }
+.diff-base-row {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+.diff-wrap-toggle {
+  margin-left: auto;
+}
+.diff-wrap-toggle.btn[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--selection-fg);
+}
 .diff-base {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   padding: 8px 14px;
   color: var(--fg-muted);
