@@ -31,12 +31,14 @@ export function readDiffFiles({ path, remoteRepoId }: ReviewSource): Promise<Dif
 }
 
 /** Null when there is nothing to say: for a remote worktree, a plain folder, or
- *  when git can't tell. Never fails. */
+ *  when git can't tell, which is logged. Never fails. */
 export async function readDiffBase({ path, remoteRepoId }: ReviewSource): Promise<DiffBase | null> {
   if (remoteRepoId) return null;
   try {
     return await invoke<DiffBase>("worktree_diff_base", { path });
-  } catch {
+  } catch (err) {
+    // What the backend says about a plain folder. Git's own errors start with "fatal:".
+    if (!String(err).startsWith("not a git repository: ")) console.error("worktree_diff_base failed", err);
     return null;
   }
 }

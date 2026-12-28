@@ -42,17 +42,15 @@ impl<W> WatcherState<W> {
     }
 }
 
+/// Folders of derived files, which change a lot and aren't reviewed.
+const IGNORED: [&str; 5] = ["node_modules", "target", "dist", ".next", "build"];
+
 /// Ignore derived/noisy directories. Critically, ignoring `.git` breaks a
 /// feedback loop: `git status` (run on every refresh) writes `.git/index`,
 /// which would otherwise fire an event -> refresh -> write -> event -> ...
 /// The exceptions are in `is_ref_path`.
 fn is_ignored(path: &Path) -> bool {
-    path.components().any(|c| {
-        matches!(
-            c.as_os_str().to_str(),
-            Some(".git" | "node_modules" | "target" | "dist" | ".next" | "build")
-        )
-    })
+    path.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name == ".git" || IGNORED.contains(&name)))
 }
 
 /// Whether `path`, relative to a git directory, says where a branch or a
@@ -67,10 +65,12 @@ fn is_ref_path(path: &Path) -> bool {
     }
 }
 
-/// `is_ref_path` for a full path, inside a directory named `.git`.
+/// `is_ref_path` for a full path, inside a directory named `.git`. One in an
+/// ignored folder belongs to a dependency or a build, not to a worktree.
 fn is_ref_change(path: &Path) -> bool {
     let mut parts = path.components();
-    parts.any(|c| c.as_os_str() == ".git") && is_ref_path(parts.as_path())
+    let found = parts.find_map(|c| c.as_os_str().to_str().filter(|name| *name == ".git" || IGNORED.contains(name)));
+    found == Some(".git") && is_ref_path(parts.as_path())
 }
 
 #[derive(Debug, PartialEq)]
@@ -154,21 +154,24 @@ fn watch(paths: &[String], on_change: impl Fn() + Send + 'static) -> notify::Res
 /// (Re)configure the set of watched worktree paths. Recreates the watcher so the
 /// watched set always matches the current worktrees.
 ///
-/// Not async, so that calls take their number in the order they were made. The
-/// work itself starts git, so it runs off the main thread.
+/// Async commands needn't start in the order they were called, so the frontend
+/// calls this again only when the last call has ended. After the page reloads, a
+/// call from before can still be running; `WatcherState` handles that. The work
+/// starts git, so it runs off the main thread.
 #[tauri::command]
-pub fn set_watched_paths(app: AppHandle, paths: Vec<String>) {
+pub async fn set_watched_paths(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
     let request = app.state::<WatcherState>().begin();
     tauri::async_runtime::spawn_blocking(move || {
         let handle = app.clone();
         let watcher = watch(&paths, move || {
             let _ = handle.emit("worktrees-changed", ());
-        });
-        match watcher {
-            Ok(watcher) => app.state::<WatcherState>().finish(request, watcher),
-            Err(e) => eprintln!("cannot watch the worktrees: {e}"),
-        }
-    });
+        })
+        .map_err(|e| format!("cannot watch the worktrees: {e}"))?;
+        app.state::<WatcherState>().finish(request, watcher);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -189,6 +192,10 @@ mod tests {
             assert!(!is_ref_change(&Path::new("/r/.git").join(other)), "{other}");
         }
         assert!(!is_ref_change(Path::new("/r/refs/heads/a")));
+        for ignored in ["node_modules", "target", "dist", ".next", "build"] {
+            let path = Path::new("/r").join(ignored).join("pkg/.git/HEAD");
+            assert!(!is_ref_change(&path), "{ignored}");
+        }
     }
 
     #[cfg(windows)]

@@ -1505,7 +1505,21 @@ useStore.subscribe((s) => {
   }, 300);
 });
 
-// Keep the Rust file watcher's path set in sync with the git worktrees.
+// Keep the Rust file watcher's path set in sync with the git worktrees. One call at
+// a time, then only the newest paths: calls at once could take effect in any order.
+let pathsToWatch: string[] | null = null;
+let settingWatcher = false;
+async function watchPaths(paths: string[]) {
+  pathsToWatch = paths;
+  if (settingWatcher) return;
+  settingWatcher = true;
+  while (pathsToWatch) {
+    const next: string[] = pathsToWatch;
+    pathsToWatch = null;
+    await invoke("set_watched_paths", { paths: next }).catch((err) => console.error("set_watched_paths failed", err));
+  }
+  settingWatcher = false;
+}
 let lastWatchedSnapshot = "";
 useStore.subscribe((s) => {
   const gitRepoIds = new Set(s.repositories.filter((r) => r.isGit).map((r) => r.id));
@@ -1516,7 +1530,7 @@ useStore.subscribe((s) => {
   const snapshot = paths.slice().sort().join("|");
   if (snapshot !== lastWatchedSnapshot) {
     lastWatchedSnapshot = snapshot;
-    void invoke("set_watched_paths", { paths }).catch((err) => console.error("set_watched_paths failed", err));
+    void watchPaths(paths);
   }
 });
 

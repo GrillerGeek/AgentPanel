@@ -48,10 +48,13 @@ impl From<GitError> for String {
 /// and all) — everything from `--numstat` to `ls-files --others` goes through
 /// here, and the reported path is exactly what the UI shows and what a later
 /// `diff_file_patch` call is asked to look up. `LC_ALL=C` keeps messages in
-/// English, since `is_work_tree` reads one.
+/// English, since `is_work_tree` reads one. `GIT_OPTIONAL_LOCKS=0` and,
+/// for `git diff`, `diff.autoRefreshIndex=false` stop git from saving file times in
+/// the index, whose lock could make a git command that an agent runs at that moment
+/// fail.
 fn run_git(repo: &str, args: &[&str]) -> Result<String, GitError> {
     let mut cmd = Command::new("git");
-    cmd.args(["-c", "core.quotepath=false", "-C", repo]).args(args).env("LC_ALL", "C");
+    cmd.args(["-c", "core.quotepath=false", "-c", "diff.autoRefreshIndex=false", "-C", repo]).args(args).env("LC_ALL", "C").env("GIT_OPTIONAL_LOCKS", "0");
     configure_no_window(&mut cmd);
     let out = cmd.output().map_err(|e| GitError { code: None, message: format!("cannot run git: {e}") })?;
     if !out.status.success() {
@@ -213,8 +216,9 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     // Two passes over the same diff: --numstat carries the counts,
     // --name-status carries the add/modify/delete letter. Joined on path. All
     // lists are read with -z, as git quotes some names otherwise.
-    let (name_status, numstat, status) = if has_commits(worktree_path)? {
-        let base = detect_base_rev(worktree_path);
+    let has_commits = has_commits(worktree_path)?;
+    let base = detect_base_rev(worktree_path);
+    let (name_status, numstat, status) = if has_commits {
         let diff = |format| run_git(worktree_path, &["diff", "--no-renames", "-z", format, &base, "--"]);
         // Untracked files are listed below.
         let status = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"];
@@ -247,10 +251,21 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
         });
     }
 
+    // Without a refresh of the index, git also counts a binary file whose time
+    // changed but whose content didn't.
+    let unsure = |f: &DiffFile| f.binary && f.status == "modified" && !f.uncommitted;
+    if out.iter().any(unsure) {
+        let committed = run_git(worktree_path, &["diff", "--no-renames", "--name-only", "-z", &base, "HEAD", "--"])?;
+        let committed: HashSet<&str> = committed.split('\0').collect();
+        out.retain(|f| !unsure(f) || committed.contains(f.path.as_str()));
+    }
+
     // Untracked files: an agent's brand-new file is exactly what you most want
     // to read, and `git diff` will not show it (spec D3).
     let untracked = run_git(worktree_path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
-    for path in untracked.split('\0').filter(|l| !l.is_empty()) {
+    // One that was removed from git but not from the disk is already listed as deleted.
+    let listed: HashSet<String> = out.iter().map(|f| f.path.clone()).collect();
+    for path in untracked.split('\0').filter(|l| !l.is_empty() && !listed.contains(*l)) {
         let full = Path::new(worktree_path).join(path);
         let binary = sniff_binary(&full);
         let len = fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
@@ -292,14 +307,15 @@ pub fn diff_file_patch(worktree_path: &str, file: &str) -> Result<String, String
         Err(e) => return Err(e.message),
     };
     let full = Path::new(worktree_path).join(file);
-    // A file whose deletion is staged or committed is no longer tracked, and only
-    // git still has its text.
-    if tracked || full.symlink_metadata().is_err() {
-        if !has_commits(worktree_path)? {
-            return Ok(String::new());
-        }
+    // A file that was removed from git is no longer tracked, but can be in the base.
+    let patch = if has_commits(worktree_path)? {
         let base = detect_base_rev(worktree_path);
-        return Ok(run_git(worktree_path, &["diff", "--no-renames", &base, "--", file])?);
+        run_git(worktree_path, &["diff", "--no-renames", &base, "--", file])?
+    } else {
+        String::new()
+    };
+    if tracked || !patch.is_empty() || full.symlink_metadata().is_err() {
+        return Ok(patch);
     }
     // git lists a repository inside this one as a single untracked folder.
     if full.is_dir() {
@@ -697,6 +713,60 @@ mod tests {
         assert_eq!(diff_files(&repo.to_string_lossy()).unwrap()[0].status, "deleted");
         let patch = diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
         assert!(patch.contains("-hi"), "{patch}");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_file_removed_from_git_but_kept_on_disk_is_listed_once() {
+        let base_dir = scratch("rmcached");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        run_raw(&repo, &["rm", "--cached", "README.md"]);
+        let listed = || -> Vec<(String, String, bool)> {
+            diff_files(&repo.to_string_lossy()).unwrap().into_iter().map(|f| (f.path, f.status, f.uncommitted)).collect()
+        };
+        assert_eq!(listed(), [("README.md".to_string(), "deleted".to_string(), true)]);
+        // The patch agrees with the row.
+        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
+        assert!(patch.contains("-hi") && !patch.contains("+hi"), "{patch}");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_binary_file_with_only_a_new_time_is_not_listed() {
+        let base_dir = scratch("touchedbinary");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        for name in ["same.bin", "work.bin", "edit.bin"] {
+            commit_file(&repo, name, "a\0b");
+        }
+        run_raw(&repo, &["checkout", "-b", "feature"]);
+        commit_file(&repo, "work.bin", "a\0c");
+        fs::write(repo.join("edit.bin"), "a\0d").unwrap();
+        for name in ["same.bin", "work.bin"] {
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+            fs::File::options().write(true).open(repo.join(name)).unwrap().set_modified(old).unwrap();
+        }
+        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        let listed: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.uncommitted)).collect();
+        assert_eq!(listed, [("edit.bin", true), ("work.bin", false)]);
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn reading_a_diff_does_not_write_the_index() {
+        let base_dir = scratch("nolock");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        // Same text, other times: git would like to save them in the index.
+        fs::write(repo.join("README.md"), "hi\n").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+        fs::File::options().write(true).open(repo.join("README.md")).unwrap().set_modified(old).unwrap();
+        let index = || fs::read(repo.join(".git").join("index")).unwrap();
+        let before = index();
+        diff_files(&repo.to_string_lossy()).unwrap();
+        diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
+        assert!(index() == before, "a lock on the index can make an agent's git command fail");
         let _ = fs::remove_dir_all(&base_dir);
     }
 

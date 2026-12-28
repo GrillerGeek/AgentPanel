@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import type { DiffComment } from "../types";
 import { parseUnifiedDiff } from "./diffParse";
 import { placeComments } from "./placeComments";
-import { locateComments } from "./reviewDiff";
+import { locateComments, readDiffBase } from "./reviewDiff";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./placeComments", async (original) => {
@@ -25,5 +26,18 @@ describe("locateComments", () => {
     expect(located.map((c) => [c.id, c.line])).toEqual([["1", 7], ["2", 8], ["3", 1], ["4", 1], ["5", 1]]);
     expect([...outdated].sort()).toEqual(["3", "5"]);
     expect(placeComments).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("readDiffBase", () => {
+  it.each([
+    ["logs what git says", "fatal: bad revision", 1],
+    ["is quiet about a plain folder", "not a git repository: /folder", 0],
+  ])("%s, and never fails", async (_, error, logged) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(invoke).mockRejectedValueOnce(error);
+    expect(await readDiffBase({ path: "/folder" })).toBeNull();
+    expect(log).toHaveBeenCalledTimes(logged);
+    log.mockRestore();
   });
 });
