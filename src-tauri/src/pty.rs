@@ -368,7 +368,7 @@ mod tests {
             child,
         };
         let becomes = |session: &PtySession, busy: bool| {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while foreground_busy(session) != Some(busy) {
                 assert!(Instant::now() < deadline, "never became {busy}");
                 thread::sleep(Duration::from_millis(20));
@@ -376,9 +376,18 @@ mod tests {
         };
 
         becomes(&session, false);
-        session.writer.write_all(b"sleep 60\n").unwrap();
-        becomes(&session, true);
-        session.writer.write_all(b"\x03").unwrap();
+        // The shell drops what is typed while it is still starting, so type it again
+        // until it runs. Each one ends by itself.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut typed: Option<Instant> = None;
+        while foreground_busy(&session) != Some(true) {
+            assert!(Instant::now() < deadline, "sleep never ran");
+            if typed.map_or(true, |at| at.elapsed() > Duration::from_secs(1)) {
+                session.writer.write_all(b"sleep 0.5\n").unwrap();
+                typed = Some(Instant::now());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
         becomes(&session, false);
         kill_process_tree(session.pid.unwrap());
         let _ = session.child.wait();

@@ -696,6 +696,25 @@ describe("viewed files", () => {
     expect(asked()).toEqual(["a.ts"]);
   });
 
+  it("takes no built-in name for a viewed file", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd) =>
+      (cmd === "worktree_diff" ? [file("a.ts"), file("constructor")] : patch("x")) as never);
+    useStore.setState({ viewedFiles: { "/wt1": {} } });
+    await renderPanel();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(asked()).toEqual([]);
+    expect(screen.queryByText("Changed")).toBeNull();
+    await user.click(box("constructor"));
+    expect(screen.getByText("1 of 2 viewed")).toBeInTheDocument();
+  });
+
+  it("colours the whole row of the open file, with its checkbox", async () => {
+    await renderPanel();
+    await user.click(screen.getByText("a.ts"));
+    expect(box("a.ts").closest(".selected")).toContainElement(screen.getByText("a.ts"));
+    expect(box("b.ts").closest(".selected")).toBeNull();
+  });
+
   it("does not mark a file because it was opened", async () => {
     await renderPanel();
     await user.click(screen.getByText("a.ts"));
@@ -769,9 +788,27 @@ describe("viewed files", () => {
       expect(pending.map((p) => p.file)).toEqual(["a.ts"]);
       await answer(0, "a"); await answer(1, "b"); await answer(2, "changed");
       expect(box("c.ts")).not.toBeChecked();
-      // One more round for all the refreshes that came meanwhile.
-      await answer(3, "a"); await answer(4, "b"); await answer(5, "c");
-      expect(pending.map((p) => p.file)).toEqual(["a.ts", "b.ts", "c.ts", "a.ts", "b.ts", "c.ts"]);
+      // Only a.ts was asked for before the last refresh.
+      await answer(3, "a");
+      expect(pending.map((p) => p.file)).toEqual(["a.ts", "b.ts", "c.ts", "a.ts"]);
+      expect(screen.getByText("2 of 3 viewed")).toBeInTheDocument();
+    });
+
+    it("checks only the file that you tick, and forgets no other that waits", async () => {
+      await user.click(box("b.ts"));
+      await user.click(screen.getByText("b.ts"));
+      await answer(0, "b"); // for the diff on screen
+      await user.click(box("b.ts"));
+      expect(pending.map((p) => p.file)).toEqual(["b.ts", "b.ts"]);
+      await answer(1, "b");
+      expect(pending).toHaveLength(2);
+      expect(screen.getByText("3 of 3 viewed")).toBeInTheDocument();
+
+      await refreshAndSettle(); // asks for the open diff and for a.ts
+      await user.click(box("b.ts"));
+      await user.click(box("b.ts"));
+      for (let i = 2; i < pending.length; i++) await answer(i, pending[i].file[0]);
+      expect(pending.slice(2).map((p) => p.file).sort()).toEqual(["a.ts", "b.ts", "b.ts", "c.ts"]);
       expect(screen.getByText("3 of 3 viewed")).toBeInTheDocument();
     });
 

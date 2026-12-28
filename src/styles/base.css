@@ -41,24 +41,24 @@ samp {
     outline-color: Highlight;
   }
 
-  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file.selected, .filter-chip.active, .gear.active) {
+  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file-row.selected, .filter-chip.active, .gear.active) {
     forced-color-adjust: none;
     background: Highlight !important;
     color: HighlightText !important;
   }
 
-  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file.selected, .filter-chip.active, .gear.active) * {
+  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file-row.selected, .filter-chip.active, .gear.active) * {
     color: HighlightText !important;
   }
 
   /* Badges carry their own fill. */
-  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file.selected) :is(.badge, .pr) {
+  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file-row.selected) :is(.badge, .pr) {
     background: Highlight !important;
   }
 
   /* A Highlight ring would vanish on a Highlight row. */
-  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file.selected, .filter-chip.active, .gear.active):focus-visible,
-  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file.selected) :focus-visible {
+  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file-row.selected, .filter-chip.active, .gear.active):focus-visible,
+  :is(.palette-item.active, .session-row.active, .worktree-row.selected, .tab.active, .diff-file-row.selected) :focus-visible {
     outline-color: HighlightText;
   }
 }

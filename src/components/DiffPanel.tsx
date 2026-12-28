@@ -162,9 +162,9 @@ export function DiffPanel() {
     const state = viewed.stateOf(f.path);
     return (
       <li key={f.path}>
-        <div className="diff-file-row">
+        <div className={`diff-file-row${f.path === selectedDiffFile ? " selected" : ""}`}>
           <button
-            className={`diff-file${f.path === selectedDiffFile ? " selected" : ""}`}
+            className="diff-file"
             onClick={() => setSelectedDiffFile(f.path === selectedDiffFile ? null : f.path)}
             title={f.path}
           >

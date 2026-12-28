@@ -62,6 +62,12 @@ describe("DiffView", () => {
     );
   });
 
+  it("says when a file is too large to show", async () => {
+    vi.mocked(invoke).mockResolvedValue("diff --git a/src/a.ts b/src/a.ts\nnew file mode 100644\nindex 00..11\nToo large to show\n");
+    renderDiffView();
+    expect(await screen.findByText("This file is too large to show.")).toBeInTheDocument();
+  });
+
   it("re-fetches the patch when the refresh nonce changes", async () => {
     const { rerender } = renderDiffView({ refreshNonce: 0 });
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));

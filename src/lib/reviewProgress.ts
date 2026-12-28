@@ -1,7 +1,14 @@
 import type { DiffComment } from "../types";
 
 /** Git's header lines that say where a change is, not what it is. */
-const HEADER = /^(diff --git |index |--- |\+\+\+ |new file mode )/;
+const HEADER = /^(diff --git |index |--- |\+\+\+ |new file mode 100644)/;
+
+/** The backend's line in place of the text of a large new file (`large_file_patch`). */
+export const TOO_LARGE = "Too large to show";
+
+/** `record[key]`, but not what every object inherits: a file can be called "constructor". */
+export const own = (record: Record<string, string> | undefined, key: string): string | undefined =>
+  (record && Object.hasOwn(record, key) ? record[key] : undefined);
 
 /**
  * A short text that is the same for two patches of a file if they change the same
@@ -18,8 +25,9 @@ export function patchHash(patch: string): string {
       inHunk = true;
       kept.push("@@");
     } else if (inHunk || !HEADER.test(line)) {
-      // For a binary file, the id of its new content is all there is to compare.
-      if (line) kept.push(!inHunk && line.startsWith("Binary files ") ? `binary ${newId}` : line.replace(/\r+$/, ""));
+      // Without its text, the id of a file's new content is all there is to compare.
+      const noText = !inHunk && (line.startsWith("Binary files ") || line === TOO_LARGE);
+      if (line) kept.push(noText ? `content ${newId}` : line.replace(/\r+$/, ""));
     } else if (line.startsWith("index ")) {
       newId = /\.\.([0-9a-f]+)/.exec(line)?.[1] ?? "";
     }

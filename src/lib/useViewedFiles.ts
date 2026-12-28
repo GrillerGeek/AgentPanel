@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import type { DiffFile } from "../types";
 import { readFilePatch } from "./reviewDiff";
-import { patchHash, viewState, type ViewState } from "./reviewProgress";
+import { own, patchHash, viewState, type ViewState } from "./reviewProgress";
 
 const NONE: Record<string, string> = {};
 
 interface Checker {
-  /** look whether the viewed files among these have changed */
-  check: (files: DiffFile[]) => void;
+  /** look whether the viewed files among these, the whole list, have changed */
+  checkAll: (files: DiffFile[]) => void;
+  /** look whether this file has changed, if it is viewed */
+  checkOne: (file: string) => void;
   /** note what a file's hash is now; null when that isn't known */
   note: (file: string, hash: string | null) => void;
 }
@@ -17,8 +19,8 @@ interface Checker {
  * Which files of a worktree's diff were viewed, and which have changed since.
  *
  * Only the patches of files marked as viewed are read, one at a time. `files` is a
- * new list after each refresh, which can be often while an agent works, so a refresh
- * during a check doesn't stop it: one more check follows, of the newest list.
+ * new list after each refresh, which can be often while an agent works. A file that
+ * still waits for its turn then keeps its place, so all of them get one.
  */
 export function useViewedFiles(
   worktreeId: string | null,
@@ -37,8 +39,8 @@ export function useViewedFiles(
     if (!worktreeId || !path) return;
     let stopped = false;
     let running = false;
-    let waiting: DiffFile[] | null = null;
-    const savedHash = (file: string) => useStore.getState().viewedFiles[worktreeId]?.[file];
+    const waiting = new Set<string>();
+    const savedHash = (file: string) => own(useStore.getState().viewedFiles[worktreeId], file);
     const note = (file: string, hash: string | null) => {
       if (stopped) return;
       setCurrent(({ hashes }) => {
@@ -46,25 +48,31 @@ export function useViewedFiles(
         return { worktreeId, hashes: hash === null ? rest : { ...rest, [file]: hash } };
       });
     };
-    const check = async (list: DiffFile[]) => {
-      waiting = list;
+    const run = async () => {
       if (running) return;
       running = true;
-      while (waiting && !stopped) {
-        const next: DiffFile[] = waiting;
-        waiting = null;
-        for (const { path: file } of next) {
-          const before = savedHash(file);
-          if (before === undefined) continue;
-          const hash = await readFilePatch({ path, remoteRepoId }, file).then(patchHash, () => null);
-          if (stopped) return;
-          // Marked meanwhile, so this answer may be older than what was marked.
-          if (savedHash(file) === before) note(file, hash);
-        }
+      for (const file of waiting) { // also gives what is added meanwhile
+        waiting.delete(file);
+        const before = savedHash(file);
+        if (before === undefined) continue;
+        const hash = await readFilePatch({ path, remoteRepoId }, file).then(patchHash, () => null);
+        if (stopped) return;
+        // Marked meanwhile, so this answer may be older than what was marked.
+        if (savedHash(file) === before) note(file, hash);
       }
       running = false;
     };
-    checkerRef.current = { check: (list) => void check(list), note };
+    const checkAll = (files: DiffFile[]) => {
+      const listed = new Set(files.map((f) => f.path));
+      for (const file of waiting) if (!listed.has(file)) waiting.delete(file);
+      for (const file of listed) waiting.add(file);
+      void run();
+    };
+    const checkOne = (file: string) => {
+      waiting.add(file);
+      void run();
+    };
+    checkerRef.current = { checkAll, checkOne, note };
     return () => {
       stopped = true;
       checkerRef.current = null;
@@ -72,12 +80,15 @@ export function useViewedFiles(
   }, [worktreeId, path, remoteRepoId]);
 
   useEffect(() => {
-    if (files) checkerRef.current?.check(files);
+    if (files) checkerRef.current?.checkAll(files);
   }, [files]);
 
   const hashes = current.worktreeId === worktreeId ? current.hashes : NONE;
   /** A file that was viewed counts as new until it is known whether it changed. */
-  const stateOf = (file: string): ViewState => (file in hashes ? viewState(saved[file], hashes[file]) : "new");
+  const stateOf = (file: string): ViewState => {
+    const hash = own(hashes, file);
+    return hash === undefined ? "new" : viewState(own(saved, file), hash);
+  };
 
   /** `shown` is the patch on screen, so that nothing unseen is marked. Without it, the
    *  file as it is now is marked. */
@@ -88,7 +99,8 @@ export function useViewedFiles(
       const hash = patchHash(shown ?? await readFilePatch({ path, remoteRepoId }, file));
       setViewed(worktreeId, file, hash);
       checker?.note(file, hash);
-      if (files) checker?.check(files);
+      // What was on screen may be out of date already.
+      if (shown !== null) checker?.checkOne(file);
     } catch (err) {
       useStore.getState().pushToast(`Couldn't mark ${file} as viewed: ${err}`);
     }

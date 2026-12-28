@@ -70,6 +70,13 @@ it("takes every font from a token", () => {
   expect(families.filter((v) => !/^var\(--(ui|mono)\)$/.test(v))).toEqual([]);
 });
 
+it("colours the whole file row, in colours that all text is checked against", () => {
+  // chromeTokens.test.ts checks these against every text colour.
+  expect(css).toMatch(/\n\.diff-file-row:hover \{\s*background: var\(--bg-hover\);\s*\}/);
+  expect(css).toMatch(/\n\.diff-file-row\.selected \{\s*background: var\(--selection\);\s*\}/);
+  expect(css).not.toMatch(/\n\.diff-file(:hover|\.selected)/);
+});
+
 it("defines the tokens", () => {
   for (const name of ["--ui", "--mono", "--shadow-pop"]) expect(tokens).toMatch(new RegExp(`${name}:\\s*\\S`));
   const sizes = { "t-xs": 11, "t-sm": 12, "t-md": 13, "t-lg": 15, "r-sm": 4, "r-md": 6, "r-lg": 10, ctl: 28, "ctl-row": 24 };
@@ -81,7 +88,7 @@ it("has one focus ring, respects reduced motion and supports high contrast", () 
   expect(base).toMatch(/prefers-reduced-motion:\s*reduce[^@]*animation:\s*none/);
   const forced = base.split("forced-colors: active")[1] ?? "";
   expect(forced).toMatch(/:focus-visible\s*\{[^}]*Highlight/);
-  for (const row of [".palette-item.active", ".session-row.active", ".worktree-row.selected", ".tab.active", ".diff-file.selected", ".filter-chip.active", ".gear.active"]) {
+  for (const row of [".palette-item.active", ".session-row.active", ".worktree-row.selected", ".tab.active", ".diff-file-row.selected", ".filter-chip.active", ".gear.active"]) {
     expect(forced).toContain(row);
   }
 });

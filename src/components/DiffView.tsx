@@ -5,6 +5,7 @@ import { hunkTitle, parseUnifiedDiff } from "../lib/diffParse";
 import { draftKey, newCommentDrafts, placeDrafts } from "../lib/diffDrafts";
 import { anchorAt, newSideLines, placeComments } from "../lib/placeComments";
 import { readFilePatch } from "../lib/reviewDiff";
+import { TOO_LARGE } from "../lib/reviewProgress";
 import type { DiffComment } from "../types";
 import { Button } from "./Button";
 import { OldPlace } from "./DetachedComments";
@@ -62,7 +63,10 @@ export function DiffView({
   const error = failure?.source === source ? failure.message : null;
   const patch = current?.patch ?? "";
   const hunks = useMemo(() => parseUnifiedDiff(patch), [patch]);
-  const binary = patch.split("\n").some((line) => line.startsWith("Binary files "));
+  const [binary, tooLarge] = useMemo(() => {
+    const lines = patch.split("\n");
+    return [lines.some((line) => line.startsWith("Binary files ")), lines.includes(TOO_LARGE)];
+  }, [patch]);
   // The draft key of the one open editor. A key names a line, the whole file or
   // a saved comment being edited, so no two editors can both read as open.
   const [openEditor, setOpenEditor] = useState<string | null>(null);
@@ -193,7 +197,7 @@ export function DiffView({
           ...titled("Other drafts", unplaced.filter((i) => !i.outdated)),
         ]),
         !unread && hunks.length === 0 && (
-          <p key="empty" className="diff-empty">{binary ? "Binary file — no text diff." : "Nothing to show for this file."}</p>
+          <p key="empty" className="diff-empty">{binary ? "Binary file — no text diff." : tooLarge ? "This file is too large to show." : "Nothing to show for this file."}</p>
         ),
         // Lines are keyed by number, so that they stay when a refresh changes the
         // hunks around them. The other rows are keyed by version, so React never

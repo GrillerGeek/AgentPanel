@@ -9,9 +9,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Read;
-use std::path::Path;
-use std::process::{Command, Output};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::model::{DiffBase, DiffFile};
 
@@ -40,7 +41,7 @@ impl From<GitError> for String {
     }
 }
 
-/// Run `git -C <repo> <args...>` to completion, whatever its exit code.
+/// `git -C <repo> <args...>`, ready to run.
 ///
 /// `-c core.quotepath=false` disables git's default of quoting non-ASCII
 /// filenames in output (e.g. `café.ts` -> `"caf\303\251.ts"`, literal quotes
@@ -53,14 +54,23 @@ impl From<GitError> for String {
 /// `GIT_OPTIONAL_LOCKS=0` and, for `git diff`, `diff.autoRefreshIndex=false` stop
 /// git from saving file times in the index, whose lock could make a git command that
 /// an agent runs at that moment fail.
-fn git_output(repo: &str, args: &[&str]) -> Result<Output, GitError> {
+fn git_command(repo: &str, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["--literal-pathspecs", "-c", "core.quotepath=false", "-c", "diff.autoRefreshIndex=false", "-C", repo])
         .args(args)
         .env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0");
     configure_no_window(&mut cmd);
-    cmd.output().map_err(|e| GitError { code: None, message: format!("cannot run git: {e}") })
+    cmd
+}
+
+fn cannot_run(e: std::io::Error) -> GitError {
+    GitError { code: None, message: format!("cannot run git: {e}") }
+}
+
+/// Run git to completion, whatever its exit code.
+fn git_output(repo: &str, args: &[&str]) -> Result<Output, GitError> {
+    git_command(repo, args).output().map_err(cannot_run)
 }
 
 /// stdout exactly as git wrote it, since a patch can end in a blank line that
@@ -75,10 +85,14 @@ fn git_error(out: &Output, args: &[&str]) -> GitError {
     GitError { code: out.status.code(), message }
 }
 
+/// The stdout of a command that must have succeeded.
+fn checked(out: Output, args: &[&str]) -> Result<String, GitError> {
+    if out.status.success() { Ok(stdout_of(&out)) } else { Err(git_error(&out, args)) }
+}
+
 /// `git_output` for a command that must succeed, returning its stdout.
 fn run_git(repo: &str, args: &[&str]) -> Result<String, GitError> {
-    let out = git_output(repo, args)?;
-    if out.status.success() { Ok(stdout_of(&out)) } else { Err(git_error(&out, args)) }
+    checked(git_output(repo, args)?, args)
 }
 
 /// `run_git` for questions where "git said no" is an answer: trimmed stdout, or
@@ -168,14 +182,18 @@ fn looks_binary(bytes: &[u8]) -> bool {
 /// Bounded because `diff_files` runs on every file-watcher event (spec R7),
 /// i.e. potentially once per file an agent touches — an uncapped `fs::read`
 /// here would turn one un-ignored build directory into hundreds of MB of disk
-/// I/O per event. `diff_file_patch` (one read per user click, not per event)
-/// still reads untracked files whole; see its doc comment.
+/// I/O per event. `diff_file_patch` has git read a whole file, but only for the
+/// open file and those marked as viewed.
 const BINARY_SNIFF_CAP: u64 = 8 * 1024;
 
 /// Above this size, `diff_files` skips the line count for an untracked file
 /// rather than reading it whole, reporting `added: 0` instead. Same
 /// per-watcher-event reasoning as `BINARY_SNIFF_CAP`.
 const LINE_COUNT_CAP: u64 = 1024 * 1024;
+
+/// Above this size, the patch of a new text file says only that it is too large.
+/// All of its lines would be in it, and the panel shows every one.
+const NEW_FILE_PATCH_CAP: u64 = 1024 * 1024;
 
 /// Whether `path` looks binary, reading at most `BINARY_SNIFF_CAP` bytes.
 /// Any I/O failure (permissions, a file that vanished mid-scan) reads as
@@ -213,6 +231,87 @@ fn status_word(code: &str) -> &'static str {
     }
 }
 
+/// A temporary index with only some of the base's files. `git diff` with it compares
+/// their version in the base with the disk, whatever the worktree's own index says.
+struct BaseIndex {
+    dir: PathBuf,
+}
+
+impl Drop for BaseIndex {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl BaseIndex {
+    /// `None` if none of `files` is in the base.
+    fn new(worktree_path: &str, base: &str, files: &HashSet<&str>) -> Result<Option<Self>, String> {
+        let tree = run_git(worktree_path, &["ls-tree", "-r", "-z", "--full-tree", base])?;
+        // "<mode> <type> <id>\t<path>", which `update-index` reads too.
+        let entries: String = tree
+            .split('\0')
+            .filter(|entry| entry.split_once('\t').is_some_and(|(_, path)| files.contains(path)))
+            .map(|entry| format!("{entry}\0"))
+            .collect();
+        if entries.is_empty() {
+            return Ok(None);
+        }
+
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!("agentpanel-index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let dir = std::env::temp_dir().join(name);
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir).map_err(|e| format!("cannot create a temporary folder: {e}"))?;
+        let index = Self { dir };
+
+        let args = ["-c", "core.splitIndex=false", "update-index", "-z", "--index-info"];
+        let mut child = index
+            .command(worktree_path, &args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(cannot_run)?;
+        // If git stops early, its exit code and message say why.
+        let _ = child.stdin.take().map(|mut stdin| stdin.write_all(entries.as_bytes()));
+        checked(child.wait_with_output().map_err(cannot_run)?, &args[2..])?;
+        Ok(Some(index))
+    }
+
+    fn command(&self, worktree_path: &str, args: &[&str]) -> Command {
+        let mut cmd = git_command(worktree_path, args);
+        cmd.env("GIT_INDEX_FILE", self.dir.join("index"));
+        cmd
+    }
+
+    /// Refreshing this index locks nobody out, and leaves out files that are the same.
+    fn diff(&self, worktree_path: &str, format: &[&str]) -> Result<String, String> {
+        let args = [&["-c", "diff.autoRefreshIndex=true", "-c", "core.splitIndex=false", "diff", "--no-renames"], format].concat();
+        let out = self.command(worktree_path, &args).output().map_err(cannot_run)?;
+        Ok(checked(out, &args[4..])?)
+    }
+}
+
+/// The files in the output of `git diff --numstat -z`, as modified and uncommitted.
+fn parse_numstat(numstat: &str) -> Vec<DiffFile> {
+    let file = |entry: &str| {
+        let mut parts = entry.splitn(3, '\t');
+        let (added, removed, path) = (parts.next()?, parts.next()?, parts.next()?);
+        Some(DiffFile {
+            path: path.to_string(),
+            status: "modified".to_string(),
+            added: added.parse().unwrap_or(0),
+            removed: removed.parse().unwrap_or(0),
+            // git writes "-\t-\tpath" for a binary file.
+            binary: added == "-" || removed == "-",
+            uncommitted: true,
+        })
+    };
+    numstat.split('\0').filter_map(file).collect()
+}
+
 /// Every file changed in `worktree_path` relative to the review base, plus
 /// untracked files (which `git diff` never reports).
 ///
@@ -226,8 +325,6 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     if !is_work_tree(worktree_path)? {
         return Ok(Vec::new());
     }
-
-    let mut out: Vec<DiffFile> = Vec::new();
 
     // Two passes over the same diff: --numstat carries the counts,
     // --name-status carries the add/modify/delete letter. Joined on path. All
@@ -250,21 +347,10 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     // Two letters and a space come before each path.
     let uncommitted: HashSet<&str> = status.split('\0').filter_map(|entry| entry.get(3..)).collect();
 
-    for entry in numstat.split('\0') {
-        let mut parts = entry.splitn(3, '\t');
-        let (Some(a), Some(r), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
-            continue;
-        };
-        // git writes "-\t-\tpath" for a binary file.
-        let binary = a == "-" || r == "-";
-        out.push(DiffFile {
-            path: path.to_string(),
-            status: status_by_path.get(path).copied().unwrap_or("modified").to_string(),
-            added: a.parse().unwrap_or(0),
-            removed: r.parse().unwrap_or(0),
-            binary,
-            uncommitted: uncommitted.contains(path),
-        });
+    let mut out = parse_numstat(&numstat);
+    for f in &mut out {
+        f.status = status_by_path.get(f.path.as_str()).copied().unwrap_or("modified").to_string();
+        f.uncommitted = uncommitted.contains(f.path.as_str());
     }
 
     // Without a refresh of the index, git also counts a binary file whose time
@@ -279,9 +365,19 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     // Untracked files: an agent's brand-new file is exactly what you most want
     // to read, and `git diff` will not show it (spec D3).
     let untracked = run_git(worktree_path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
-    // One that was removed from git but not from the disk is already listed as deleted.
-    let listed: HashSet<String> = out.iter().map(|f| f.path.clone()).collect();
-    for path in untracked.split('\0').filter(|l| !l.is_empty() && !listed.contains(*l)) {
+    let mut untracked: HashSet<&str> = untracked.split('\0').filter(|l| !l.is_empty()).collect();
+
+    // One that was removed from git, but is on the disk, is listed as deleted so far.
+    // What counts is how the file on the disk differs from the base.
+    let removed: HashSet<&str> = out.iter().filter_map(|f| untracked.take(f.path.as_str())).collect();
+    if !removed.is_empty() {
+        out.retain(|f| !removed.contains(f.path.as_str()));
+        if let Some(index) = BaseIndex::new(worktree_path, &base, &removed)? {
+            out.extend(parse_numstat(&index.diff(worktree_path, &["--numstat", "-z"])?));
+        }
+    }
+
+    for path in untracked {
         let full = Path::new(worktree_path).join(path);
         let binary = sniff_binary(&full);
         let len = fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
@@ -306,9 +402,40 @@ pub fn diff_files(worktree_path: &str) -> Result<Vec<DiffFile>, String> {
     Ok(out)
 }
 
-/// The patch of a file that git isn't tracking, just as it will be once the file is
-/// added: `patchHash` in the frontend relies on that. `git diff` leaves such files
-/// out (spec D3), so this compares it with nothing.
+/// The mode git gives a new file when it is added: a repository can be set to ignore
+/// that a file may be run.
+#[cfg(unix)]
+fn new_file_mode(worktree_path: &str, file: &fs::Metadata) -> &'static str {
+    use std::os::unix::fs::PermissionsExt;
+    let trusted = || try_git(worktree_path, &["config", "--type=bool", "core.fileMode"]).as_deref() != Some("false");
+    if file.permissions().mode() & 0o100 != 0 && trusted() { "100755" } else { "100644" }
+}
+#[cfg(not(unix))]
+fn new_file_mode(_worktree_path: &str, _file: &fs::Metadata) -> &'static str {
+    "100644"
+}
+
+/// What to show for a file that isn't in the base, if it is too large for a patch. It
+/// has the id of the content, so that a change is noticed.
+fn large_file_patch(worktree_path: &str, file: &str) -> Result<Option<String>, String> {
+    let full = Path::new(worktree_path).join(file);
+    let Ok(meta) = full.symlink_metadata() else { return Ok(None) };
+    // Git shows a binary file in one line.
+    if !meta.is_file() || meta.len() <= NEW_FILE_PATCH_CAP || sniff_binary(&full) {
+        return Ok(None);
+    }
+    let id = run_git(worktree_path, &["hash-object", "--", file])?;
+    let mode = new_file_mode(worktree_path, &meta);
+    Ok(Some(format!(
+        "diff --git a/{file} b/{file}\nnew file mode {mode}\nindex {}..{}\nToo large to show\n",
+        "0".repeat(id.trim().len()),
+        id.trim()
+    )))
+}
+
+/// The patch of a file that is neither tracked nor in the base, just as it will be
+/// once the file is added: `patchHash` in the frontend relies on that. `git diff`
+/// leaves such files out (spec D3), so this compares it with nothing.
 fn untracked_patch(worktree_path: &str, file: &str) -> Result<String, String> {
     let full = Path::new(worktree_path).join(file);
     if full.is_dir() {
@@ -324,11 +451,19 @@ fn untracked_patch(worktree_path: &str, file: &str) -> Result<String, String> {
     let out = git_output(worktree_path, &args)?;
     let patch = stdout_of(&out);
     // It exits with 1 when the files differ, but also when it can't read one.
-    if patch.is_empty() { Err(git_error(&out, &args).message) } else { Ok(patch) }
+    if patch.is_empty() {
+        return Err(git_error(&out, &args).message);
+    }
+    // `--no-index` doesn't ask whether the repository ignores that a file may be run.
+    let runnable = "\nnew file mode 100755\n";
+    if patch.contains(runnable) && full.metadata().is_ok_and(|m| new_file_mode(worktree_path, &m) == "100644") {
+        return Ok(patch.replacen(runnable, "\nnew file mode 100644\n", 1));
+    }
+    Ok(patch)
 }
 
 /// The unified patch for one file, relative to the review base. A file that is not
-/// in the diff has an empty patch.
+/// in the diff has an empty patch, and a large new text file one without its lines.
 ///
 /// With `--full-index`, since that line is all that tells two versions of a binary
 /// file apart, and the length of short ids changes as a repository grows.
@@ -336,24 +471,30 @@ pub fn diff_file_patch(worktree_path: &str, file: &str) -> Result<String, String
     if !is_work_tree(worktree_path)? {
         return Ok(String::new());
     }
+    let base = if has_commits(worktree_path)? { Some(detect_base_rev(worktree_path)) } else { None };
 
-    // `ls-files --error-unmatch` exits with 1 for a path git isn't tracking.
-    let tracked = match run_git(worktree_path, &["ls-files", "--error-unmatch", "--", file]) {
-        Ok(_) => true,
-        Err(e) if e.code == Some(1) => false,
-        Err(e) => return Err(e.message),
-    };
-    // A file that was removed from git is no longer tracked, but can be in the base.
-    let patch = if has_commits(worktree_path)? {
-        let base = detect_base_rev(worktree_path);
-        run_git(worktree_path, &["diff", "--no-renames", "--full-index", &base, "--", file])?
-    } else {
-        String::new()
-    };
-    if tracked || !patch.is_empty() || Path::new(worktree_path).join(file).symlink_metadata().is_err() {
-        return Ok(patch);
+    // The same question as in `diff_files`, so that the patch agrees with the list.
+    let untracked = run_git(worktree_path, &["ls-files", "-z", "--others", "--exclude-standard", "--", file])?;
+    if untracked.split('\0').any(|path| path == file) {
+        if let Some(base) = &base {
+            if let Some(index) = BaseIndex::new(worktree_path, base, &HashSet::from([file]))? {
+                return index.diff(worktree_path, &["--full-index"]);
+            }
+        }
+        return match large_file_patch(worktree_path, file)? {
+            Some(patch) => Ok(patch),
+            None => untracked_patch(worktree_path, file),
+        };
     }
-    untracked_patch(worktree_path, file)
+
+    let Some(base) = base else { return Ok(String::new()) };
+    // A new file stays too large to show once it is added.
+    if let Some(patch) = large_file_patch(worktree_path, file)? {
+        if run_git(worktree_path, &["ls-tree", "--full-tree", &base, "--", file])?.is_empty() {
+            return Ok(patch);
+        }
+    }
+    Ok(run_git(worktree_path, &["diff", "--no-renames", "--full-index", &base, "--", file])?)
 }
 
 #[cfg(test)]
@@ -729,19 +870,101 @@ mod tests {
         let _ = fs::remove_dir_all(&base_dir);
     }
 
+    fn listed(repo: &Path) -> Vec<(String, String, bool)> {
+        diff_files(&repo.to_string_lossy()).unwrap().into_iter().map(|f| (f.path, f.status, f.uncommitted)).collect()
+    }
+
+    fn patch_of(repo: &Path, name: &str) -> String {
+        diff_file_patch(&repo.to_string_lossy(), name).unwrap()
+    }
+
     #[test]
-    fn a_file_removed_from_git_but_kept_on_disk_is_listed_once() {
+    fn a_file_removed_from_git_but_kept_as_it_is_on_disk_is_not_listed() {
         let base_dir = scratch("rmcached");
         let repo = base_dir.join("repo");
         init_repo(&repo);
         run_raw(&repo, &["rm", "--cached", "README.md"]);
-        let listed = || -> Vec<(String, String, bool)> {
-            diff_files(&repo.to_string_lossy()).unwrap().into_iter().map(|f| (f.path, f.status, f.uncommitted)).collect()
-        };
-        assert_eq!(listed(), [("README.md".to_string(), "deleted".to_string(), true)]);
-        // The patch agrees with the row.
-        let patch = diff_file_patch(&repo.to_string_lossy(), "README.md").unwrap();
-        assert!(patch.contains("-hi") && !patch.contains("+hi"), "{patch}");
+        assert_eq!(listed(&repo), []);
+        assert_eq!(patch_of(&repo, "README.md"), "");
+
+        // Ignored, it won't be added again, so it really goes.
+        fs::write(repo.join(".git").join("info").join("exclude"), "README.md\n").unwrap();
+        assert_eq!(listed(&repo), [("README.md".to_string(), "deleted".to_string(), true)]);
+        assert!(patch_of(&repo, "README.md").contains("-hi"));
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_file_removed_from_git_is_compared_with_what_is_on_disk() {
+        let base_dir = scratch("recreated");
+        let repo = base_dir.join("repo");
+        init_repo(&repo);
+        for name in ["[a].txt", "committed.txt", "blob.bin", "same.bin"] {
+            commit_file(&repo, name, if name.ends_with("bin") { "a\0b" } else { "one\ntwo\n" });
+        }
+        run_raw(&repo, &["checkout", "-b", "feature"]);
+        run_raw(&repo, &["rm", "committed.txt"]);
+        run_raw(&repo, &["commit", "-m", "delete"]);
+        run_raw(&repo, &["rm", "--cached", "[a].txt", "blob.bin", "same.bin"]);
+        fs::write(repo.join("[a].txt"), "one\nedited\n").unwrap();
+        fs::write(repo.join("committed.txt"), "written again").unwrap();
+        fs::write(repo.join("blob.bin"), "a\0c").unwrap();
+
+        let names = ["[a].txt", "blob.bin", "committed.txt"];
+        assert_eq!(listed(&repo), names.map(|n| (n.to_string(), "modified".to_string(), true)));
+        let files = diff_files(&repo.to_string_lossy()).unwrap();
+        assert_eq!((files[0].added, files[0].removed, files[0].binary), (1, 1, false));
+        assert!(files[1].binary);
+
+        let patches = || names.map(|n| patch_of(&repo, n));
+        let before = patches();
+        assert!(before[0].contains(" one\n-two\n+edited\n"), "{}", before[0]);
+        assert!(before[2].contains("+written again\n\\ No newline"), "{}", before[2]);
+        fs::write(repo.join("[a].txt"), "one\nedited again\n").unwrap();
+        assert_ne!(patches()[0], before[0]);
+        fs::write(repo.join("[a].txt"), "one\nedited\n").unwrap();
+
+        run_raw(&repo, &["add", "."]);
+        assert_eq!(patches(), before, "staged");
+        run_raw(&repo, &["commit", "-m", "again"]);
+        assert_eq!(patches(), before, "committed");
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_patch_of_a_new_file_says_whether_it_may_be_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let base_dir = scratch("execbit");
+        let repo = feature_repo(&base_dir);
+        for git_trusts_modes in ["true", "false"] {
+            run_raw(&repo, &["config", "core.fileMode", git_trusts_modes]);
+            let name = format!("{git_trusts_modes}.sh");
+            fs::write(repo.join(&name), "echo\n").unwrap();
+            fs::set_permissions(repo.join(&name), fs::Permissions::from_mode(0o755)).unwrap();
+            let before = patch_of(&repo, &name);
+            assert_eq!(before.contains("new file mode 100755"), git_trusts_modes == "true", "{before}");
+            run_raw(&repo, &["add", "."]);
+            assert_eq!(patch_of(&repo, &name), before);
+        }
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn a_large_new_file_is_not_shown_but_its_changes_are_noticed() {
+        let base_dir = scratch("largepatch");
+        let repo = feature_repo(&base_dir);
+        let write = |first: &str| fs::write(repo.join("large.txt"), first.to_string() + &"line\n".repeat(300_000)).unwrap();
+        write("a\n");
+        let before = patch_of(&repo, "large.txt");
+        assert!(before.len() < 1000 && before.ends_with("\nToo large to show\n"), "{} bytes", before.len());
+        write("b\n");
+        assert_ne!(patch_of(&repo, "large.txt"), before);
+        write("a\n");
+        run_raw(&repo, &["add", "."]);
+        assert_eq!(patch_of(&repo, "large.txt"), before, "staged");
+        run_raw(&repo, &["commit", "-m", "large"]);
+        assert_eq!(patch_of(&repo, "large.txt"), before, "committed");
         let _ = fs::remove_dir_all(&base_dir);
     }
 

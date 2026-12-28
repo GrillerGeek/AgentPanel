@@ -34,6 +34,8 @@ describe("patchHash", () => {
     ["a missing final newline", NEW, NEW + "\\ No newline at end of file\n"],
     ["another binary file", binary("1111..2222 100644"), binary("1111..5555 100644")],
     ["a file that may now be run", "", "diff --git a/a.sh b/a.sh\nold mode 100644\nnew mode 100755\n"],
+    ["a new file that may now be run", `diff --git a/a.ts b/a.ts\nnew file mode 100644\n${NEW}`, `diff --git a/a.ts b/a.ts\nnew file mode 100755\n${NEW}`],
+    ["another file that is too large to show", "index 0000..2222\nToo large to show\n", "index 0000..5555\nToo large to show\n"],
     ["a new empty file, now deleted", "diff --git a/a b/a\nnew file mode 100644\n", "diff --git a/a b/a\ndeleted file mode 100644\n"],
   ])("tells %s apart", (_, before, after) => {
     expect(patchHash(after)).not.toBe(patchHash(before));

@@ -1846,10 +1846,10 @@ kbd {
   margin: 0;
   accent-color: var(--accent);
 }
-.diff-file:hover {
+.diff-file-row:hover {
   background: var(--bg-hover);
 }
-.diff-file.selected {
+.diff-file-row.selected {
   background: var(--selection);
 }
 .diff-file-path {

@@ -187,7 +187,11 @@ pub(crate) async fn patch(store: &AppStore, repo_id: &str, path: &str, file: &st
     let patch = if selected.status == "untracked" {
         let (code, out, error) = peer.output(path, &["diff", "--no-ext-diff", "--no-textconv", "--full-index", "--no-index", "--", "/dev/null", file]).await?;
         if code > 1 { return Err(format!("Remote file diff failed: {}", error.trim())); }
-        out
+        // As in diff.rs: `--no-index` doesn't ask whether the repository ignores that a file may be run.
+        let runnable = "\nnew file mode 100755\n";
+        if out.contains(runnable) && peer.output(path, &["config", "--type=bool", "core.fileMode"]).await?.1.trim() == "false" {
+            out.replacen(runnable, "\nnew file mode 100644\n", 1)
+        } else { out }
     } else { peer.git(path, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--full-index", base.as_deref().unwrap_or("HEAD"), "--", file]).await? };
     if patch.len() > 512 * 1024 { return Err("Remote patch exceeds the 512 KiB display limit".into()); }
     Ok(patch)

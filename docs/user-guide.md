@@ -310,6 +310,10 @@ top of **Review** counts them, such as **2 of 6 viewed**. If the file's changes 
 the tick goes away and the file says **Changed**. Committing a file as it is keeps the tick, and so
 does restarting AgentPanel. A file whose diff can't be read shows no tick until it can.
 
+A new text file over 1 MB in a local worktree is listed, but not shown. You can still comment on it
+and tick **Viewed**. A file that was removed from git but is still in the folder is compared as it
+is there; if it is ignored, it is listed as deleted.
+
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
 write a comment. The button at the top puts the worktree's comments that are not yet sent or
 resolved into an agent's terminal and takes you there; press Enter to send them. They only go to
