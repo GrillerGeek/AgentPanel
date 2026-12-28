@@ -1,5 +1,11 @@
 import type { DiffComment } from "../types";
 
+/** Without control characters except tabs and line breaks. An agent can write them into
+ *  its code, and the terminal pastes them as they are: an escape sequence could end the
+ *  paste, and a carriage return is Enter. */
+const printable = (text: string) => text.replace(/[^\P{Cc}\t\n]/gu, "");
+const oneLine = (text: string) => printable(text).replaceAll("\n", "");
+
 /**
  * Turn a worktree's review comments into one prompt for the agent.
  *
@@ -31,18 +37,18 @@ export function composeReviewPrompt(comments: DiffComment[], outdated: ReadonlyS
   ];
 
   for (const [file, list] of byFile) {
-    parts.push(`${file}:`);
+    parts.push(`${oneLine(file)}:`);
     for (const comment of list) {
       const note = outdated.has(comment.id) ? " (the code has changed since this comment)" : "";
       if (comment.line === null) {
         parts.push(`  (whole file)${note}`);
       } else {
-        const code = comment.code.trim();
+        const code = oneLine(comment.code).trim();
         // `code` is the diff line's text, which is legitimately empty when the
         // comment anchors to a blank line — don't emit a dangling colon.
         parts.push(`  line ${comment.line}${note}${code ? `: ${code}` : ""}`);
       }
-      parts.push(`    -> ${comment.body.trim()}`);
+      parts.push(`    -> ${printable(comment.body).trim()}`);
     }
     parts.push("");
   }
