@@ -103,8 +103,8 @@ describe("session restore", () => {
     };
     localStorage.setItem(
       "agentpanel.session",
-      // `agent`/`titlePinned` are deliberately absent from the snapshot shape,
-      // but tolerate stale keys from older builds: they must be ignored.
+      // `agent` is deliberately absent from the snapshot shape, but tolerate a
+      // stale key from older builds: it must be ignored.
       JSON.stringify({
         tabs: [{ worktreeId: "wt1", cwd: "C:/repo", title: "✳ old session", panes: 1, agent: true }],
         activeIndex: 0,
@@ -119,6 +119,34 @@ describe("session restore", () => {
     // A fresh shell repainting its title must not clobber the restored name.
     useStore.getState().inheritTabTitle(restored.panes[0].id, "Windows PowerShell");
     expect(useStore.getState().terminals[0].title).toBe("✳ old session");
+  });
+
+  it("returns to the tab that was active, or else to its worktree or the first tab", () => {
+    const wt = (id: string): Worktree => ({ id, repoId: "r1", path: id, name: id, branch: id, isPrimary: false });
+    const saved = (worktreeId: string, title: string) => ({ worktreeId, cwd: "/x", title, panes: 1 });
+    const activeAfter = (activeIndex: number) => {
+      localStorage.setItem("agentpanel.session", JSON.stringify({ activeIndex, tabs: [
+        saved("gone", "a"), saved("wt1", "b"), saved("wt2", "c"), saved("wt2", "d"),
+        // Can't be restored: a local tab with a remote program.
+        { ...saved("wt2", "e"), paneIds: ["p9"], runtimeByPane: { p9: { target: {} } } },
+      ] }));
+      useStore.setState({ terminals: [], activeTabId: null, worktrees: { r1: [wt("wt1"), wt("wt2")] } });
+      useStore.getState().restoreSession();
+      const { terminals, activeTabId } = useStore.getState();
+      return terminals.find((t) => t.id === activeTabId)?.title;
+    };
+    expect([3, 1, 4, 0, -1].map(activeAfter)).toEqual(["d", "b", "c", "b", "b"]);
+  });
+
+  it("remembers that the user renamed a tab, for when an agent starts in it", () => {
+    const wt: Worktree = { id: "wt1", repoId: "r1", path: "C:/repo", name: "main", branch: "main", isPrimary: true };
+    useStore.setState({ worktrees: { r1: [wt] } });
+    useStore.getState().restoreSession(); // from here on the session is saved
+    useStore.getState().renameTab("tab1", "my session");
+    window.dispatchEvent(new Event("beforeunload"));
+    useStore.setState({ terminals: [], activeTabId: null });
+    useStore.getState().restoreSession();
+    expect(useStore.getState().terminals[0]).toMatchObject({ title: "my session", titlePinned: true });
   });
 });
 

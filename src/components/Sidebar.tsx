@@ -7,7 +7,7 @@ import {
 } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore, selectActiveWorktreeId } from "../state/store";
-import { sortWorktrees, aggregateAgentState, type AgentState } from "../state/activity";
+import { needsAttention, panesNeedAttention, sortWorktrees } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
@@ -182,15 +182,57 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
   );
 }
 
+interface WorktreeFilter {
+  query: string;
+  attention: boolean;
+  uncommitted: boolean;
+}
+
+type FilterState = Pick<
+  ReturnType<typeof useStore.getState>,
+  "worktrees" | "repositoryErrors" | "statuses" | "prs" | "terminals" | "agentStatus" | "unseenFinished"
+>;
+
+/**
+ * What a repository contributes to the list. The text narrows the worktrees; with
+ * both toggles on, matching either is enough. `unsure` means that something not
+ * known (yet) could have matched too.
+ */
+function filterRepo(repo: Repository, { query, attention, uncommitted }: WorktreeFilter, s: FilterState) {
+  const q = query.trim().toLowerCase();
+  const toggled = attention || uncommitted;
+  const list = s.worktrees[repo.id];
+  const named = sortWorktrees(list ?? [])
+    .filter((wt) => `${wt.name} ${wt.branch ?? ""} ${repo.name}`.toLowerCase().includes(q));
+  const needsYou = (wt: Worktree) => {
+    const paneIds = s.terminals.filter((t) => t.worktreeId === wt.id).flatMap((t) => t.panes.map((p) => p.id));
+    return panesNeedAttention(paneIds, s.agentStatus, s.unseenFinished)
+      || needsAttention({ state: null, unseenFinished: false, checks: s.prs[wt.id]?.checks });
+  };
+  const rows = toggled
+    ? named.filter((wt) => (attention && needsYou(wt)) || (uncommitted && (s.statuses[wt.id]?.dirty ?? 0) > 0))
+    : named;
+  // Pull requests of remote worktrees are never looked up.
+  const unchecked = (wt: Worktree) =>
+    (uncommitted && !s.statuses[wt.id]) || (attention && !wt.remote && s.prs[wt.id] === undefined);
+  return {
+    rows,
+    // While filtering, hide repos that contribute nothing.
+    hidden: rows.length === 0 && (toggled || (q !== "" && !repo.name.toLowerCase().includes(q))),
+    unsure: !list || !!s.repositoryErrors[repo.id] || (repo.isGit && named.some(unchecked)),
+  };
+}
+
 function RepoRow({
   repo,
-  query,
-  attentionOnly,
+  rows,
+  filtering,
   drag,
 }: {
   repo: Repository;
-  query: string;
-  attentionOnly: boolean;
+  /** the worktrees to show, in order */
+  rows: Worktree[];
+  filtering: boolean;
   drag: RepoDragHandlers;
 }) {
   const expanded = useStore((s) => s.expanded[repo.id] ?? false);
@@ -201,8 +243,6 @@ function RepoRow({
   const loadWorktrees = useStore((s) => s.loadWorktrees);
   const refreshStatuses = useStore((s) => s.refreshStatuses);
   const prs = useStore((s) => s.prs);
-  const terminals = useStore((s) => s.terminals);
-  const agentStatus = useStore((s) => s.agentStatus);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
   const toggleExpand = useStore((s) => s.toggleExpand);
   const openWorktreeTerminal = useStore((s) => s.openWorktreeTerminal);
@@ -210,36 +250,7 @@ function RepoRow({
   const deleteWorktree = useStore((s) => s.deleteWorktree);
   const requestConfirm = useStore((s) => s.requestConfirm);
 
-  const openWorktreeIds = new Set(terminals.map((t) => t.worktreeId));
-  const sorted = worktrees ? sortWorktrees(worktrees, openWorktreeIds, statuses) : worktrees;
-
-  // Search + "needs attention" filtering (Theme 4 — fleet scale).
-  const q = query.trim().toLowerCase();
-  const filtering = q !== "" || attentionOnly;
-  const wtAgentState = (wtId: string): AgentState | null =>
-    aggregateAgentState(
-      terminals
-        .filter((t) => t.worktreeId === wtId)
-        .flatMap((t) => t.panes.map((p) => agentStatus[p.id]))
-        .filter(Boolean) as AgentState[],
-    );
-  const matches = (wt: Worktree): boolean => {
-    if (q && !`${wt.name} ${wt.branch ?? ""} ${repo.name}`.toLowerCase().includes(q)) return false;
-    if (attentionOnly) {
-      const st = wtAgentState(wt.id);
-      const busy = st === "awaiting" || st === "running";
-      const dirty = (statuses[wt.id]?.dirty ?? 0) > 0;
-      const redCi = prs[wt.id]?.checks === "failing";
-      if (!busy && !dirty && !redCi) return false;
-    }
-    return true;
-  };
-  const visible = (sorted ?? []).filter(matches);
-  const repoNameHit = q !== "" && repo.name.toLowerCase().includes(q);
-  // While filtering, hide repos that contribute nothing.
-  if (filtering && visible.length === 0 && !repoNameHit) return null;
   const showWorktrees = expanded || filtering;
-  const rows = filtering ? visible : (sorted ?? []);
   const repoLabel = repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
 
   return (
@@ -275,8 +286,8 @@ function RepoRow({
         <div className="worktrees">
           {repo.remote && <button className="remote-refresh" onClick={() => void loadWorktrees(repo.id).then(refreshStatuses)}>Refresh remote project</button>}
           {repositoryError && <div className="muted" role="status">Worktrees unavailable: {repositoryError}. Existing entries may be stale.</div>}
-          {sorted === undefined && !repositoryError && <div className="muted">Loading…</div>}
-          {sorted?.length === 0 && <div className="muted">No worktrees</div>}
+          {worktrees === undefined && !repositoryError && <div className="muted">Loading…</div>}
+          {worktrees?.length === 0 && <div className="muted">No worktrees</div>}
           {rows.map((wt) => {
             const { ahead = 0, behind = 0, dirty = 0, lastCommit } = statuses[wt.id] ?? {};
             const sync = [ahead > 0 && `${ahead} ahead of upstream`, behind > 0 && `${behind} behind upstream`]
@@ -407,7 +418,32 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
   const repoDrag = useRepoDrag();
   const expanded = useStore((s) => s.expanded);
   const [query, setQuery] = useState("");
-  const [attentionOnly, setAttentionOnly] = useState(false);
+  const [attention, setAttention] = useState(false);
+  const [uncommitted, setUncommitted] = useState(false);
+  const worktrees = useStore((s) => s.worktrees);
+  const repositoryErrors = useStore((s) => s.repositoryErrors);
+  const statuses = useStore((s) => s.statuses);
+  const prs = useStore((s) => s.prs);
+  const terminals = useStore((s) => s.terminals);
+  const agentStatus = useStore((s) => s.agentStatus);
+  const unseenFinished = useStore((s) => s.unseenFinished);
+
+  const searching = query.trim() !== "";
+  const filtering = searching || attention || uncommitted;
+  const results = repositories.map((repo) => ({
+    repo,
+    ...filterRepo(repo, { query, attention, uncommitted },
+      { worktrees, repositoryErrors, statuses, prs, terminals, agentStatus, unseenFinished }),
+  }));
+  const emptyText = (): string => {
+    if (results.some((r) => r.unsure)) return "Nothing found, but some worktrees have not been checked.";
+    if (searching || attention === uncommitted) return "No matches.";
+    if (uncommitted) return "No uncommitted changes.";
+    // With no row to show, what needs you is in no repository here, such as an imported terminal.
+    return panesNeedAttention(terminals.flatMap((t) => t.panes.map((p) => p.id)), agentStatus, unseenFinished)
+      ? "Nothing here needs you. See Sessions above."
+      : "Nothing needs you right now.";
+  };
 
   const anyExpanded = repositories.some((r) => expanded[r.id]);
 
@@ -442,7 +478,7 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
             role="img"
             aria-label="What the symbols mean"
             title={
-              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\nUnavailable: Git's status could not be read\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
+              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\nUnavailable: Git's status could not be read\n\nDots in sessions and tabs\nyellow, pulsing: needs your input\ngreen: working\nred: failed\nring: finished, and you have not looked yet\ngray: anything else\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
             }
           >
             <Icon name="help" />
@@ -464,11 +500,20 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
             onChange={(e) => setQuery(e.currentTarget.value)}
           />
           <button
-            className={`filter-chip ${attentionOnly ? "active" : ""}`}
-            title="Show only worktrees with a running/waiting agent, uncommitted changes, or failing CI"
-            onClick={() => setAttentionOnly((v) => !v)}
+            className={`filter-chip ${attention ? "active" : ""}`}
+            aria-pressed={attention}
+            title="Show worktrees where an agent needs your input, failed, or finished or exited while you were not looking, or where pull request checks fail"
+            onClick={() => setAttention((v) => !v)}
           >
             Needs attention
+          </button>
+          <button
+            className={`filter-chip ${uncommitted ? "active" : ""}`}
+            aria-pressed={uncommitted}
+            title="Show worktrees with changed files that are not committed"
+            onClick={() => setUncommitted((v) => !v)}
+          >
+            Uncommitted
           </button>
         </div>
       )}
@@ -499,15 +544,11 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
             </Button>
           </div>
         )}
-        {repositories.map((repo) => (
-          <RepoRow
-            key={repo.id}
-            repo={repo}
-            query={query}
-            attentionOnly={attentionOnly}
-            drag={repoDrag}
-          />
-        ))}
+        {results.map(({ repo, rows, hidden }) =>
+          hidden ? null : <RepoRow key={repo.id} repo={repo} rows={rows} filtering={filtering} drag={repoDrag} />)}
+        {filtering && repositories.length > 0 && results.every((r) => r.hidden) && (
+          <div className="muted" role="status">{emptyText()}</div>
+        )}
       </div>
       <button className="browse-machines" onClick={(e) => {
         e.currentTarget.focus();

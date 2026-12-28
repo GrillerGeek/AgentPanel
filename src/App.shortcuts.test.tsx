@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { useStore } from "./state/store";
+import { forgetPane, noteProgramReport, noteRuntimeState } from "./state/agentRuntime";
 
 // Pin the platform so the shortcuts are the same on every machine that runs this.
 vi.mock("./lib/platform", () => ({ IS_MAC: false }));
@@ -21,6 +22,7 @@ vi.mock("./Terminal", () => ({ TerminalPane: () => null }));
 vi.mock("./components/TelemetryBanner", () => ({ TelemetryBanner: () => null }));
 
 const s = () => useStore.getState();
+const forgetPanes = () => ["p1", "p2"].forEach(forgetPane);
 
 beforeEach(async () => {
   Element.prototype.scrollIntoView = vi.fn(); // jsdom has none; the palette calls it
@@ -31,15 +33,42 @@ beforeEach(async () => {
   useStore.setState({
     terminals: [{ id: "t1", worktreeId: "/wt1", cwd: "/wt1", title: "feature", panes: [{ id: "p1" }, { id: "p2" }] }],
     activeTabId: "t1",
-    agentStatus: { p1: "running", p2: "running" },
   });
+  for (const id of ["p1", "p2"]) noteRuntimeState(id, "running");
   await screen.findByRole("button", { name: "Close left pane" });
 });
 
 afterEach(() => {
   if (s().confirmState) s().resolveConfirm(false);
   cleanup();
+  forgetPanes();
   useStore.setState({ terminals: [], activeTabId: null, agentStatus: {}, closedTabs: [], repositories: [], worktrees: {} });
+});
+
+it("marks what finished in the active tab as seen when the window gets focus", () => {
+  forgetPanes();
+  act(() => useStore.setState({ unseenFinished: { p1: true, p2: true } }));
+  fireEvent.focus(window);
+  expect(s().unseenFinished).toEqual({});
+});
+
+it("knows at launch what the user can see", () => {
+  cleanup();
+  forgetPanes();
+  useStore.setState({ unseenFinished: { p1: true } });
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  render(<App />);
+  hasFocus.mockRestore();
+  expect(s().unseenFinished).toEqual({});
+});
+
+it("knows at once when the window loses focus", () => {
+  useStore.setState({ unseenFinished: {}, settings: { ...s().settings, notifications: false } });
+  fireEvent.focus(window);
+  fireEvent.blur(window);
+  noteProgramReport("p1", { state: "done" });
+  fireEvent.blur(window);
+  expect(s().unseenFinished).toEqual({ p1: true });
 });
 
 describe("window layout", () => {
@@ -97,6 +126,46 @@ describe("Settings from the palette", () => {
   });
 });
 
+describe("Ctrl+Shift+A", () => {
+  // fireEvent returns false when the key was consumed
+  const press = () => fireEvent.keyDown(window, { key: "A", ctrlKey: true, shiftKey: true });
+  const waiting = () => {
+    const tab = s().terminals[0];
+    act(() => useStore.setState({
+      terminals: [tab, { ...tab, id: "t2", worktreeId: "/wt2", panes: [{ id: "p3" }] }], agentStatus: { p3: "awaiting" },
+    }));
+  };
+
+  it("goes to the tab that needs you", () => {
+    waiting();
+    expect(press()).toBe(false);
+    expect(s().activeTabId).toBe("t2");
+  });
+
+  it("moves once however long it is held, and keeps the key from the terminal", () => {
+    waiting();
+    act(() => useStore.setState({ agentStatus: { p1: "awaiting", p3: "awaiting" } }));
+    const hold = () => fireEvent.keyDown(window, { key: "A", ctrlKey: true, shiftKey: true, repeat: true });
+    press();
+    expect(hold()).toBe(false);
+    expect(s().activeTabId).toBe("t2");
+    act(() => void s().requestConfirm({ message: "Remove?" }));
+    expect(hold()).toBe(false);
+  });
+
+  it("stays put when nothing needs you, and keeps the key from the terminal", () => {
+    expect(press()).toBe(false);
+    expect(s().activeTabId).toBe("t1");
+  });
+
+  it("does nothing behind an open dialog, like the other tab shortcuts", () => {
+    waiting();
+    act(() => void s().requestConfirm({ message: "Remove?" }));
+    press();
+    expect(s().activeTabId).toBe("t1");
+  });
+});
+
 describe("closing from the window", () => {
   it("asks on Ctrl+W when an agent is working", () => {
     fireEvent.keyDown(window, { key: "w", ctrlKey: true });
@@ -106,7 +175,8 @@ describe("closing from the window", () => {
 
   it("closes one idle tab however long Ctrl+W is held, and keeps the key from the shell", async () => {
     const tab = s().terminals[0];
-    useStore.setState({ terminals: [tab, { ...tab, id: "t2" }, { ...tab, id: "t3" }], agentStatus: {} });
+    forgetPanes();
+    useStore.setState({ terminals: [tab, { ...tab, id: "t2" }, { ...tab, id: "t3" }] });
     for (const repeat of [false, true, true]) {
       // fireEvent returns false when the key was consumed
       let passedOn = true;
@@ -133,7 +203,7 @@ describe("closing from the window", () => {
   });
 
   it("closes the pane its button names", async () => {
-    useStore.setState({ agentStatus: {} });
+    forgetPanes();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Close right pane" })); });
     expect(s().terminals[0].panes.map((p) => p.id)).toEqual(["p1"]);
   });

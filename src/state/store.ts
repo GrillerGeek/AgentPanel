@@ -18,10 +18,11 @@ import type {
   Worktree,
   WorktreeStatus,
 } from "../types";
-import { aggregateAgentState, agentStateLabel, type AgentState } from "./activity";
+import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
+import { agentCommand, isAgentPane, isUntouched, markAgentPane, paneBusy } from "./agentRuntime";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
-import { pasteToPane } from "../lib/paneWriters";
+import { pasteToPane, runInPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
 import { displayLabels } from "../lib/tabLabels";
 import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
@@ -181,9 +182,8 @@ interface AppState {
   /** live per-pane agent state (running/idle/awaiting/exited), keyed by paneId;
    *  recomputed by a 1s ticker from agentRuntime.ts */
   agentStatus: Record<string, AgentState>;
-  /** most-recently-used stamp per worktree (higher = more recent), bumped when
-   *  the active worktree changes; orders the Active-terminals list (issue #14) */
-  worktreeMru: Record<string, number>;
+  /** panes whose agent finished or exited while nobody was looking, by paneId; not saved */
+  unseenFinished: Record<string, true>;
   /** per-session notes, keyed by worktree id (= path); shared by a worktree's tabs */
   notes: Record<string, string>;
   /** whether the notes side panel is open (global toggle) */
@@ -239,7 +239,9 @@ interface AppState {
   attachHerdrTerminal: (endpoint: HerdrEndpoint, inventory: HerdrInventory, terminal: HerdrTerminal) => void;
   /** open an additional terminal (separate tab) for the active tab's worktree */
   duplicateActiveTerminal: () => void;
-  /** open a new terminal in the active worktree that auto-runs `command` */
+  /** run `command` in the active terminal if that is local, not split and still
+   *  untouched, and otherwise in a new terminal in the same worktree. Always a new
+   *  one if new terminals open in Herdr. */
   runAgentInActive: (command: string) => void;
   /** add a second pane to the active tab (split) */
   splitActiveTab: () => void;
@@ -261,6 +263,9 @@ interface AppState {
   /** make a worktree the active one (its tabs fill the tab bar), returning to the
    *  tab last used in it */
   setActiveWorktree: (worktreeId: string) => void;
+  /** go to the next tab with an agent that needs the user, in the order of the
+   *  session list, and start over after the last; does nothing if there is none */
+  goToNextWaiting: () => void;
   /** set (replace) the note text for a worktree */
   setNote: (worktreeId: string, text: string) => void;
   /** open/close the notes side panel */
@@ -279,8 +284,19 @@ interface AppState {
   /** insert every review comment for a worktree into its active agent terminal */
   sendReviewToAgent: (worktreeId: string) => Promise<void>;
   setUpdate: (status: AppState["updateStatus"], version?: string | null) => void;
-  /** replace the derived per-pane agent-state map (called by the 1s ticker) */
-  setAgentStatus: (status: Record<string, AgentState>) => void;
+  /** replace what is known about the agents (called by the 1s ticker) */
+  setAgentStatus: (status: Record<string, AgentState>, unseenFinished: Record<string, true>) => void;
+  /** keep each local pane's `lastAgentCommand` in step with what runs there
+   *  (called by the 1s ticker). With `onlyAdd`, a command that is known stays even
+   *  if its agent is gone. */
+  syncAgentCommands: (onlyAdd?: boolean) => void;
+  /** start the agent that stopped with the app in its pane again; does nothing
+   *  while the pane's shell isn't connected */
+  restartAgent: (paneId: string) => void;
+  /** stop offering to restart the pane's agent */
+  dismissStopped: (paneId: string) => void;
+  /** note that the user has looked at a tab */
+  markSeen: (tabId: string) => void;
   setPaneSession: (paneId: string, sessionId: number) => void;
   setPaneBinding: (paneId: string, binding: NonNullable<HerdrRuntime["binding"]>) => void;
   markRemoteAttempt: (paneId: string) => void;
@@ -325,13 +341,32 @@ function recordClosed(closed: ClosedTab[], tabs: TerminalTab[]): ClosedTab[] {
   ].slice(-CLOSED_TABS_LIMIT);
 }
 
-function withoutKey(drafts: Record<string, string>, key: string): Record<string, string> {
-  const rest = { ...drafts };
-  delete rest[key];
-  return rest;
+/** `terminals` with every pane passed through `change`; the same array if that
+ *  returns each pane as it was. */
+function mapPanes(terminals: TerminalTab[], change: (pane: Pane) => Pane): TerminalTab[] {
+  const next = terminals.map((t) => {
+    const panes = t.panes.map(change);
+    return panes.some((p, i) => p !== t.panes[i]) ? { ...t, panes } : t;
+  });
+  return next.some((t, i) => t !== terminals[i]) ? next : terminals;
 }
 
-const isWorking = (state: AgentState | undefined) => state === "running" || state === "awaiting";
+function without<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
+}
+
+/** What closing `panes` would interrupt: how many are busy, and what the agents
+ *  among them are doing. Read live, since `agentStatus` shows a plain shell as idle. */
+function interruptedBy(panes: Pane[]): { busy: number; agents: AgentState[] } {
+  const now = Date.now();
+  const busy = panes.flatMap((p) => paneBusy(p.id, now) ?? []);
+  return { busy: busy.length, agents: busy.filter((b) => b.agent).map((b) => b.state) };
+}
+
+const OTHER_PROGRAM_ENDS = "Something here is still running — closing ends it.";
+
+/** What a restored pane knows about the agent that ran in it, if one did. */
+const stoppedAgent = (command?: string): Partial<Pane> => (command ? { lastAgentCommand: command, stopped: true } : {});
 
 /** Build a fresh single-pane tab for a worktree. */
 function newPane(initialCommand?: string, remote?: RemoteTarget): Pane {
@@ -360,6 +395,20 @@ function showRepository(repo: Repository) {
   if (listed) pushToast(`${listed.name} is already in your list.`, "info");
 }
 
+/** Start an agent in the pane's own shell, and note that it runs there. Its tab is
+ *  called `title`, if given, unless the user named it. Returns `false` and changes
+ *  nothing when the shell isn't connected. */
+function startAgentIn(paneId: string, command: string, title?: string): boolean {
+  if (!runInPane(paneId, command)) return false;
+  markAgentPane(paneId, command);
+  useStore.setState((s) => ({
+    terminals: mapPanes(s.terminals, (p) => (p.id === paneId ? { ...p, lastAgentCommand: command, stopped: undefined } : p))
+      // A tab is named by its first pane, so an agent in the second one doesn't count.
+      .map((t) => (t.panes[0]?.id === paneId ? { ...t, agent: true, title: (!t.titlePinned && title) || t.title } : t)),
+  }));
+  return true;
+}
+
 export const useStore = create<AppState>((set, get) => ({
   repositories: [],
   worktrees: {},
@@ -374,7 +423,7 @@ export const useStore = create<AppState>((set, get) => ({
   closedTabs: [],
   lastTabByWorktree: {},
   agentStatus: {},
-  worktreeMru: {},
+  unseenFinished: {},
   notes: readNotes(),
   notesOpen: readNotesOpen(),
   diffComments: readDiffComments(),
@@ -395,6 +444,7 @@ export const useStore = create<AppState>((set, get) => ({
     const remoteLoads = Promise.all(repositories.filter((r) => r.remote).map((r) => get().loadWorktrees(r.id)));
     await Promise.all(repositories.filter((r) => !r.remote).map((r) => get().loadWorktrees(r.id)));
     get().restoreSession();
+    void get().refreshPrs();
     await remoteLoads;
     await get().refreshStatuses();
   },
@@ -586,6 +636,8 @@ export const useStore = create<AppState>((set, get) => ({
               attachment?: TerminalTab["attachment"];
               remote?: RemoteTarget;
               color?: string;
+              titlePinned?: boolean;
+              agentCommands?: Record<string, string>;
             }>;
             activeIndex: number;
           })
@@ -615,7 +667,7 @@ export const useStore = create<AppState>((set, get) => ({
             // Sessions written by v0.6.x stored only a count; mint ids for those.
             const panes: Pane[] =
               saved.length > 0
-                ? saved.map((id) => ({ id, runtime: t.runtimeByPane?.[id] ? { ...t.runtimeByPane[id],
+                ? saved.map((id) => ({ id, ...stoppedAgent(t.agentCommands?.[id]), runtime: t.runtimeByPane?.[id] ? { ...t.runtimeByPane[id],
                     ...(t.runtimeByPane[id].target ? { existingOnly: true } : {}) } : undefined }))
                 : Array.from({ length: count }, () => ({ id: nextPaneId() }));
             return {
@@ -628,11 +680,12 @@ export const useStore = create<AppState>((set, get) => ({
               attachment: t.attachment,
               remote: t.remote,
               color: t.color,
+              titlePinned: t.titlePinned,
             };
           });
           const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
-          const activeTabId = tabs.find((t) => t.worktreeId === activeSaved?.worktreeId)?.id ?? tabs[0].id;
-          set({ terminals: tabs, activeTabId });
+          const active = tabs[valid.indexOf(activeSaved)] ?? tabs.find((t) => t.worktreeId === activeSaved.worktreeId) ?? tabs[0];
+          set({ terminals: tabs, activeTabId: active.id });
         }
       }
     } catch (err) {
@@ -740,7 +793,12 @@ export const useStore = create<AppState>((set, get) => ({
   runAgentInActive: (command) => {
     const active = get().terminals.find((t) => t.id === get().activeTabId);
     if (!active || active.attachment) return;
-    const tab = newTab(active.worktreeId, active.cwd, `${active.title} · ${command}`, command, true, active.remote, active.repoId);
+    const title = `${active.title} · ${command}`;
+    const [pane, second] = active.panes;
+    // With Herdr chosen for new terminals, the agent is meant to outlive the app.
+    const reuse = !active.remote && !second && get().settings.terminalRuntime !== "herdr" && isUntouched(pane.id);
+    if (reuse && startAgentIn(pane.id, command, title)) return;
+    const tab = newTab(active.worktreeId, active.cwd, title, command, true, active.remote, active.repoId);
     set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
@@ -838,23 +896,24 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   requestCloseSession: async (worktreeId) => {
-    const { terminals, agentStatus, repositories, worktrees, confirmState } = get();
+    const { terminals, repositories, worktrees, confirmState } = get();
     const tabs = terminals.filter((t) => t.worktreeId === worktreeId);
     if (tabs.length === 0 || confirmState) return;
     if (!tabs.every(onlyDetaches)) {
-      const working = tabs.flatMap((t) => t.panes).filter((p) => isWorking(agentStatus[p.id])).length;
+      const { busy, agents } = interruptedBy(tabs.flatMap((t) => t.panes));
       const name = worktreeLabels(repositories, worktrees)[worktreeId]?.branch ?? "this worktree";
       const ending =
-        working === 0 ? "Ends the shell sessions in this worktree."
-        : working === 1 ? "1 agent is still active here — closing ends its session."
-        : `${working} agents are still active here — closing ends their sessions.`;
+        busy === 0 ? "Ends the shell sessions in this worktree."
+        : agents.length === 0 ? OTHER_PROGRAM_ENDS
+        : agents.length === 1 ? "1 agent is still active here — closing ends its session."
+        : `${agents.length} agents are still active here — closing ends their sessions.`;
       const ok = await get().requestConfirm({
         message: `Close all terminals in "${name}"?`,
         detail: `${ending} Your code isn't affected.`,
         confirmLabel: "Close",
         danger: true,
-        // Working agents would be lost: ask even after "Don't ask again".
-        ...(working ? {} : { dontAskKey: "close-session" }),
+        // Work in progress would be lost: ask even after "Don't ask again".
+        ...(busy ? {} : { dontAskKey: "close-session" }),
       });
       if (!ok) return;
     }
@@ -869,7 +928,53 @@ export const useStore = create<AppState>((set, get) => ({
         : { activeTabId: id };
     }),
 
-  setAgentStatus: (agentStatus) => set({ agentStatus }),
+  setAgentStatus: (agentStatus, unseenFinished) => set({ agentStatus, unseenFinished }),
+
+  syncAgentCommands: (onlyAdd = false) =>
+    set((s) => {
+      const terminals = mapPanes(s.terminals, (p) => {
+        // A stopped agent is still on offer until another one runs there.
+        if (p.runtime || (p.stopped && !isAgentPane(p.id))) return p;
+        const command = agentCommand(p.id);
+        if (onlyAdd && !command) return p;
+        return p.stopped || p.lastAgentCommand !== command ? { ...p, lastAgentCommand: command, stopped: undefined } : p;
+      });
+      return terminals === s.terminals ? s : { terminals };
+    }),
+
+  restartAgent: (paneId) => {
+    const pane = get().terminals.flatMap((t) => t.panes).find((p) => p.id === paneId);
+    const command = pane?.stopped ? pane.lastAgentCommand : undefined;
+    if (command) startAgentIn(paneId, command);
+  },
+
+  dismissStopped: (paneId) =>
+    set((s) => {
+      const terminals = mapPanes(s.terminals, (p) =>
+        p.id === paneId && p.stopped ? { ...p, lastAgentCommand: undefined, stopped: undefined } : p);
+      return terminals === s.terminals ? s : { terminals };
+    }),
+
+  markSeen: (tabId) =>
+    set((s) => {
+      const panes = s.terminals.find((t) => t.id === tabId)?.panes ?? [];
+      return panes.some((p) => s.unseenFinished[p.id])
+        ? { unseenFinished: without(s.unseenFinished, panes.map((p) => p.id)) }
+        : s;
+    }),
+
+  goToNextWaiting: () => {
+    const { terminals, activeTabId, agentStatus, unseenFinished } = get();
+    const tabs = sortActiveSessions(terminals.map((t) => t.worktreeId))
+      .flatMap((wt) => terminals.filter((t) => t.worktreeId === wt));
+    const after = tabs.findIndex((t) => t.id === activeTabId) + 1;
+    const next = [...tabs.slice(after), ...tabs.slice(0, after)]
+      .find((t) => panesNeedAttention(t.panes.map((p) => p.id), agentStatus, unseenFinished));
+    if (!next) return;
+    get().setActiveTab(next.id);
+    // Showing a tab does this too, but not for the one that is already shown.
+    get().markSeen(next.id);
+  },
 
   setActiveWorktree: (worktreeId) =>
     set((s) => {
@@ -891,7 +996,7 @@ export const useStore = create<AppState>((set, get) => ({
         ...s.diffComments,
         [worktreeId]: [...(s.diffComments[worktreeId] ?? []), { ...draft, id: nextCommentId() }],
       },
-      diffDrafts: withoutKey(s.diffDrafts, draftKey(worktreeId, draft.file, draft.line)),
+      diffDrafts: without(s.diffDrafts, [draftKey(worktreeId, draft.file, draft.line)]),
     })),
 
   updateDiffComment: (worktreeId, id, body) => {
@@ -908,7 +1013,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   setDiffDraft: (key, text) =>
     set((s) => ({
-      diffDrafts: text.trim() ? { ...s.diffDrafts, [key]: text } : withoutKey(s.diffDrafts, key),
+      diffDrafts: text.trim() ? { ...s.diffDrafts, [key]: text } : without(s.diffDrafts, [key]),
     })),
 
   removeDiffComment: (worktreeId, id) =>
@@ -1145,22 +1250,23 @@ export const useStore = create<AppState>((set, get) => ({
   },
 }));
 
-/** Ask before closing `panes` of `tab` if an agent in them is working. Resolves
- *  true when closing should go ahead. */
+/** Ask before closing `panes` of `tab` if an agent or another program in
+ *  them is busy. Resolves true when closing should go ahead. */
 async function confirmClosingPanes(tab: TerminalTab, panes: Pane[]): Promise<boolean> {
-  const { terminals, agentStatus, paneSessions, repositories, worktrees, requestConfirm } = useStore.getState();
-  const state = aggregateAgentState(panes.map((p) => agentStatus[p.id]).filter(isWorking));
-  if (onlyDetaches(tab) || !state) return true;
+  const { terminals, paneSessions, repositories, worktrees, requestConfirm } = useStore.getState();
+  const { busy, agents } = interruptedBy(panes);
+  if (onlyDetaches(tab) || !busy) return true;
   // closeTab and closePane ask their own question about a Herdr pane that never
   // connected. Leave it to them, so nobody answers two questions for one close.
   if (panes.some((p) => stopsHerdrProgram(p) && paneSessions[p.id] === undefined)) return true;
 
   const siblings = terminals.filter((t) => t.worktreeId === tab.worktreeId);
   const branch = worktreeLabels(repositories, worktrees)[tab.worktreeId]?.branch;
+  const state = aggregateAgentState(agents);
   const label = displayLabels(siblings.map((t) => t.title), branch)[siblings.indexOf(tab)];
   return requestConfirm({
     message: panes.length < tab.panes.length ? `Close this pane of "${label}"?` : `Close "${label}"?`,
-    detail: `An agent here is ${agentStateLabel(state)} — closing ends its session.`,
+    detail: state ? `An agent here is ${agentStateLabel(state)} — closing ends its session.` : OTHER_PROGRAM_ENDS,
     confirmLabel: "Close",
     danger: true,
     dontAskKey: "close-running-tab",
@@ -1211,18 +1317,19 @@ export function sessionName(
     ?? "terminal";
 }
 
-// Bump the active worktree's MRU stamp whenever it changes. A subscriber (rather
-// than edits at every activeTabId mutation site) catches all paths — tab clicks,
-// session clicks, opens, closes — in one place. The module-level guard makes the
-// re-entrant notification from setState a no-op.
-let lastMruWorktree: string | null = null;
-let mruCounter = 0;
-useStore.subscribe((s) => {
-  const wt = selectActiveWorktreeId(s);
-  if (wt && wt !== lastMruWorktree) {
-    lastMruWorktree = wt;
-    useStore.setState({ worktreeMru: { ...s.worktreeMru, [wt]: ++mruCounter } });
+// Showing a tab, by whatever route, marks what finished in it as seen, and a pane
+// that is gone leaves no mark behind.
+let lastShownTab: string | null = null;
+useStore.subscribe((s, before) => {
+  if (s.activeTabId !== lastShownTab) {
+    lastShownTab = s.activeTabId;
+    if (s.activeTabId) s.markSeen(s.activeTabId);
   }
+  if (s.terminals === before.terminals) return;
+  const open = new Set(s.terminals.flatMap((t) => t.panes.map((p) => p.id)));
+  const { unseenFinished } = useStore.getState();
+  const gone = Object.keys(unseenFinished).filter((id) => !open.has(id));
+  if (gone.length) useStore.setState({ unseenFinished: without(unseenFinished, gone) });
 });
 
 // Persist open terminal tabs (ephemeral UI session) to localStorage on change.
@@ -1247,6 +1354,10 @@ useStore.subscribe((s) => {
       attachment: t.attachment,
       remote: t.remote,
       color: t.color,
+      // An agent started again in the tab must not rename it.
+      titlePinned: t.titlePinned,
+      // Whatever ran is stopped by the time this is read, so `stopped` is implied.
+      agentCommands: Object.fromEntries(t.panes.filter((p) => p.lastAgentCommand).map((p) => [p.id, p.lastAgentCommand])),
     })),
     activeIndex: s.terminals.findIndex((t) => t.id === s.activeTabId),
   });
@@ -1349,8 +1460,11 @@ function flushNotes() {
   }
 }
 /** Same for the debounced session write, so tab state (incl. auto-inherited
- *  titles) isn't lost if the app quits within the debounce window. */
+ *  titles) isn't lost if the app quits within the debounce window. Includes agents
+ *  started since the last tick. Those that are gone stay in, since shells may be
+ *  ending because the app is closing. */
 function flushSession() {
+  useStore.getState().syncAgentCommands(true);
   if (sessionWriteTimer === undefined) return;
   clearTimeout(sessionWriteTimer);
   sessionWriteTimer = undefined;

@@ -20,7 +20,10 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
 3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
-   buttons run their configured command in a new terminal for the active worktree.
+   buttons run their configured command in the open terminal if it is a Local PTY one that is
+   not split and has not been used: nothing was typed, run or restored in it. Otherwise, or while
+   its shell is still starting or asks a question, they open a new terminal for the active
+   worktree. They always open a new one if Settings has new local terminals run in Herdr core.
 4. For a separate task, expand the repository and choose **New worktree**. Enter a branch
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with
@@ -36,6 +39,15 @@ The default **Local PTY** runtime starts a shell owned by AgentPanel. Closing th
 those shells. Session restore can reopen tabs and restore saved terminal text, but that text
 is not a running process or an agent conversation resumed in place.
 
+If an agent was running in a Local PTY terminal when you closed the app, a bar below that
+terminal says so, such as **claude stopped when AgentPanel closed**. **Start claude again** runs
+the same agent command from Settings in that terminal's shell, as a new conversation unless the
+command itself resumes one. If you typed the agent's name yourself, the button runs the matching
+command from Settings, but never with options you did not type. Point at the button to see the whole
+command. The close button, or typing in the terminal, dismisses the bar. Until you do either, it
+comes back the next time you open AgentPanel. An agent that does not report its status and that you
+quit before closing the app can still be offered, and one that AgentPanel did not see start is not.
+
 If saved text cannot be restored, the pane shows an error and **Retry**. Its saved archive
 stays untouched, and the shell does not start. Resolve the reported problem and retry, or
 turn off **Remember terminal scrollback between launches** in Settings, then retry to start
@@ -49,20 +61,59 @@ repository, how many terminals it has if there are two or more, and what its age
 | Status | Meaning |
 | --- | --- |
 | **Needs your input** (yellow) | The agent is waiting for an answer |
-| **Working** (green) | The terminal is producing output |
-| **Idle** | Nothing new is happening |
+| **Working** (green) | The agent is working |
+| **Finished** | An agent finished and you have not looked at it yet |
+| **Idle** | Nothing new is happening, or no agent was started here |
 | **Exited** | The program has ended |
 | **Failed** (red) | The agent reported an error |
 | **Disconnected** | The connection is lost; reconnect to see the program |
 | **No status** | Nothing is known yet, or the program does not report it |
 
-If a session has several terminals, the row shows the one that needs you most.
+If a session has several terminals, the row shows the one that needs you most. The dot on a tab
+shows the same for that tab; point at it for the words. A ring means **Finished**. Opening the
+tab, or returning to the window while the tab is open, clears it, and so does new work there.
 
-**Repositories** lists each repository with its worktrees. **primary** marks the repository's own
-folder. ↑ and ↓ count commits ahead of and behind upstream, ● counts changed files, and #
-is the pull request, colored by its checks. **Unavailable** means Git's status could not be
-read; point at it for the reason. A narrow sidebar hides ↑ and ↓ first. Point at a row to see
-its full name and those counts, or drag the sidebar's edge to widen it.
+Sessions stay in the order of their first tabs, whatever their agents do. The heading says how many
+need you, such as **2 need you**: those with an agent that needs your input, failed, or finished or
+exited while you were not looking. Click it, or press **Ctrl+Shift+A** (**Cmd+Shift+A** on macOS), to
+go to the next tab that needs you. Repeat to visit each in turn. Seeing a finish or an exit takes it
+off the count; an agent that waits or failed stays on it until that changes.
+
+AgentPanel also shows an alert when an agent finishes, needs your input, reports an error or exits,
+unless you are looking at its tab in a window that has focus. Nor do you get one for a finish you
+just watched before leaving. An agent that needs your input again within 10 seconds of such an alert
+gets the next one when they are over, if it still waits. Each alert names the agent and where it
+runs, and also comes from your system if you allow that. Click the one in AgentPanel to go to the
+terminal. **Agent notifications** in Settings turns alerts off; **Finished** still shows.
+
+Some agents, such as Claude Code, tell the terminal what they are doing. In a Local PTY terminal
+AgentPanel shows what they report, however you started them, until they quit. If an agent reports
+that it is working but prints nothing for a minute, AgentPanel stops relying on that report.
+
+For other agents AgentPanel goes by what they print. One counts as finished when, after you
+pressed Enter or answered a question, it has printed for about 2 seconds without a break and
+then stays silent for about 5 to 6. A long silent step can therefore look finished; if the agent
+then works on, it counts as finished once more at the end. An answer shorter than 2 seconds can be
+missed. AgentPanel knows an agent is there when you start it with its button or type one of the
+agent commands from Settings, but not when you use shell history, Tab completion or an alias. If you
+quit such an agent but keep its shell open, the terminal still counts as an agent's until the shell
+ends. The same is true of any agent that is killed instead of quitting; one killed while it waits
+for you keeps showing **Needs your input**. Other programs, such as a build, show **Idle** even
+while they print.
+
+**Repositories** lists each repository with its worktrees, its own folder first and the rest by
+name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
+upstream, ● counts changed files, and # is the pull request, colored by its checks.
+**Unavailable** means Git's status could not be read; point at it for the reason. A narrow sidebar
+hides ↑ and ↓ first. Point at a row to see its full name and those counts, or drag the sidebar's
+edge to widen it.
+
+Type in **Filter repositories** to find a repository or branch by name. **Needs attention** shows
+only worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks
+fail. **Uncommitted** shows only those with changed files. With both on, a worktree that matches
+either is shown. Collapsed repositories are searched too. If some worktrees could not be checked, or
+not yet, an empty list says so. It can't tell when pull request checks could not be read, because
+`gh` is missing or failed, nor does it say that those of remote repositories are not looked up.
 
 Point at a row, or move to it with Tab, to show the button at its end. It closes or detaches a
 session, removes a repository from AgentPanel, or removes a worktree; point at the button to see
@@ -133,12 +184,13 @@ program. A terminal can therefore keep running after its tab disappears.
 
 Close the current terminal with **Ctrl+W** on Windows and Linux, or **Cmd+W** on macOS, where
 Ctrl+W goes to the shell and deletes a word. AgentPanel asks first when closing would end an
-agent that is running or waiting for input, whether you use the close button on a tab or pane,
-the keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
-terminal in a worktree at once asks too. If agents there are still active, it says how many and
-always asks; if none are, **Don't ask again** turns off the question. Questions about closing or
-deleting start on **Cancel**, so a key meant for the terminal does not confirm them. Holding the
-shortcut closes only one tab. Detaching never asks.
+agent that is running or waiting for input, or another program that is printing or waiting at a
+question, such as a build. It asks whether you use the close button on a tab or pane, the
+keyboard, or the command palette. **Don't ask again** turns off that question. Closing every
+terminal in a worktree at once asks too. If agents there are still active, it says how many. It
+always asks while anything there is busy; otherwise **Don't ask again** turns off the question.
+Questions about closing or deleting start on **Cancel**, so a key meant for the terminal does not
+confirm them. Holding the shortcut closes only one tab. Detaching never asks.
 
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
 **Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It

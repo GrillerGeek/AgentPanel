@@ -11,25 +11,17 @@ import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
 import { NotesPanel } from "./components/NotesPanel";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { TelemetryBanner } from "./components/TelemetryBanner";
-import { useStore, worktreeLabels } from "./state/store";
-import { snapshotStates } from "./state/agentRuntime";
-import type { AgentState } from "./state/activity";
+import { useStore } from "./state/store";
+import { sortActiveSessions } from "./state/activity";
+import { tickAgents } from "./state/agentTicker";
 import { applyTheme, schemeBySlug } from "./themes/apply";
 import { runBenchmark } from "./lib/bench";
-import { notify } from "./lib/notify";
 import { runUpdateCheck } from "./lib/updater";
 import { initTelemetry } from "./lib/telemetry";
 import { applyVersionWindowTitle } from "./lib/appInfo";
 import { IS_MAC } from "./lib/platform";
 import { defaultShortcuts, matchAction } from "./lib/shortcuts";
 import "./App.css";
-
-/** Shallow-equal two paneId->state maps, to skip no-op ticker updates. */
-function sameAgentStatus(a: Record<string, AgentState>, b: Record<string, AgentState>): boolean {
-  const ak = Object.keys(a);
-  if (ak.length !== Object.keys(b).length) return false;
-  return ak.every((k) => a[k] === b[k]);
-}
 
 // Lazy-loaded so the heavy xterm engine and on-demand modals are split out of
 // the initial bundle (they only matter once a terminal opens / a modal opens).
@@ -197,42 +189,22 @@ function App() {
     void applyVersionWindowTitle();
   }, []);
 
-  // Recompute live agent states (running/idle/awaiting/exited) once a second and
-  // push to the store only when something changed. Runs even while hidden, so a
-  // background agent finishing/needing input is still detected (for notifications).
+  // Follow the agents once a second. Runs even while hidden, so a background agent
+  // finishing or needing input is still noticed. Also when the window gains or
+  // loses focus, since that decides what the user can see.
   useEffect(() => {
-    const t = setInterval(() => {
-      const next = snapshotStates(Date.now());
-      const st = useStore.getState();
-      const prev = st.agentStatus;
-      if (sameAgentStatus(prev, next)) return;
-
-      // Notify (OS + clickable in-app toast) when a NON-active agent newly needs
-      // input or finishes — that's the keystone from the UX study.
-      if (st.settings.notifications) {
-        const activePanes = new Set(
-          (st.terminals.find((tt) => tt.id === st.activeTabId)?.panes ?? []).map((p) => p.id),
-        );
-        for (const paneId of Object.keys(next)) {
-          const state = next[paneId];
-          if (
-            (state === "awaiting" || state === "exited") &&
-            prev[paneId] !== state &&
-            !activePanes.has(paneId)
-          ) {
-            const tab = st.terminals.find((tt) => tt.panes.some((p) => p.id === paneId));
-            if (!tab) continue;
-            const lbl = worktreeLabels(st.repositories, st.worktrees)[tab.worktreeId];
-            const where = lbl ? `${lbl.repo} / ${lbl.branch}` : tab.title;
-            const msg = state === "awaiting" ? `Agent needs input — ${where}` : `Agent finished — ${where}`;
-            st.pushToast(msg, "info", tab.id);
-            void notify("AgentPanel", msg);
-          }
-        }
-      }
-      st.setAgentStatus(next);
-    }, 1000);
-    return () => clearInterval(t);
+    const tick = () => tickAgents(Date.now(), document.hasFocus());
+    tick();
+    const t = setInterval(tick, 1000);
+    const onFocus = () => tickAgents(Date.now(), true);
+    const onBlur = () => tickAgents(Date.now(), false);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 
   // Status poll as a safety net — only while the window is visible (no git
@@ -264,9 +236,8 @@ function App() {
   }, [refreshStatuses]);
 
   // Poll PR/CI status less often (slower-changing, hits the network via gh),
-  // and only while visible.
+  // and only while visible. loadRepositories looks it up first.
   useEffect(() => {
-    void refreshPrs();
     const t = setInterval(() => {
       if (!document.hidden) void refreshPrs();
     }, 30000);
@@ -332,9 +303,9 @@ function App() {
       const action = matchAction(e, SHORTCUTS);
       const digit = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9";
       if (!action && !digit) return;
-      // Holding the close key closes one tab. Repeats are still taken, even with
-      // a question open or no tab left, so they never reach the shell or window.
-      if (action === "closeTerminal" && e.repeat) {
+      // Holding the key closes one tab, or moves on once. Repeats are still taken, even
+      // with a question open or no tab left, so they never reach the shell or window.
+      if ((action === "closeTerminal" || action === "nextWaiting") && e.repeat) {
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -354,7 +325,7 @@ function App() {
 
       // Jump across worktrees (sessions), not just tabs.
       if (action === "nextSession" || action === "prevSession") {
-        const order = [...new Set(terminals.map((tt) => tt.worktreeId))];
+        const order = sortActiveSessions(terminals.map((tt) => tt.worktreeId));
         if (order.length > 1) {
           take();
           const cur = terminals.find((tt) => tt.id === activeTabId)?.worktreeId ?? "";
@@ -368,7 +339,11 @@ function App() {
         return;
       }
 
-      if (action === "newTerminal" && activeTabId) {
+      if (action === "nextWaiting") {
+        // Taken even when nothing needs you, so it never reaches the shell.
+        take();
+        st.goToNextWaiting();
+      } else if (action === "newTerminal" && activeTabId) {
         take();
         st.duplicateActiveTerminal();
       } else if (action === "closeTerminal" && activeTabId) {

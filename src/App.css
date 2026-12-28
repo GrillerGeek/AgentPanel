@@ -316,6 +316,23 @@ body,
   text-overflow: ellipsis;
 }
 
+.needs-you {
+  flex: 0 0 auto;
+  height: var(--ctl-row);
+  padding: 0 8px;
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--yellow);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.needs-you:hover {
+  background: var(--bg-hover);
+}
+
 .repo-list {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -424,6 +441,10 @@ body,
 }
 .state-failed {
   color: var(--red);
+}
+.state-finished {
+  color: var(--fg-strong);
+  font-weight: 500;
 }
 
 .empty,
@@ -944,7 +965,7 @@ kbd {
   padding: 0 10px 8px;
 }
 .sidebar-search {
-  flex: 1 1 120px;
+  flex: 1 1 100%;
   min-width: 0;
   box-sizing: border-box;
   height: var(--ctl);
@@ -1290,7 +1311,7 @@ kbd {
   border-color: var(--accent);
 }
 
-/* ---- Agent state dots (running / idle / awaiting / exited) ---- */
+/* ---- Agent state dots (running / idle / awaiting / finished / exited) ---- */
 .agent-dot {
   flex: 0 0 auto;
   width: 8px;
@@ -1313,6 +1334,11 @@ kbd {
 }
 .agent-failed {
   background: var(--red);
+}
+/* A ring, so that it differs from the other neutral dots by shape. */
+.agent-finished {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--fg-strong);
 }
 .agent-awaiting {
   background: var(--yellow);
@@ -1540,6 +1566,39 @@ kbd {
 .terminal-pane:focus-visible,
 .terminal-pane :focus-visible {
   outline-color: transparent;
+}
+
+/* ---- Offer to restart an agent, below its terminal (StoppedBar.tsx) ----
+   In the page flow, so the terminal gives up the height. In a narrow split pane
+   the buttons go below the text, and long names wrap. */
+.stopped-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 8px;
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border);
+  font-size: var(--t-sm);
+}
+.stopped-bar-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stopped-bar .btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: var(--ctl-row);
+  padding: 2px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.stopped-bar .stopped-bar-close {
+  flex: 0 0 var(--ctl-row);
+  padding: 0;
 }
 
 /* ---- In-terminal find (Ctrl+F) ---- */

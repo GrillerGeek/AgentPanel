@@ -65,6 +65,8 @@ export async function createGhosttyRenderer(parent: HTMLElement, options: Render
     fit: () => restorer.fit(),
     resize: (cols, rows) => restorer.resize(cols, rows), focus: () => term.focus(), paste: (text) => term.paste(text),
     onData: (listener) => term.onData(listener), onTitleChange: titles.on, onError: errors.on,
+    // The experimental harness has no agents to follow.
+    onProgramStatus: () => ({ dispose() {} }),
     setKeyHandler: (handler) => term.attachCustomKeyEventHandler((event) => !handler(event)),
     isMouseTracking: () => term.wasmTerm?.hasMouseTracking() ?? false,
     getSelection() {

@@ -37,6 +37,9 @@ export interface TerminalRenderer {
   paste(text: string): void;
   onData(listener: (text: string) => void): Disposable;
   onTitleChange(listener: (title: string) => void): Disposable;
+  /** Raw OSC 7501 text (see `programStatus.ts`), as soon as it is parsed: before
+   *  the terminal's own reply to any query that comes after it. */
+  onProgramStatus(listener: (data: string) => void): Disposable;
   onError(listener: (error: Error) => void): Disposable;
   setKeyHandler(handler: (event: KeyboardEvent) => boolean): void;
   isMouseTracking(): boolean;

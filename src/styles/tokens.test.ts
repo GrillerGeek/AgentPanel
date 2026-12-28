@@ -46,6 +46,11 @@ it("aligns pull request rows with column widths that do not depend on the row, s
   for (const width of columns!) expect(width).toMatch(/^(\d+px|minmax\(0, \dfr\))$/);
 });
 
+it("gives the sidebar's search box a row of its own, above the filter buttons", () => {
+  expect(css).toMatch(/\n\.sidebar-filter \{[^}]*flex-wrap: wrap;/);
+  expect(css).toMatch(/\n\.sidebar-search \{[^}]*flex: 1 1 100%;/);
+});
+
 it("keeps 12 characters of the branch in the toolbar", () => {
   expect(css).toMatch(/\n\.ctx-branch \{[^}]*flex:[^;]*, 12ch\);/);
 });

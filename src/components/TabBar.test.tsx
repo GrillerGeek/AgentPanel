@@ -117,6 +117,18 @@ describe("TabBar notes toggle (issue #13)", () => {
   });
 });
 
+describe("TabBar status dot", () => {
+  it("marks a tab whose agent finished unseen, in words in the tooltip", () => {
+    const { container } = renderTabBar({ tabs: 2 });
+    act(() => useStore.setState({ agentStatus: { p2: "idle" }, unseenFinished: { p2: true } }));
+    const tab = container.querySelector<HTMLElement>("[data-tabid=t2]")!;
+    expect(tab.title).toContain("— finished");
+    expect(tab.querySelector(".agent-finished")).not.toBeNull();
+    act(() => useStore.getState().setActiveTab("t2"));
+    expect(tab.title).toContain("— idle");
+  });
+});
+
 describe("TabBar layout", () => {
   it("keeps Review, Notes and Settings outside the scrolling area", () => {
     renderTabBar({ tabs: 12 });
@@ -143,6 +155,11 @@ describe("TabBar layout", () => {
 });
 
 describe("TabBar button names", () => {
+  it("says where an agent button starts the agent", () => {
+    renderTabBar();
+    expect(button("claude")).toHaveAttribute("title", 'Run "claude" in a new terminal, or in this one if it can be reused');
+  });
+
   it("says whether Review and Notes are open", () => {
     renderTabBar({ diffOpen: true, notesOpen: false });
     expect(button("Review")).toHaveAttribute("aria-pressed", "true");

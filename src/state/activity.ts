@@ -1,19 +1,22 @@
-import type { Worktree, WorktreeStatus } from "../types";
+import type { Worktree } from "../types";
 
 /**
- * Per-agent lifecycle state, derived from PTY output timing + the recent output
- * tail (see `agentRuntime.ts`). Deliberately heuristic and conservative: we'd
- * rather under-claim "awaiting" than cry wolf (the report's honesty tension).
+ * Per-agent lifecycle state: what the agent reports about itself, or else derived
+ * from PTY output timing + the recent output tail (see `agentRuntime.ts`). The
+ * derived state is deliberately heuristic and conservative: we'd rather
+ * under-claim "awaiting" than cry wolf (the report's honesty tension).
  */
 export type AgentState = "running" | "idle" | "awaiting" | "exited" | "unknown" | "disconnected" | "failed";
 
 /** Higher = more deserving of your attention; used to aggregate panes. */
 const AGENT_STATE_RANK: Record<AgentState, number> = {
-  awaiting: 3,
+  awaiting: 5,
+  failed: 4,
+  disconnected: 3,
   exited: 2,
   running: 1,
   idle: 0,
-  unknown: 0, disconnected: 3, failed: 2,
+  unknown: 0,
 };
 
 // Strip ANSI / escape sequences so prompt matching works on plain text. Each
@@ -27,6 +30,10 @@ const RUNNING_MS = 1500;
 // even if the agent repaints its prompt periodically, but non-zero so we don't
 // flag mid-render.
 const SETTLE_MS = 400;
+
+// A killed agent never takes back a reported "working". A live one keeps printing
+// while it works, so after this much quiet the report is no longer believed.
+const REPORT_STALE_MS = 60_000;
 
 // Prompts that mean "an agent is waiting on you". Tuned against real Claude Code
 // / Codex permission prompts (a question header above a "❯ 1. Yes / 2. … / 3. No"
@@ -55,24 +62,77 @@ const AWAITING_PATTERNS: RegExp[] = [
   /\b1\.\s*yes\b/i,
 ];
 
+/** An agent's finish or exit: what to call the agent, and whether the user saw it. */
+export interface Finish {
+  name?: string;
+  seen: boolean;
+}
+
 export interface PaneRuntime {
+  /** An agent was started here (see `markAgentPane`). */
+  agent: boolean;
+  /** The command that starts the agent again. */
+  command?: string;
+  /** What the agent calls itself in its reports. */
+  reportedName?: string;
+  /** When a prompt, or an answer after the first prompt, was last sent to the agent. */
+  submittedAt?: number;
+  /** When Enter was last pressed or a question was last dealt with. */
+  sentAt?: number;
+  /** When a key was last used. */
+  inputAt?: number;
+  /** When the terminal last told the program that it gained or lost focus. */
+  focusAt?: number;
+  /** A key answered a question, and there was no Enter since. */
+  answering?: boolean;
+  /** What has been typed since the last Enter. */
+  line?: string;
+  /** The pane's own local shell is connected. */
+  shellConnected?: boolean;
+  /** The pane is no longer as a new terminal is (see `isUntouched`). */
+  used?: boolean;
+  /** What Herdr says, or that the connection is lost. */
   externalState?: AgentState;
+  /** The state as Herdr names it, which tells "done" from "idle". Null when it has
+   *  none, undefined before it said anything. */
+  herdrState?: string | null;
+  /** The agent has reported its status. Outlasts a `reported` that went stale. */
+  reports?: boolean;
+  /** What the program in a local pane last said about itself. */
+  reported?: AgentState;
+  /** It reported being done, and there was no work, question or Enter since. */
+  doneCounted?: boolean;
+  /** It reported being done, and nobody has asked yet (see `takeReportedDone`). */
+  reportedDone?: Finish;
   lastOutputAt: number;
+  /** The user has seen the agent's latest output. */
+  outputSeen?: boolean;
   tail: string;
   exited: boolean;
+  /** The agent that was running when the pane exited. */
+  exitedAgent?: Finish;
   code?: number;
+}
+
+export function reportIsStale(r: PaneRuntime, now: number): boolean {
+  return r.reported === "running" && now - r.lastOutputAt >= REPORT_STALE_MS;
+}
+
+/** Whether the recent text holds a question. Agent permission prompts are multi-line
+ *  boxes where the question sits several lines above the menu, so this searches
+ *  more than one line. */
+export function questionOnScreen(tail: string): boolean {
+  const text = tail.replace(ANSI, "").split(/\r?\n/).slice(-14).join("\n");
+  return AWAITING_PATTERNS.some((re) => re.test(text));
 }
 
 /** Derive an agent's state from its runtime snapshot at time `now`. */
 export function detectAgentState(r: PaneRuntime, now: number): AgentState {
   if (r.exited) return "exited";
   if (r.externalState) return r.externalState;
+  if (r.reported && !reportIsStale(r, now)) return r.reported;
   const quietMs = now - r.lastOutputAt;
-  // Search a wider window than a single prompt line: agent permission prompts are
-  // multi-line boxes where the question sits several lines above the menu.
-  const tail = r.tail.replace(ANSI, "");
-  const window = tail.split(/\r?\n/).slice(-14).join("\n");
-  const promptDetected = AWAITING_PATTERNS.some((re) => re.test(window));
+  const promptDetected = questionOnScreen(r.tail);
   // A detected prompt that has briefly settled = awaiting (even if still < the
   // running window, since the agent may repaint the prompt periodically).
   if (promptDetected && quietMs >= SETTLE_MS) return "awaiting";
@@ -89,9 +149,27 @@ export function aggregateAgentState(states: AgentState[]): AgentState | null {
   return best;
 }
 
+/** What a tab or session shows: its panes' state, or a finish nobody has seen. */
+export type SessionState = AgentState | "finished";
+
+/** The state to show for a tab or session with these panes. An unseen finish gives
+ *  way to panes that work, need you or failed, but not to idle or exited ones. An
+ *  exit nobody has seen still shows as an exit. */
+export function sessionState(
+  paneIds: string[],
+  status: Record<string, AgentState>,
+  unseenFinished: Record<string, true>,
+): SessionState | null {
+  const states = paneIds.map((id) => status[id]).filter(Boolean);
+  if (!paneIds.some((id) => unseenFinished[id] && status[id] !== "exited")) return aggregateAgentState(states);
+  const other = aggregateAgentState(states.filter((s) => s !== "idle" && s !== "unknown" && s !== "exited"));
+  return other ?? "finished";
+}
+
 /** What a session row says about its agent. */
-export function sessionStatusText(state: AgentState | null): string {
+export function sessionStatusText(state: SessionState | null): string {
   switch (state) {
+    case "finished": return "Finished";
     case "awaiting": return "Needs your input";
     case "running": return "Working";
     case "idle": return "Idle";
@@ -104,8 +182,9 @@ export function sessionStatusText(state: AgentState | null): string {
 }
 
 /** Short human label for tooltips. */
-export function agentStateLabel(state: AgentState): string {
+export function agentStateLabel(state: SessionState): string {
   switch (state) {
+    case "finished": return "finished";
     case "unknown": return "status not reported";
     case "disconnected": return "disconnected — reconnect to inspect";
     case "failed": return "agent reported an error";
@@ -120,71 +199,39 @@ export function agentStateLabel(state: AgentState): string {
   }
 }
 
-/**
- * Attention rank for the "Sessions" list. Deliberately collapses
- * running/idle into one bucket: an agent's output naturally comes in bursts, so
- * running↔idle flaps every few seconds and must never reorder rows (issue #14).
- * Only stable, meaningful states float a session up.
- */
-const SESSION_ATTENTION_RANK: Record<AgentState, number> = {
-  unknown: 0, disconnected: 2, failed: 2,
-  awaiting: 2,
-  exited: 1,
-  running: 0,
-  idle: 0,
-};
+/** Whether the user has something to do or look at: an agent that waits, failed, or
+ *  finished or exited unseen, or a pull request whose checks fail. */
+export function needsAttention({ state, unseenFinished, checks }: {
+  state: AgentState | null;
+  unseenFinished: boolean;
+  /** `PrInfo.checks` */
+  checks?: string;
+}): boolean {
+  return state === "awaiting" || state === "failed" || unseenFinished || checks === "failing";
+}
 
-/**
- * Order the "Sessions" list: sessions awaiting input first, then exited
- * (finished work to review), then everything else by most-recently-used, falling
- * back to first-appearance order so rows without an MRU stamp don't move.
- */
-export function sortActiveSessions(
-  order: string[],
-  stateByWorktree: Record<string, AgentState>,
-  mru: Record<string, number>,
-): string[] {
-  const pos = new Map(order.map((id, i) => [id, i]));
-  return [...order].sort((a, b) => {
-    const ra = stateByWorktree[a] ? SESSION_ATTENTION_RANK[stateByWorktree[a]] : 0;
-    const rb = stateByWorktree[b] ? SESSION_ATTENTION_RANK[stateByWorktree[b]] : 0;
-    if (ra !== rb) return rb - ra;
-    const ma = mru[a] ?? 0;
-    const mb = mru[b] ?? 0;
-    if (ma !== mb) return mb - ma;
-    return (pos.get(a) ?? 0) - (pos.get(b) ?? 0);
-  });
+/** Whether an agent in any of these panes needs the user. Asked per pane, because
+ *  the one state a tab or session shows can hide another pane's. */
+export function panesNeedAttention(
+  paneIds: string[],
+  status: Record<string, AgentState>,
+  unseenFinished: Record<string, true>,
+): boolean {
+  return paneIds.some((id) => needsAttention({ state: status[id] ?? null, unseenFinished: !!unseenFinished[id] }));
 }
 
 /**
- * Sidebar activity ranking. Higher score sorts higher, so the worktrees
- * most likely to need attention float to the top.
- *
- * Signals available today: an open terminal (an agent is likely running here)
- * and dirty-file count. Live agent state layers on top in the sidebar sort.
+ * The order of the "Sessions" list, given the worktree of each open tab: where a
+ * worktree's first tab is. An agent's state changes every few seconds, so rows must
+ * never move for it (issue #14), nor for being used.
  */
-export function worktreeActivityScore(wt: Worktree, hasTerminal: boolean, dirty: number): number {
-  if (hasTerminal && dirty > 0) return 4; // active agent with uncommitted work
-  if (hasTerminal) return 3; // terminal open (agent likely running)
-  if (dirty > 0) return 2; // uncommitted changes, no terminal
-  if (wt.isPrimary) return 1; // main worktree anchor
-  return 0; // idle
+export function sortActiveSessions(order: string[]): string[] {
+  return [...new Set(order)];
 }
 
-/**
- * Stable activity sort: by score desc, then primary-first, then name — so
- * equal-activity rows don't jitter as statuses poll.
- */
-export function sortWorktrees(
-  worktrees: Worktree[],
-  openWorktreeIds: Set<string>,
-  statuses: Record<string, WorktreeStatus>,
-): Worktree[] {
-  return [...worktrees].sort((a, b) => {
-    const sa = worktreeActivityScore(a, openWorktreeIds.has(a.id), statuses[a.id]?.dirty ?? 0);
-    const sb = worktreeActivityScore(b, openWorktreeIds.has(b.id), statuses[b.id]?.dirty ?? 0);
-    if (sa !== sb) return sb - sa;
-    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
+/** The order of a repository's worktrees: its own folder, then by name. Rows never
+ *  move for terminals or edits. */
+export function sortWorktrees(worktrees: Worktree[]): Worktree[] {
+  return [...worktrees].sort((a, b) =>
+    a.isPrimary !== b.isPrimary ? (a.isPrimary ? -1 : 1) : a.name.localeCompare(b.name));
 }

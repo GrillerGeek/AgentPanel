@@ -15,11 +15,26 @@ describe("matchAction", () => {
     expect(matchAction(key("t", { ctrlKey: true }), defaultShortcuts(false))).toBe("newTerminal");
   });
 
-  it("uses Cmd only for close and reopen on macOS", () => {
+  it("uses Cmd only for close, reopen and the next waiting agent on macOS", () => {
     const mac = defaultShortcuts(true);
     const other = defaultShortcuts(false);
     expect(mac.reopenTerminal).toBe("Meta+Shift+T");
-    expect({ ...mac, closeTerminal: "", reopenTerminal: "" }).toEqual({ ...other, closeTerminal: "", reopenTerminal: "" });
+    expect(mac.nextWaiting).toBe("Meta+Shift+A");
+    const same = { closeTerminal: "", reopenTerminal: "", nextWaiting: "" };
+    expect({ ...mac, ...same }).toEqual({ ...other, ...same });
+  });
+
+  it("binds each key once", () => {
+    for (const isMac of [true, false]) {
+      const keys = Object.values(defaultShortcuts(isMac));
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+  });
+
+  it("goes to the next waiting agent on Ctrl+Shift+A", () => {
+    expect(matchAction(key("A", { ctrlKey: true, shiftKey: true }), defaultShortcuts(false))).toBe("nextWaiting");
+    expect(matchAction(key("a", { metaKey: true, shiftKey: true }), defaultShortcuts(true))).toBe("nextWaiting");
+    expect(matchAction(key("a", { ctrlKey: true }), defaultShortcuts(false))).toBeNull();
   });
 
   it("ignores letter case, so Caps Lock doesn't change the shortcut", () => {

@@ -26,6 +26,11 @@ export interface Pane {
   /** command auto-run once this pane's shell spawns (agent quick-launch) */
   initialCommand?: string;
   runtime?: HerdrRuntime;
+  /** command that starts the agent running in this local pane again, or the one
+   *  that ran there when the app closed; saved with the session */
+  lastAgentCommand?: string;
+  /** that agent stopped when the app closed, and the user has not dealt with it yet */
+  stopped?: boolean;
 }
 
 export interface HerdrRuntime {
@@ -70,7 +75,7 @@ export interface TerminalTab {
   splitRatio?: number;
   /** optional user-assigned tab color (hex), shown as a left accent stripe */
   color?: string;
-  /** created via agent quick-launch (▶ claude / codex); eligible for auto-title */
+  /** an agent was started from the app in the first pane; eligible for auto-title */
   agent?: boolean;
   /** user renamed this tab; stop inheriting titles from the running program */
   titlePinned?: boolean;
@@ -101,7 +106,7 @@ export interface Settings {
   fontSize: number;
   /** sidebar width in px; drag the divider next to the sidebar to change */
   sidebarWidth: number;
-  /** OS + in-app notifications when a background agent finishes / needs input */
+  /** OS + in-app notifications when an agent out of view finishes, needs input or exits */
   notifications: boolean;
   /** agent tabs take their title from the running CLI session (OSC title) */
   autoTabTitles: boolean;

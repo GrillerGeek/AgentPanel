@@ -108,6 +108,7 @@ describe("CommandPalette command mode", () => {
     useStore.getState().updateSettings({ agentCommands: ["claude"] });
     render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "claude" } });
-    expect(screen.getByText("Run claude in a new terminal")).toBeInTheDocument();
+    expect(screen.getByText("Run claude")).toBeInTheDocument();
+    expect(screen.getByText("in a new terminal, or in this one if it can be reused")).toBeInTheDocument();
   });
 });

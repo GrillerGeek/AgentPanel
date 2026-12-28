@@ -7,6 +7,7 @@ export type ActionId =
   | "prevTab"
   | "nextSession"
   | "prevSession"
+  | "nextWaiting"
   | "quickOpen"
   | "palette";
 
@@ -24,6 +25,7 @@ export function defaultShortcuts(isMac: boolean): Record<ActionId, string> {
     prevTab: "Ctrl+Shift+Tab",
     nextSession: "Ctrl+Shift+ArrowDown",
     prevSession: "Ctrl+Shift+ArrowUp",
+    nextWaiting: isMac ? "Meta+Shift+A" : "Ctrl+Shift+A",
     quickOpen: "Ctrl+P",
     palette: "Ctrl+Shift+P",
   };

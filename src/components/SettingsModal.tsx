@@ -373,8 +373,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             <span>Agent notifications</span>
           </label>
           <small>
-            Notify (OS + in-app) when a background agent finishes or needs input. Click the in-app
-            toast to jump to that terminal.
+            Show an alert here and from your system when an agent finishes, needs your input or
+            exits, unless you are looking at its tab. Click the alert in AgentPanel to go to that
+            terminal. With this off, Sessions still shows which agents finished.
           </small>
         </div>
 
@@ -441,6 +442,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             <li><kbd>{IS_MAC ? "Cmd+Shift+T" : "Ctrl+Shift+T"}</kbd> Reopen closed terminal (starts a fresh shell)</li>
             <li><kbd>Ctrl+Tab</kbd> Next tab · <kbd>Ctrl+1–9</kbd> Select tab</li>
             <li><kbd>Ctrl+Shift+↓ / ↑</kbd> Switch session (worktree)</li>
+            <li><kbd>{IS_MAC ? "Cmd+Shift+A" : "Ctrl+Shift+A"}</kbd> Next agent that needs you</li>
             <li><kbd>Ctrl+F</kbd> Find in terminal</li>
           </ul>
         </div>
