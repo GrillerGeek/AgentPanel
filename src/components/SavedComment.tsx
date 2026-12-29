@@ -1,5 +1,7 @@
+import { useRef } from "react";
 import { useStore } from "../state/store";
 import { draftKey } from "../lib/diffDrafts";
+import { focusWhenGone } from "../lib/useFocusTrap";
 import type { DiffComment } from "../types";
 import { Button } from "./Button";
 import { CommentEditor } from "./CommentEditor";
@@ -14,6 +16,7 @@ export function SavedComment({
   openEditor,
   setOpenEditor,
   onClose,
+  afterDelete,
 }: {
   worktreeId: string;
   comment: DiffComment;
@@ -22,12 +25,20 @@ export function SavedComment({
   setOpenEditor: (key: string | null) => void;
   /** close the open editor and give the focus back */
   onClose: () => void;
+  /** finds what gets the focus from the button that deletes this */
+  afterDelete: () => HTMLElement | null | undefined;
 }) {
   const key = draftKey(worktreeId, comment.file, comment.line, comment.id);
   const hasUnsavedEdit = useStore((s) => s.diffDrafts[key] !== undefined);
   const updateDiffComment = useStore((s) => s.updateDiffComment);
   const removeDiffComment = useStore((s) => s.removeDiffComment);
   const setResolved = useStore((s) => s.setResolved);
+  /** Resolve, or the line that opens the resolved comment: each replaces the other. */
+  const resolvedRef = useRef<HTMLElement>(null);
+  const resolve = (button: HTMLElement, resolved: boolean) => {
+    focusWhenGone(button, () => resolvedRef.current);
+    setResolved(worktreeId, comment.id, resolved);
+  };
 
   if (openEditor === key) {
     return (
@@ -47,7 +58,10 @@ export function SavedComment({
       variant="quiet"
       aria-label="Delete comment"
       title="Delete comment"
-      onClick={() => removeDiffComment(worktreeId, comment.id)}
+      onClick={(e) => {
+        focusWhenGone(e.currentTarget, afterDelete);
+        removeDiffComment(worktreeId, comment.id);
+      }}
     >
       <Icon name="close" />
     </Button>
@@ -56,11 +70,11 @@ export function SavedComment({
   if (comment.resolved) {
     return (
       <details className="diff-resolved">
-        <summary>Resolved comment</summary>
+        <summary ref={resolvedRef}>Resolved comment</summary>
         <div className="diff-comment">
           <span className="diff-comment-body">{comment.body}</span>
           <div className="diff-comment-actions">
-            <Button variant="quiet" onClick={() => setResolved(worktreeId, comment.id, false)}>Reopen</Button>
+            <Button variant="quiet" onClick={(e) => resolve(e.currentTarget, false)}>Reopen</Button>
             {deleteButton}
           </div>
         </div>
@@ -76,7 +90,7 @@ export function SavedComment({
       <div className="diff-comment-actions">
         {comment.sentAt && (
           <>
-            <Button variant="quiet" onClick={() => setResolved(worktreeId, comment.id, true)}>Resolve</Button>
+            <Button ref={(el) => { resolvedRef.current = el; }} variant="quiet" onClick={(e) => resolve(e.currentTarget, true)}>Resolve</Button>
             <SendAgain worktreeId={worktreeId} commentId={comment.id} />
           </>
         )}

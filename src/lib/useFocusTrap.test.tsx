@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { lazy, StrictMode, Suspense, useRef, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEscapeToClose } from "./useEscapeToClose";
 import { useFocusTrap } from "./useFocusTrap";
@@ -95,6 +95,17 @@ describe("returning the focus", () => {
     rerender(page("Terminal"));
     expect(other).toHaveFocus();
     expect(opener).not.toHaveBeenCalled(); // not taken and then restored by React
+    other.remove();
+  });
+
+  it("leaves a key alone that is held where the focus stays", () => {
+    const { rerender } = render(page("Terminal", <Modal name="Palette" />));
+    const other = document.body.appendChild(document.createElement("input"));
+    act(() => other.focus());
+    fireEvent.keyDown(other, { key: "a" });
+    rerender(page("Terminal"));
+    expect(fireEvent.keyDown(other, { key: "a", repeat: true })).toBe(true);
+    fireEvent.keyUp(other, { key: "a" });
     other.remove();
   });
 
@@ -200,12 +211,13 @@ describe("Tab", () => {
   /** What Tab visits, starting on the dialog, until it is back at the first stop. */
   async function visited(shift = false) {
     const names: string[] = [];
-    for (;;) {
+    for (let i = 0; i < 20; i++) { // more than there are, so that a failure ends too
       await userEvent.tab({ shift });
       const name = document.activeElement!.getAttribute("aria-label")!;
-      if (names.includes(name)) return names;
+      if (names.includes(name)) break;
       names.push(name);
     }
+    return names;
   }
 
   it("visits every kind of control once, and skips what can't be used", async () => {

@@ -27,6 +27,7 @@ import "./lib/keyRecorder"; // listens before the shortcuts below
 import { isBenchmarkKey, matchAction, matchTab, settingsTitle } from "./lib/shortcuts";
 import { currentShortcuts, useShortcuts } from "./lib/useShortcuts";
 import { applyUiZoom } from "./lib/uiZoom";
+import { isModalOpen } from "./lib/useEscapeToClose";
 import { useFocusAfterClose } from "./lib/useFocusTrap";
 import "./App.css";
 
@@ -354,12 +355,6 @@ function App() {
         st.zoom(zoom);
         return;
       }
-      if (document.querySelector(".palette-backdrop")) return; // a modal is open
-      const { terminals, activeTabId } = st;
-      // Tab navigation is scoped to the active worktree (the tabs actually shown).
-      const activeWt = terminals.find((t) => t.id === activeTabId)?.worktreeId ?? null;
-      const wtTabs = terminals.filter((t) => t.worktreeId === activeWt);
-      const idx = wtTabs.findIndex((t) => t.id === activeTabId);
 
       const take = () => {
         e.preventDefault();
@@ -368,10 +363,15 @@ function App() {
 
       if (isRegion) {
         take();
-        // An open menu keeps the focus.
-        if (!document.querySelector(".ctx-menu-backdrop")) cycleRegion(action === "nextRegion" ? 1 : -1);
+        if (!isModalOpen()) cycleRegion(action === "nextRegion" ? 1 : -1);
         return;
       }
+      if (isModalOpen()) return;
+      const { terminals, activeTabId } = st;
+      // Tab navigation is scoped to the active worktree (the tabs actually shown).
+      const activeWt = terminals.find((t) => t.id === activeTabId)?.worktreeId ?? null;
+      const wtTabs = terminals.filter((t) => t.worktreeId === activeWt);
+      const idx = wtTabs.findIndex((t) => t.id === activeTabId);
 
       // Jump across worktrees (sessions), not just tabs.
       if (action === "nextSession" || action === "prevSession") {
@@ -567,8 +567,10 @@ function App() {
         <Toasts />
       </div>
       {/* In the page flow: the terminals above give up the height. */}
-      <UpdateBanner />
-      <TelemetryBanner />
+      <div data-region="banners" role="group" aria-label="Notices">
+        <UpdateBanner />
+        <TelemetryBanner />
+      </div>
     </div>
   );
 }

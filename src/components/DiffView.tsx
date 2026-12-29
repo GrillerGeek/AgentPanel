@@ -177,6 +177,7 @@ export function DiffView({
           comment={comment}
           {...editing}
           onClose={() => closeEditor(focusEdit(draftKey(worktreeId, file, comment.line, comment.id)))}
+          afterDelete={focusLine(line)}
         />
       ),
     })),
@@ -196,6 +197,7 @@ export function DiffView({
             : { file, line: placed, ...anchorAt(lines, placed) }}
           {...editing}
           onClose={() => closeEditor(focusLine(placed))}
+          afterDelete={focusLine(placed)}
         />
       ),
     })),
@@ -246,6 +248,7 @@ export function DiffView({
             comment={c}
             {...editing}
             onClose={() => closeEditor(focusEdit(draftKey(worktreeId, file, null, c.id)))}
+            afterDelete={focusLine(null)}
           />
         ))}
 
@@ -255,7 +258,8 @@ export function DiffView({
             draftKey={fileKey}
             place={{ file, line: null, code: "" }}
             {...editing}
-            onClose={() => closeEditor(() => fileButtonRef.current)}
+            onClose={() => closeEditor(focusLine(null))}
+            afterDelete={focusLine(null)}
           />
         )}
       </div>

@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import { IS_MAC } from "../lib/platform";
 import { ariaShortcut, withShortcut } from "../lib/shortcuts";
+import { focusWhenGone } from "../lib/useFocusTrap";
 import { useShortcuts } from "../lib/useShortcuts";
 import {
   agentStateLabel,
@@ -32,6 +33,7 @@ export function ActiveSessions() {
   const goToNextWaiting = useStore((s) => s.goToNextWaiting);
   const requestCloseSession = useStore((s) => s.requestCloseSession);
   const { nextWaiting } = useShortcuts();
+  const listRef = useRef<HTMLUListElement>(null);
 
   // Distinct worktrees with terminals, with terminal counts (a split tab has two)
   // and an aggregated agent state (most attention-worthy pane wins).
@@ -66,8 +68,8 @@ export function ActiveSessions() {
           </button>
         )}
       </div>
-      <ul className="session-list" role="list" aria-label="Sessions">
-        {order.map((worktreeId) => {
+      <ul ref={listRef} className="session-list" role="list" aria-label="Sessions">
+        {order.map((worktreeId, index) => {
           const remoteTab = terminals.find((t) => t.worktreeId === worktreeId && t.remote);
           const imported = terminals.find((t) => t.worktreeId === worktreeId && t.attachment);
           const detaches = !!(imported || remoteTab);
@@ -104,7 +106,13 @@ export function ActiveSessions() {
                 className="icon-btn row-action"
                 aria-label={`${detaches ? "Detach" : "Close"} ${branch}${repo ? ` ${detaches ? "from" : "in"} ${repo}` : ""}`}
                 title={detaches ? "Detach terminals (leave programs running)" : "Close all terminals in this worktree"}
-                onClick={() => void requestCloseSession(worktreeId)}
+                onClick={(e) => {
+                  focusWhenGone(e.currentTarget, () => {
+                    const left = [...(listRef.current?.querySelectorAll<HTMLElement>(".session") ?? [])];
+                    return left[index] ?? left.at(-1);
+                  });
+                  void requestCloseSession(worktreeId);
+                }}
               >
                 <Icon name="close" />
               </button>

@@ -1,9 +1,9 @@
 import { useStore } from "../state/store";
 import { tabStops } from "./tabStops";
-import { swallowHeldKey } from "./useEscapeToClose";
+import { keepFocusInDialog, swallowHeldKey } from "./useEscapeToClose";
 
 /** The areas of the window that F6 visits, in order: the values of `data-region`. */
-const REGIONS = ["sidebar", "tabs", "terminal", "panel", "toasts"];
+const REGIONS = ["sidebar", "tabs", "terminal", "panel", "toasts", "banners"];
 
 /** How to focus each pane that has loaded. */
 const paneFocus = new Map<string, () => boolean>();
@@ -20,8 +20,10 @@ document.addEventListener("focusin", ({ target }) => {
   // Not the region itself, which a click on its text focuses: F6 would show nothing there.
   if (region && !target.dataset.region) lastFocused.set(region, target);
   const pane = target.closest<HTMLElement>("[data-pane]")?.dataset.pane;
-  if (pane) recentPanes = [pane, ...recentPanes.filter((id) => id !== pane)];
+  if (pane) setLastPane(pane);
 });
+
+const setLastPane = (pane: string) => { recentPanes = [pane, ...recentPanes.filter((id) => id !== pane)]; };
 
 const regionOf = (el: Element | null) => el?.closest<HTMLElement>("[data-region]")?.dataset.region;
 
@@ -36,9 +38,19 @@ export function registerPaneFocus(paneId: string, focus: () => boolean): () => v
   };
 }
 
-/** Focus the pane of the active tab that last had the focus, else its first.
- *  False if there is none, or it can't take the focus, as before it has loaded. */
+/** Call this before focusing the terminal of a pane. True if a dialog is open: the focus
+ *  stays in that, and goes to this pane when it closes. */
+export function waitForDialog(paneId?: string): boolean {
+  if (!keepFocusInDialog()) return false;
+  if (paneId) setLastPane(paneId);
+  return true;
+}
+
+/** Focus the pane of the active tab that last had the focus, else its first, or if a
+ *  dialog is open do so when it closes. False if there is none, or it can't take the
+ *  focus, as before it has loaded. */
 export function focusActiveTerminal(): boolean {
+  if (waitForDialog()) return true;
   const { terminals, activeTabId } = useStore.getState();
   const panes = terminals.find((t) => t.id === activeTabId)?.panes.map((p) => p.id) ?? [];
   const focus = paneFocus.get(recentPanes.find((id) => panes.includes(id)) ?? panes[0]);

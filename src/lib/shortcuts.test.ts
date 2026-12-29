@@ -217,8 +217,8 @@ describe("checkBinding", () => {
   it.each([
     ["macOS", true, TERMINAL, [...both, "Meta+C", "Meta+V", "Meta+X", "Meta+A"]],
     ["Windows", false, TERMINAL, both],
-    ["macOS", true, SYSTEM, ["Meta+Q", "Meta+H", "Meta+M", "Meta+Tab", "Meta+Space"]],
-    ["Windows", false, SYSTEM, ["Alt+F4", "Alt+Tab", "Meta+K", "Ctrl+Meta+K", "Meta+F5"]],
+    ["macOS", true, SYSTEM, ["Meta+Q", "Meta+H", "Alt+Meta+H", "Meta+M", "Meta+Tab", "Meta+Space", "Meta+Z", "Meta+Shift+Z", "Ctrl+Meta+F"]],
+    ["Windows", false, SYSTEM, ["Alt+F4", "Alt+Tab", "Alt+Space", "Ctrl+Escape", "Meta+K", "Ctrl+Meta+K", "Meta+F5"]],
     ["macOS", true, MODIFIER, plain],
     ["Windows", false, MODIFIER, plain],
     ["macOS", true, "Already used by Select tab.", ["Meta+1", "Meta+9"]],

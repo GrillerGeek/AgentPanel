@@ -193,6 +193,26 @@ describe("closing what has the focus", () => {
   });
 });
 
+describe("an open tab menu", () => {
+  it("keeps the tab shortcuts from acting behind it, and closes on Escape from anywhere", async () => {
+    act(() => useStore.setState((st) => ({
+      terminals: [...st.terminals, { ...st.terminals[0], id: "t2", title: "other", panes: [{ id: "p3" }] }],
+    })));
+    const name = openTabMenu();
+    const press = (key: string) => act(async () => void fireEvent.keyDown(document.activeElement!, { key, ctrlKey: true }));
+    for (const key of ["w", "t", "Tab"]) await press(key);
+    expect(s().confirmState).toBeNull();
+    expect(s().terminals.map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(s().activeTabId).toBe("t1");
+    expect(name).toHaveFocus();
+    act(() => name.blur());
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(name).not.toBeInTheDocument();
+    await press("Tab");
+    expect(s().activeTabId).toBe("t2");
+  });
+});
+
 describe("F6", () => {
   it("moves between the areas, from inside a terminal too, and keeps the key from the program", () => {
     act(() => useStore.setState({ notesOpen: true }));
@@ -226,6 +246,21 @@ describe("F6", () => {
     const name = openTabMenu();
     f6();
     expect(name).toHaveFocus();
+  });
+
+  it("visits the update notice while it is shown", () => {
+    act(() => useStore.setState({ updateStatus: "ready", updateVersion: "9.9.9" }));
+    focus(pane("p1"));
+    f6();
+    expect(button("Later")).toHaveFocus();
+    f6();
+    expect(document.activeElement!.closest("[data-region]")).toHaveAttribute("aria-label", "Sidebar");
+    f6({ shiftKey: true });
+    expect(button("Later")).toHaveFocus();
+    act(() => useStore.setState({ updateStatus: "idle", updateVersion: null }));
+    focus(pane("p1"));
+    f6();
+    expect(document.activeElement!.closest("[data-region]")).toHaveAttribute("aria-label", "Sidebar");
   });
 
   it("goes to Settings on the empty screen", () => {

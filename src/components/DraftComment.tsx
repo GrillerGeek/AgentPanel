@@ -1,4 +1,5 @@
 import { useStore } from "../state/store";
+import { focusWhenGone } from "../lib/useFocusTrap";
 import type { DiffComment } from "../types";
 import { Button } from "./Button";
 import { CommentEditor } from "./CommentEditor";
@@ -12,6 +13,7 @@ export function DraftComment({
   openEditor,
   setOpenEditor,
   onClose,
+  afterDelete,
 }: {
   worktreeId: string;
   draftKey: string;
@@ -22,6 +24,8 @@ export function DraftComment({
   setOpenEditor: (key: string | null) => void;
   /** close the open editor and give the focus back */
   onClose: () => void;
+  /** finds what gets the focus from the button that deletes this */
+  afterDelete: () => HTMLElement | null | undefined;
 }) {
   const text = useStore((s) => s.diffDrafts[draftKey]);
   const addDiffComment = useStore((s) => s.addDiffComment);
@@ -46,7 +50,15 @@ export function DraftComment({
       <Button variant="quiet" aria-label="Edit draft" data-edit={draftKey} onClick={() => setOpenEditor(draftKey)}>
         Edit
       </Button>
-      <Button variant="quiet" aria-label="Delete draft" title="Delete draft" onClick={() => setDiffDraft(draftKey, "")}>
+      <Button
+        variant="quiet"
+        aria-label="Delete draft"
+        title="Delete draft"
+        onClick={(e) => {
+          focusWhenGone(e.currentTarget, afterDelete);
+          setDiffDraft(draftKey, "");
+        }}
+      >
         <Icon name="close" />
       </Button>
     </div>

@@ -7,9 +7,8 @@ import {
 import { useShortcuts } from "../lib/useShortcuts";
 import { useStore } from "../state/store";
 import { Button } from "./Button";
-import { Shortcut } from "./Shortcut";
 
-/** What a screen reader says for a row. */
+/** What a screen reader says for a row, whose visible text is hidden from it. */
 const describe = (label: string, binding: string) => `${label}, ${spokenShortcut(binding, IS_MAC) || "no shortcut"}`;
 
 /** Takes the next key press that can be a shortcut. No other shortcut works until it is gone. */
@@ -96,7 +95,7 @@ function ShortcutRow({ action, hintId, onChanged }: { action: ActionId; hintId: 
   return (
     <li>
       <div className="shortcut-row" role="group" aria-label={describe(label, binding)}>
-        <span className="shortcut-name">{label}</span>
+        <span className="shortcut-name" aria-hidden="true">{label}</span>
         {recording ? (
           <ShortcutField
             label={label}
@@ -112,7 +111,9 @@ function ShortcutRow({ action, hintId, onChanged }: { action: ActionId; hintId: 
           />
         ) : (
           <>
-            {binding ? <Shortcut binding={binding} /> : <span className="shortcut-none">None</span>}
+            {binding
+              ? <kbd aria-hidden="true">{formatShortcut(binding, IS_MAC)}</kbd>
+              : <span className="shortcut-none" aria-hidden="true">None</span>}
             <Button
               ref={changeRef}
               variant="quiet"
@@ -191,8 +192,8 @@ export function ShortcutSettings() {
             {action === "prevTab" && (
               <li>
                 <div className="shortcut-row" role="group" aria-label={describe("Select tab", tabKeys(IS_MAC))}>
-                  <span className="shortcut-name">Select tab</span>
-                  <Shortcut binding={tabKeys(IS_MAC)} />
+                  <span className="shortcut-name" aria-hidden="true">Select tab</span>
+                  <kbd aria-hidden="true">{formatShortcut(tabKeys(IS_MAC), IS_MAC)}</kbd>
                   <span className="shortcut-none">Can&apos;t be changed</span>
                 </div>
               </li>

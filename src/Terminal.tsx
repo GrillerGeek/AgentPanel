@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./components/Button";
 import { Icon } from "./components/Icon";
 import { StoppedBar } from "./components/StoppedBar";
@@ -16,7 +16,7 @@ import {
 import { useStore } from "./state/store";
 import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteCommandRun, noteProgramReport, noteShellConnected, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
 import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
-import { focusShownTab, registerPaneFocus } from "./lib/focusRegions";
+import { focusShownTab, registerPaneFocus, waitForDialog } from "./lib/focusRegions";
 import { swallowHeldKey } from "./lib/useEscapeToClose";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
@@ -104,6 +104,8 @@ export function TerminalPane({
   const sessionRef = useRef<TerminalConnection | null>(null);
   /** Retry or Reconnect, there while the terminal is not usable. */
   const retryRef = useRef<HTMLButtonElement>(null);
+  /** The focus went from that button to the terminal, which hasn't connected since. */
+  const retried = useRef(false);
   const [connectionError, setConnectionError] = useState("");
   const [reconnect, setReconnect] = useState(0);
   /** A local shell is there to run a command (see `runInPane`). */
@@ -130,6 +132,7 @@ export function TerminalPane({
 
   /** Focus the terminal, or if it failed the button that tries again. */
   const focusTerminal = () => {
+    if (waitForDialog(paneId)) return true;
     swallowHeldKey();
     const target = retryRef.current ?? termRef.current;
     target?.focus();
@@ -193,7 +196,8 @@ export function TerminalPane({
     let connection: TerminalConnection | null = null;
     let ready = false;
     let lost = false;
-    if (retryRef.current === document.activeElement) {
+    retried.current = retryRef.current === document.activeElement;
+    if (retried.current) {
       swallowHeldKey();
       term.focus(); // the button goes now
     }
@@ -336,6 +340,7 @@ export function TerminalPane({
       connection = opened;
       ready = !lost;
       sessionRef.current = opened;
+      if (ready) retried.current = false;
       if (paneId) setPaneSession(paneId, opened.id);
       if (paneId && !runtime && ready) {
         noteShellConnected(paneId, restoredText || !!initialCommand);
@@ -486,6 +491,13 @@ export function TerminalPane({
     const id = requestAnimationFrame(focusShownTab);
     return () => cancelAnimationFrame(id);
   }, [autoFocus]);
+
+  // It failed again: back to the button, unless the focus has left the terminal.
+  useLayoutEffect(() => {
+    if (!connectionError || !retried.current) return;
+    retried.current = false;
+    if (containerRef.current?.contains(document.activeElement)) focusTerminal();
+  }, [connectionError]);
 
   // After the effect that makes the terminal, and kept through a reconnect.
   useEffect(() => {

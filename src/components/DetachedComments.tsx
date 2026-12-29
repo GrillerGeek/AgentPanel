@@ -43,15 +43,18 @@ export function DetachedComments({ worktreeId, comments, files }: {
   const goneFiles = [...new Set([...goneComments, ...goneDrafts].map((c) => c.file))];
   if (goneFiles.length === 0) return null;
 
-  const editing = { worktreeId, openEditor, setOpenEditor };
-  // Without its Edit button, the first control that is left here, or else in the panel.
-  const close = (key: string) => {
-    const panel = listRef.current?.closest<HTMLElement>("[data-region]");
-    closeEditor(() => {
-      const rest = listRef.current ?? panel;
-      return editButton(listRef.current, key) ?? (rest ? tabStops(rest)[0] : null);
-    });
+  /** The first control that is left here, or else in the panel. */
+  const firstLeft = () => {
+    const rest = listRef.current ?? document.querySelector<HTMLElement>('[data-region="panel"]');
+    return rest && tabStops(rest)[0];
   };
+  const editing = { worktreeId, openEditor, setOpenEditor, afterDelete: firstLeft };
+  // To its Edit button, which for a saved draft is that of the new comment.
+  const close = (key: string) => closeEditor(() => {
+    const added = useStore.getState().diffComments[worktreeId]?.find((c) => !comments.some(({ id }) => id === c.id));
+    const editKey = added ? draftKey(worktreeId, added.file, added.line, added.id) : key;
+    return editButton(listRef.current, editKey) ?? firstLeft();
+  });
   return (
     <section ref={listRef} className="diff-gone" aria-labelledby="diff-gone-title">
       <h3 id="diff-gone-title">No longer in this diff</h3>

@@ -7,6 +7,8 @@ import { Icon } from "./Icon";
 
 const SHOWN_MS = 6000;
 
+const textId = (toast: Toast) => `toast-text-${toast.id}`;
+
 /** The messages in the corner. They vanish by themselves, but not while the focus or
  *  the pointer is on them, and never take the focus. */
 export function Toasts() {
@@ -29,8 +31,9 @@ export function Toasts() {
     else focusFallback();
   };
 
-  // Screen readers only notice new text in a region that was there before.
-  const announced = (kind: Toast["kind"]) => toasts.filter((t) => t.kind === kind).map((t) => <div key={t.id}>{t.message}</div>);
+  // Screen readers only notice new text in a region that was there before. This is their one
+  // copy of the message, and describes the buttons: the visible one is hidden from them.
+  const announced = (kind: Toast["kind"]) => toasts.filter((t) => t.kind === kind).map((t) => <div key={t.id} id={textId(t)}>{t.message}</div>);
 
   return (
     <div
@@ -69,10 +72,15 @@ function ToastItem({ toast, held, onClose }: { toast: Toast; held: boolean; onCl
       title={focusTabId ? undefined : "Dismiss"}
       onClick={() => onClose(true)}
     >
-      {focusTabId ? <button className="toast-go" title="Go to this terminal">{message}</button> : <span aria-hidden>{message}</span>}
+      {focusTabId ? (
+        <button className="toast-go" aria-label="Go to this terminal" aria-describedby={textId(toast)} title="Go to this terminal">
+          <span aria-hidden>{message}</span>
+        </button>
+      ) : <span aria-hidden>{message}</span>}
       <button
         className="toast-close"
-        aria-label={`Dismiss: ${message}`}
+        aria-label="Dismiss"
+        aria-describedby={textId(toast)}
         title="Dismiss"
         onClick={(e) => {
           e.stopPropagation();

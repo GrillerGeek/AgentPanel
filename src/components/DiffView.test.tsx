@@ -493,6 +493,9 @@ describe("saving with the keyboard", () => {
     ["Cmd+Enter on macOS", true, { metaKey: true }, 1],
     ["Win+Enter elsewhere", false, { metaKey: true }, 0],
     ["Enter alone", false, {}, 0],
+    ["Ctrl+Shift+Enter", false, { ctrlKey: true, shiftKey: true }, 0],
+    ["Cmd+Shift+Enter on macOS", true, { metaKey: true, shiftKey: true }, 0],
+    ["AltGr+Enter, which Windows reports as Ctrl+Alt+Enter", false, { ctrlKey: true, altKey: true }, 0],
     ["Ctrl+Enter while composing", false, { ctrlKey: true, isComposing: true }, 0],
     // WebKit sends the Enter that ends a composition after compositionend.
     ["Ctrl+Enter that ends a composition in WebKit", false, { ctrlKey: true, keyCode: 229 }, 0],
@@ -842,6 +845,71 @@ describe("commenting without a mouse", () => {
       }
     }
     expect(saved().map((c) => c.body)).toEqual(["One!", "All!"]);
+  });
+
+  describe("a button that goes with what it did", () => {
+    const comment = { id: "c1", file: "src/a.ts", line: 18, code: "const added = 1;", body: "One" };
+    const show1 = async (...comments: object[]) => {
+      useStore.setState({ diffComments: { [WORKTREE_ID]: comments as never } });
+      await show();
+    };
+    const pressEnter = (name: string) => {
+      act(() => button(name).focus());
+      return userEvent.keyboard("{Enter}");
+    };
+
+    it("gives the focus to the line, or to the file, when it deletes a comment", async () => {
+      await show1(comment, { ...comment, id: "c2", line: null, code: "", body: "All" });
+      act(() => screen.getAllByRole("button", { name: "Delete comment" })[1].focus());
+      await userEvent.keyboard("{Enter}");
+      expect(button("Comment on line 18")).toHaveFocus();
+      await pressEnter("Delete comment");
+      expect(button(FILE)).toHaveFocus();
+      expect(saved()).toEqual([]);
+    });
+
+    it("moves between Resolve and the resolved comment", async () => {
+      await show1({ ...comment, sentAt: 1 });
+      await pressEnter("Resolve");
+      const summary = screen.getByText("Resolved comment");
+      expect(summary).toHaveFocus();
+      act(() => { summary.closest("details")!.open = true; });
+      await pressEnter("Reopen");
+      expect(button("Resolve")).toHaveFocus();
+    });
+
+    it("gives the focus to the file when it deletes a draft that has no line", async () => {
+      useStore.setState({ diffDrafts: { [draftKey(WORKTREE_ID, "src/a.ts", 18, { code: "other()" })]: "Half" } });
+      await show();
+      await pressEnter("Delete draft");
+      expect(drafts()).toEqual([]);
+      expect(button(FILE)).toHaveFocus();
+    });
+
+    it("deletes one comment however long the key is held", async () => {
+      await show1(comment);
+      const remove = button("Delete comment");
+      act(() => remove.focus());
+      fireEvent.keyDown(remove, { key: "Enter" });
+      fireEvent.click(remove); // as the browser does for Enter
+      const line = button(/^Comment on line 18/);
+      await waitFor(() => expect(line).toHaveFocus());
+      expect(fireEvent.keyDown(line, { key: "Enter", repeat: true })).toBe(false);
+      fireEvent.keyUp(line, { key: "Enter" });
+    });
+
+    it("leaves the focus alone if it is elsewhere", async () => {
+      await show1(comment);
+      act(() => button(FILE).focus());
+      fireEvent.click(button("Delete comment"));
+      await act(async () => {});
+      expect(button(FILE)).toHaveFocus();
+      act(() => (document.activeElement as HTMLElement).blur());
+      act(() => useStore.setState({ diffComments: { [WORKTREE_ID]: [comment] } }));
+      fireEvent.click(button("Delete comment"));
+      await act(async () => {});
+      expect(document.body).toHaveFocus();
+    });
   });
 
   it("acts once on a held key", async () => {

@@ -167,7 +167,10 @@ function refusal(binding: string, isMac: boolean, isWindows: boolean): string | 
     isOneOf("Ctrl+C", "Ctrl+D", "Ctrl+Z", "Ctrl+V", "Ctrl+Shift+C", "Ctrl+Shift+V", "Ctrl+[") ||
     (isMac && isOneOf("Meta+C", "Meta+V", "Meta+X", "Meta+A"))
   ) return "Terminals need this shortcut.";
-  if (isMac ? isOneOf("Meta+Q", "Meta+H", "Meta+M", "Meta+Tab", "Meta+Space") : meta || isOneOf("Alt+F4", "Alt+Tab")) {
+  // On macOS also the keys of the app's menu (see macos_menu in lib.rs), which gets them first.
+  if (isMac
+    ? isOneOf("Meta+Q", "Meta+H", "Alt+Meta+H", "Meta+M", "Meta+Tab", "Meta+Space", "Meta+Z", "Meta+Shift+Z", "Ctrl+Meta+F")
+    : meta || isOneOf("Alt+F4", "Alt+Tab", "Alt+Space", "Ctrl+Escape")) {
     return "Your system uses this shortcut.";
   }
   if (/^[1-9]$/.test(parsed.key) && mods.join() === (isMac ? "Meta" : "Ctrl")) return inUse("Select tab");

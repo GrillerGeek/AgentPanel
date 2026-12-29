@@ -557,8 +557,54 @@ it("says that quick open is reading the files until it has them", async () => {
   expect(status).toHaveTextContent(/^No matches$/);
 });
 
+describe("an open dialog keeps the focus", () => {
+  const other = terminal(3, { worktreeId: "/api", cwd: "/api", title: "main" });
+
+  it("when a message is clicked that goes to another tab, until a question is answered", async () => {
+    await renderWholeApp();
+    focus(pane("p1"));
+    act(() => void s().requestConfirm({ message: "Remove?", danger: true }));
+    act(() => s().pushToast("claude needs your input", "info", "t2"));
+    await userEvent.click(document.querySelector(".toast-go")!);
+    await nextFrames();
+    expect(s().activeTabId).toBe("t2");
+    expect(screen.getByRole("dialog", { name: "Remove?" })).toContainElement(document.activeElement as HTMLElement);
+    await userEvent.keyboard("y");
+    expect(pane("p2")).toHaveValue("");
+    act(() => s().resolveConfirm(false));
+    expect(pane("p2")).toHaveFocus();
+  });
+
+  it("when a tab is shown behind Settings, which then closes to the terminal", async () => {
+    await renderWholeApp();
+    await userEvent.click(button("Settings"));
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    act(() => s().setActiveTab("t2"));
+    await nextFrames();
+    expect(settings).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(settings).not.toBeInTheDocument();
+    expect(pane("p2")).toHaveFocus();
+  });
+
+  it("when a command from the palette over Settings goes to another session", async () => {
+    await renderWholeApp({ tabs: [terminal(1), other] });
+    await userEvent.click(button("Settings"));
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    press("P", { ctrlKey: true, shiftKey: true });
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await userEvent.keyboard("go to main{Enter}");
+    await nextFrames();
+    expect(s().activeTabId).toBe("t3");
+    expect(settings).toContainElement(document.activeElement as HTMLElement);
+    await userEvent.keyboard("{Escape}");
+    expect(pane("p3")).toHaveFocus();
+  });
+});
+
 describe("toasts", () => {
   afterEach(() => vi.useRealTimers());
+  const dismiss = (message: string) => screen.getByRole("button", { name: "Dismiss", description: message });
   const push = (...args: Parameters<ReturnType<typeof s>["pushToast"]>) => act(() => s().pushToast(...args));
 
   it("are read out politely, or at once for errors, from regions that are always there", async () => {
@@ -574,17 +620,30 @@ describe("toasts", () => {
     expect(pane("p1")).toHaveFocus();
   });
 
+  it("have their message once for screen readers, and buttons that say what they do about it", async () => {
+    await renderWholeApp();
+    push("claude needs your input", "info", "t2");
+    push("Couldn't push");
+    const box = document.querySelector(".toasts")!;
+    for (const message of ["claude needs your input", "Couldn't push"]) {
+      const read = within(box as HTMLElement).getAllByText(message).filter((el) => !el.closest("[aria-hidden=true]"));
+      expect(read).toHaveLength(1);
+      expect(dismiss(message)).toBeInTheDocument();
+    }
+    expect(within(box as HTMLElement).getAllByRole("button").map((el) => computeAccessibleName(el))).toEqual(["Go to this terminal", "Dismiss", "Dismiss"]);
+  });
+
   it("go to their tab from a button, and are dismissed by keyboard", async () => {
     await renderWholeApp();
     push("claude needs your input", "info", "t2");
     push("Couldn't push");
-    expect(button("claude needs your input")).toHaveAccessibleDescription("Go to this terminal");
-    focus(button("Dismiss: Couldn't push"));
+    expect(button("Go to this terminal")).toHaveAccessibleDescription("claude needs your input");
+    focus(dismiss("Couldn't push"));
     await userEvent.keyboard("{Enter}");
     expect(s().toasts.map((t) => t.message)).toEqual(["claude needs your input"]);
     expect(pane("p1")).toHaveFocus();
     press("F6"); // the area after the terminal: neither Review nor Notes is open
-    expect(button("claude needs your input")).toHaveFocus();
+    expect(button("Go to this terminal")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(s().activeTabId).toBe("t2");
     expect(s().toasts).toEqual([]);
@@ -602,7 +661,7 @@ describe("toasts", () => {
     expect(s().toasts).toHaveLength(0);
 
     push("two", "info");
-    focus(button("Dismiss: two"));
+    focus(dismiss("two"));
     wait(20000);
     expect(s().toasts).toHaveLength(1);
     focus(pane("p1"));
@@ -610,7 +669,7 @@ describe("toasts", () => {
     expect(s().toasts).toHaveLength(0);
 
     push("three", "info");
-    const toast = button("Dismiss: three").closest(".toast")!;
+    const toast = dismiss("three").closest(".toast")!;
     fireEvent.pointerOver(toast);
     wait(20000);
     expect(s().toasts).toHaveLength(1);
@@ -624,8 +683,8 @@ describe("toasts", () => {
     vi.useFakeTimers();
     push("one", "info");
     push("two", "info");
-    fireEvent.pointerOver(button("Dismiss: one"));
-    fireEvent.click(button("Dismiss: one"));
+    fireEvent.pointerOver(dismiss("one"));
+    fireEvent.click(dismiss("one"));
     act(() => vi.advanceTimersByTime(6100));
     expect(s().toasts).toHaveLength(0);
   });

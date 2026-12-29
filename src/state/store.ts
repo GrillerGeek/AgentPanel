@@ -1178,7 +1178,7 @@ export const useStore = create<AppState>((set, get) => ({
           },
         }));
         setActiveTab(target.tabId);
-        // Two frames: showing a tab focuses its first pane in the next one.
+        // Two frames: showing a tab focuses its last used pane in the next one.
         requestAnimationFrame(() => requestAnimationFrame(() => focusPane(paneId)));
         const one = comments.length === 1;
         pushToast(`Inserted ${comments.length} comment${one ? "" : "s"}. Press Enter in the terminal to send ${one ? "it" : "them"}.`, "info");

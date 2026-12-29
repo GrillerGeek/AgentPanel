@@ -16,7 +16,7 @@ import { focusActiveTerminal, keepFocusWhenShown } from "../lib/focusRegions";
 import { IS_MAC } from "../lib/platform";
 import { ariaShortcut, formatShortcut, settingsTitle, withShortcut } from "../lib/shortcuts";
 import { displayLabels, tabElementId, tabPanelId } from "../lib/tabLabels";
-import { swallowHeldKey } from "../lib/useEscapeToClose";
+import { swallowHeldKey, useEscapeToClose } from "../lib/useEscapeToClose";
 import { focusFallback, moveFocus, useFocusAfterClose } from "../lib/useFocusTrap";
 import { useRovingFocus } from "../lib/useRovingFocus";
 import { useShortcuts } from "../lib/useShortcuts";
@@ -107,6 +107,22 @@ function useStrip(active: HTMLElement | null = null) {
   }, [strip]);
 
   return { ref: setStrip, onScroll: sync, showActive };
+}
+
+/** Behind the tab menu. A press on it calls `onPress`; Escape anywhere calls `onEscape`. */
+function MenuBackdrop({ onPress, onEscape }: { onPress: () => void; onEscape: () => void }) {
+  const ref = useEscapeToClose<HTMLDivElement>(onEscape);
+  return (
+    <div
+      ref={ref}
+      className="ctx-menu-backdrop"
+      onClick={onPress}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onPress();
+      }}
+    />
+  );
 }
 
 export function TabBar({
@@ -500,14 +516,7 @@ export function TabBar({
           versions position fixed elements against that instead of the window. */}
       {menu && (
         <>
-          <div
-            className="ctx-menu-backdrop"
-            onClick={() => commitRename()}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              commitRename();
-            }}
-          />
+          <MenuBackdrop onPress={commitRename} onEscape={closeMenu /* no rename */} />
           <div className="tab-menu-place" style={{ "--x": `${menu.x}px`, "--y": `${menu.y}px` } as CSSProperties}>
             <div
               className="tab-menu"
@@ -519,9 +528,6 @@ export function TabBar({
               }}
               onKeyDown={(e) => {
                 if (e.key === "Tab") moveFocus(e.nativeEvent, e.currentTarget);
-                if (e.key !== "Escape") return;
-                e.preventDefault();
-                closeMenu(); // no rename
               }}
             >
               <input

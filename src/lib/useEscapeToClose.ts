@@ -26,6 +26,23 @@ const topOf = (modals: OpenModal[]): OpenModal | undefined =>
 /** The top dialog. A menu that is still open under or over it does not count. */
 export const topTrap = () => topOf([...openModals].filter((modal) => modal.trap))?.trap;
 
+/** Whether a dialog or menu is open, over the terminals and tabs. */
+export const isModalOpen = () => openModals.size > 0;
+
+/** Call this when the terminal should get the focus. While a dialog is open, that keeps the
+ *  focus, and closing it leads to its fallback, the terminal, not to what had the focus
+ *  before. False if none is open. */
+export function keepFocusInDialog(): boolean {
+  const top = topTrap()?.dialog;
+  if (!top) return false;
+  const traps = [...openModals].flatMap((modal) => modal.trap ?? []);
+  for (const trap of traps) {
+    trap.returnTo = trap.returnTo.filter((el) => traps.some(({ dialog }) => dialog.contains(el)));
+  }
+  if (!top.contains(document.activeElement)) top.focus();
+  return true;
+}
+
 /** Make the open modal around `trap.dialog` a dialog that holds the focus. */
 export function setTrap(trap: FocusTrap) {
   const modal = [...openModals].find((m) => m.backdrop.current?.contains(trap.dialog));

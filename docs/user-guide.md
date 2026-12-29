@@ -131,9 +131,10 @@ which. **Machines & terminals** is always at the bottom of the sidebar.
 ### Move around with the keyboard
 
 Press **F6** for the next area of the window and **Shift+F6** for the previous one: the sidebar, the
-tab bar, the terminal, Review or Notes if one is open, and messages in the corner while there are any.
-Each area takes you back to where you last were in it, but among the tabs to the selected one. The keys
-work inside a terminal too, so programs there don't get them. They do nothing while a dialog or menu is open.
+tab bar, the terminal, Review or Notes if one is open, messages in the corner while there are any, and
+the bar at the bottom while it tells of an update or asks about crash reports. Each area takes you back
+to where you last were in it, but among the tabs to the selected one. The keys work inside a terminal
+too, so programs there don't get them. They do nothing while a dialog or menu is open.
 
 In the tab bar, **Tab** takes you to the selected tab. From there:
 
@@ -157,7 +158,8 @@ line you were on last:
 | **Enter** or **Space** | Opens the comment box of the line, or closes it |
 
 When you save, cancel or leave the comment box, you are back on the line, or on **Edit** if you were
-editing a comment. If the line is gone, you are on **Comment on this file**.
+editing a comment. If the line is gone, you are on **Comment on this file**. After you delete a comment
+or draft there, you are on its line, or if it has none on **Comment on this file**.
 
 The divider of a split terminal is moved like the edges of the sidebar and Review: go to it with **Tab**,
 then use the arrow keys, **Home** and **End**.
@@ -195,15 +197,17 @@ key goes to the terminal. **Reset** brings the default back, unless another acti
 **Reset all** does so for every action.
 
 A shortcut needs Ctrl, Alt or Cmd, or a function key. You can't use those that terminals need, such as
-**Ctrl+C**, that your system uses, or that always do the same in AgentPanel: **Ctrl+Enter** and **⌘Enter** save
-a comment, and **F2**, **Shift+F10** and the menu key open the menu of a tab. Nor can you use Option with a
-letter on macOS, or Ctrl+Alt with one on Windows, because these type characters.
+**Ctrl+C**, that your system or the app's menu uses, such as **⌘Z** on macOS, or that always do the same in
+AgentPanel: **Ctrl+Enter** and **⌘Enter** save a comment, and **F2**, **Shift+F10** and the menu key open
+the menu of a tab. Nor can you use Option with a letter on macOS, or Ctrl+Alt with one on Windows, because
+these type characters.
 
 On a keyboard whose letters aren't Latin, such as a Russian or Greek one, press the key that has the letter on
 a US keyboard. This doesn't work for keys that type punctuation instead of a letter, such as those of W and Q
 on a Hebrew keyboard: switch to a Latin layout for these, or choose another shortcut. On macOS, a shortcut with
 Option and Cmd or Ctrl also goes by the place of the key on a US keyboard, whatever your layout, if Option
-changes what the key types.
+changes what the key types and the key has a letter, a digit or one of **[ ] ; ' , . `** there. For other
+keys, it goes by what Option makes them type.
 
 ### Make everything larger or smaller
 

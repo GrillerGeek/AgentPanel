@@ -14,6 +14,7 @@ vi.mock("./state/agentRuntime", async (original) => {
   const real = await original<typeof import("./state/agentRuntime")>();
   return { ...real, markAgentPane: vi.fn(real.markAgentPane), noteInput: vi.fn(real.noteInput) };
 });
+import { Dialog } from "./components/Dialog";
 import { TerminalPane } from "./Terminal";
 import { agentCommand, agentName, forgetPane, isAgentPane, isUntouched, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
 import { PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
@@ -161,6 +162,40 @@ describe("TerminalPane renderer boundary", () => {
     const retry = view.getByRole("button", { name: "Retry" }); expect(retry).toHaveFocus();
     fireEvent.click(retry); await settle();
     expect(view.queryByRole("alert")).toBeNull(); expect(mocks.term.focus).toHaveBeenCalledOnce();
+  });
+  it("gives the focus back to Retry when that fails again, unless it has left the terminal", async () => {
+    mocks.term.restoreStyledHistory.mockResolvedValue({ status: "unsupported", reason: "bad saved grid" });
+    const field = document.createElement("textarea");
+    mocks.term.focus.mockImplementation(() => field.focus());
+    const view = render(<><TerminalPane paneId="pane" /><button>Elsewhere</button></>); await settle();
+    view.container.querySelector(".terminal-pane")!.append(field);
+    const retry = () => view.getByRole("button", { name: "Retry" });
+    act(() => retry().focus());
+    fireEvent.click(retry()); expect(field).toHaveFocus(); await settle();
+    expect(retry()).toHaveFocus();
+    fireEvent.click(retry()); act(() => view.getByText("Elsewhere").focus()); await settle();
+    expect(retry()).toBeInTheDocument(); expect(view.getByText("Elsewhere")).toHaveFocus();
+  });
+  it("leaves the focus in a terminal that connected after Retry and is lost later", async () => {
+    const field = document.createElement("textarea");
+    mocks.term.focus.mockImplementation(() => field.focus());
+    mocks.open.mockRejectedValueOnce("core unavailable");
+    const view = render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    view.container.querySelector(".terminal-pane")!.append(field);
+    const reconnect = () => view.getByRole("button", { name: "Reconnect" });
+    act(() => reconnect().focus());
+    fireEvent.click(reconnect()); await settle();
+    act(() => { mocks.open.mock.calls[1][0].disconnected("core went away"); });
+    expect(reconnect()).toBeInTheDocument(); expect(field).toHaveFocus();
+  });
+  it("waits for an open dialog to close before it takes the focus", async () => {
+    mocks.state.terminals = [{ id: "t1", panes: [{ id: "other" }, { id: "pane" }] }]; mocks.state.activeTabId = "t1";
+    const page = (open: boolean) => <><TerminalPane paneId="pane" />{open && <Dialog title="Question" onClose={() => {}}>?</Dialog>}</>;
+    const view = render(page(true)); await settle();
+    focusPane("pane");
+    expect(view.getByRole("dialog")).toHaveFocus(); expect(mocks.term.focus).not.toHaveBeenCalled();
+    view.rerender(page(false));
+    expect(mocks.term.focus).toHaveBeenCalledOnce();
   });
   it("focuses the pane of a split that last had the focus when its tab is shown again", async () => {
     const frames: (() => void)[] = []; vi.stubGlobal("requestAnimationFrame", vi.fn((run: () => void) => frames.push(run)));

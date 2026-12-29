@@ -488,6 +488,25 @@ describe("comments on files that left the diff", () => {
     expect(screen.getByRole("complementary", { name: "Review" })).toContainElement(document.activeElement as HTMLElement);
   });
 
+  it("goes to Edit of the comment that a draft there became", async () => {
+    await renderPanel();
+    await userEvent.click(group().getByRole("button", { name: "Edit draft" }));
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(state().diffComments["/wt1"]).toHaveLength(3);
+    const edit = within(group().getByText("Half").closest<HTMLElement>(".diff-comment")!).getByRole("button", { name: "Edit comment" });
+    expect(edit).toHaveFocus();
+  });
+
+  it("keeps the focus there when a button deletes its comment or draft, and then in Review", async () => {
+    await renderPanel();
+    await userEvent.click(group().getByRole("button", { name: "Delete comment" }));
+    expect(group().getByRole("button", { name: "Edit draft" })).toHaveFocus();
+    await userEvent.click(group().getByRole("button", { name: "Delete draft" }));
+    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(document.body).not.toHaveFocus();
+    expect(screen.getByRole("complementary", { name: "Review" })).toContainElement(document.activeElement as HTMLElement);
+  });
+
   it.each<[string, (files: (next: DiffFile[]) => void) => Promise<void>]>([
     ["another worktree was shown", async () => {
       const { terminals } = state();

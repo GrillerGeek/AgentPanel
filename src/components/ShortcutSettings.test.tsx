@@ -54,6 +54,18 @@ describe("the list", () => {
     expect(row("Select tab, Command 1 to 9").getByText("⌘1–9")).toBeInTheDocument();
   });
 
+  it("says the action and its shortcut once, in the name of the row", () => {
+    show({ find: "" });
+    const read = (name: string) => {
+      const copy = screen.getByRole("group", { name }).cloneNode(true) as HTMLElement;
+      copy.querySelectorAll("[aria-hidden=true], button").forEach((el) => el.remove());
+      return copy.textContent;
+    };
+    expect(read("Command palette, Ctrl+Shift+P")).toBe("");
+    expect(read("Find in terminal, no shortcut")).toBe("");
+    expect(read("Select tab, Ctrl+1 to 9")).toBe("Can't be changed");
+  });
+
   it("offers Remove only where there is a shortcut, and Reset only where it was changed", () => {
     show({ find: "", palette: "Ctrl+K" });
     expect(screen.queryByRole("button", { name: "Remove Find in terminal" })).toBeNull();

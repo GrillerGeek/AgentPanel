@@ -65,7 +65,8 @@ export function CommentEditor({
           e.preventDefault(); // or macOS also leaves full screen
           e.stopPropagation(); // it closes only this
           onClose();
-        } else if (e.key === "Enter" && e.target === boxRef.current && (e.ctrlKey || (IS_MAC && e.metaKey))) {
+        } else if (e.key === "Enter" && e.target === boxRef.current && !e.shiftKey
+          && !e.altKey /* AltGr is Ctrl+Alt on Windows */ && (e.ctrlKey || (IS_MAC && e.metaKey))) {
           e.preventDefault();
           save();
         }

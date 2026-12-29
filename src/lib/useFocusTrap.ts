@@ -60,10 +60,10 @@ function whenRemoved(el: Element, then: () => void) {
  *  dialog. Not if the focus has already left `closing`: a command from the
  *  palette can put it somewhere before the palette closes. */
 function returnFocus(targets: HTMLElement[], fallback: () => void, closing: HTMLElement) {
-  swallowHeldKey();
   const top = topTrap()?.dialog;
   const before = document.activeElement;
   if (top ? top.contains(before) : before && before !== document.body && !closing.contains(before)) return;
+  swallowHeldKey();
   const inReach = top ? [...targets.filter((el) => top.contains(el)), top] : targets;
   const focused = inReach.some((el) => {
     el.focus();
@@ -106,11 +106,24 @@ export function useFocusTrap(
     const active = document.activeElement;
     first.current ??= initial?.current
       ?? (active instanceof HTMLElement && dialog.contains(active) ? active : dialog);
-    setTrap({ dialog, returnTo, onTab: (e) => moveFocus(e, dialog) });
+    const trap = { dialog, returnTo, onTab: (e: KeyboardEvent) => moveFocus(e, dialog) };
+    setTrap(trap);
     if (topTrap()?.dialog === dialog) first.current.focus();
     else returnFocus(returnTo, fallback, dialog); // it loaded late, under another one
-    return () => returnFocus(returnTo, fallback, dialog);
+    return () => returnFocus(trap.returnTo, fallback, dialog);
   }, []);
+}
+
+/** Call this when `button` is pressed and may remove itself. If it goes with the focus on it,
+ *  that moves to what `find` returns once the page has changed, or without that to focusFallback. */
+export function focusWhenGone(button: HTMLElement, find: () => HTMLElement | null | undefined): void {
+  if (document.activeElement !== button) return;
+  whenRemoved(button, () => {
+    swallowHeldKey();
+    const next = find();
+    if (next) next.focus();
+    else focusFallback();
+  });
 }
 
 /** For a pane, or a panel beside the terminal: when it goes with the focus in it, or with
