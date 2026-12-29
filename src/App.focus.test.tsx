@@ -6,7 +6,7 @@ import App from "./App";
 import { useStore } from "./state/store";
 
 const mocks = vi.hoisted(() => ({ paneFocus: vi.fn() }));
-vi.mock("./lib/platform", () => ({ IS_MAC: false }));
+vi.mock("./lib/platform", () => ({ IS_MAC: false, IS_WINDOWS: false }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string) =>
     Promise.resolve(["list_repositories", "list_shells", "list_fonts", "worktree_files"].includes(cmd) ? [] : undefined)),

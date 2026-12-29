@@ -9,6 +9,7 @@ vi.mock("./lib/terminalRuntime", () => ({ openTerminal: mocks.open, startInitial
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async (_: string, listener: any) => { mocks.exit = listener; return vi.fn(); }) }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: vi.fn(), writeText: vi.fn() }));
+vi.mock("./lib/platform", () => ({ IS_MAC: false, IS_WINDOWS: false }));
 vi.mock("./state/agentRuntime", async (original) => {
   const real = await original<typeof import("./state/agentRuntime")>();
   return { ...real, markAgentPane: vi.fn(real.markAgentPane), noteInput: vi.fn(real.noteInput) };
@@ -169,6 +170,13 @@ describe("TerminalPane renderer boundary", () => {
     fireEvent.focusIn(view.container.querySelector("[data-pane=right]")!);
     view.rerender(split(false)); view.rerender(split(true));
     frames.splice(0).forEach((run) => run()); expect(right).toHaveBeenCalledOnce(); expect(left).toHaveBeenCalledOnce();
+  });
+  it("follows a changed find shortcut in a terminal that is already open", async () => {
+    const view = render(<TerminalPane paneId="pane" />); await settle();
+    const press = (key: string) => act(() => mocks.term.setKeyHandler.mock.calls[0][0](new KeyboardEvent("keydown", { key, ctrlKey: true })));
+    mocks.state.settings = { ...mocks.state.settings, shortcuts: { find: "Ctrl+K" } };
+    press("f"); expect(view.queryByPlaceholderText("Find in terminal")).toBeNull();
+    press("k"); expect(view.getByPlaceholderText("Find in terminal")).toBeInTheDocument();
   });
   it("keeps a held Escape that closed find from the program", async () => {
     const view = render(<TerminalPane paneId="pane" />); await settle();

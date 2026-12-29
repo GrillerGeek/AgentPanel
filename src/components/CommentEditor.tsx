@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { IS_MAC } from "../lib/platform";
+import { formatShortcut } from "../lib/shortcuts";
 import { Button } from "./Button";
 
 /**
@@ -84,7 +85,7 @@ export function CommentEditor({
       >
         Cancel
       </Button>
-      <Button variant="primary" title={IS_MAC ? "Cmd+Enter" : "Ctrl+Enter"} onClick={save}>{saveLabel}</Button>
+      <Button variant="primary" title={formatShortcut(IS_MAC ? "Meta+Enter" : "Ctrl+Enter", IS_MAC)} onClick={save}>{saveLabel}</Button>
     </div>
   );
 }

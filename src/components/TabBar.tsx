@@ -13,10 +13,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import { agentStateLabel, sessionState, sessionStatusText } from "../state/activity";
 import { focusActiveTerminal, keepFocusWhenShown } from "../lib/focusRegions";
+import { IS_MAC } from "../lib/platform";
+import { ariaShortcut, formatShortcut, settingsTitle, withShortcut } from "../lib/shortcuts";
 import { displayLabels, tabElementId, tabPanelId } from "../lib/tabLabels";
 import { swallowHeldKey } from "../lib/useEscapeToClose";
 import { focusFallback, moveFocus, useFocusAfterClose } from "../lib/useFocusTrap";
 import { useRovingFocus } from "../lib/useRovingFocus";
+import { useShortcuts } from "../lib/useShortcuts";
 import type { TerminalTab } from "../types";
 import { Icon } from "./Icon";
 import { StatusIcon } from "./StatusIcon";
@@ -309,6 +312,7 @@ export function TabBar({
     }
   };
 
+  const shortcuts = useShortcuts();
   const activeTab = terminals.find((t) => t.id === activeTabId);
   const menuTab = terminals.find((t) => t.id === menu?.tabId);
   const canSplit = !!activeTab && !activeTab.attachment && activeTab.panes.length < 2;
@@ -370,6 +374,8 @@ export function TabBar({
             const tabState = sessionState(t.panes.map((p) => p.id), agentStatus, unseenFinished);
             const label = tabLabels[i];
             const detaches = !!(t.attachment || t.remote);
+            // The shortcut closes the active tab.
+            const closeShortcut = t.id === activeTabId ? shortcuts.closeTerminal : "";
             return (
               <div
                 key={t.id}
@@ -377,7 +383,7 @@ export function TabBar({
                 data-tabid={t.id}
                 className={`tab ${t.id === activeTabId ? "active" : ""}`}
                 style={t.color ? { boxShadow: `inset 3px 0 0 0 ${t.color}` } : undefined}
-                title={t.cwd + (tabState ? ` — ${agentStateLabel(tabState)}` : "") + "  ·  right-click or press F2 to rename / color"}
+                title={t.cwd + (tabState ? ` — ${agentStateLabel(tabState)}` : "") + `  ·  right-click or press ${formatShortcut("F2", IS_MAC)} to rename / color`}
                 onMouseDown={(e) => e.preventDefault()} // a click leads to the terminal, not to the tab
                 onClick={() => onClickTab(t.id)}
                 onContextMenu={(e) => {
@@ -409,7 +415,8 @@ export function TabBar({
                   className="tab-close"
                   tabIndex={-1} // Delete closes the tab
                   aria-label={`${detaches ? "Detach" : "Close"} ${label}`}
-                  title={detaches ? "Detach terminal (leave program running)" : "Close terminal"}
+                  aria-keyshortcuts={ariaShortcut(closeShortcut)}
+                  title={withShortcut(detaches ? "Detach terminal, leave program running" : "Close terminal", closeShortcut, IS_MAC)}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -426,7 +433,8 @@ export function TabBar({
           <button
             className="tab-new"
             aria-label="New terminal"
-            title="New terminal in this worktree"
+            aria-keyshortcuts={ariaShortcut(shortcuts.newTerminal)}
+            title={withShortcut("New terminal in this worktree", shortcuts.newTerminal, IS_MAC)}
             onClick={() => duplicateActiveTerminal()}
           >
             <Icon name="plus" />
@@ -480,7 +488,7 @@ export function TabBar({
           <button
             className="gear"
             aria-label="Settings"
-            title="Settings — command palette: Ctrl+Shift+P"
+            title={settingsTitle(shortcuts.palette, IS_MAC)}
             onClick={onOpenSettings}
           >
             <Icon name="settings" />

@@ -8,6 +8,7 @@ import { getGhosttyHistoryDiagnostics } from "../../lib/terminalRenderer/ghostty
 import { nativeAcceptance } from "./nativeAcceptance";
 import { openTerminal, type TerminalConnection } from "../../lib/terminalRuntime";
 import { makeCopyPasteKeyHandler, makeContextMenuHandler, makeRightButtonGuard, type ClipboardDeps } from "../../lib/terminalClipboard";
+import { defaultShortcuts, matchAction } from "../../lib/shortcuts";
 import type { HerdrInventory, HerdrRuntime } from "../../types";
 import "@xterm/xterm/css/xterm.css";
 import "./spike.css";
@@ -49,6 +50,7 @@ export default function GhosttySpike() {
         const clipboard: ClipboardDeps = { isMac: /Mac/.test(navigator.platform), readClipboard: readText,
           writeClipboard: writeText, pasteToTerminal: (text) => engine.term.paste(text), getSelection: () => { const result = engine.term.getSelection(); if (result.status !== "supported") { message(kind, result.reason); return undefined; } return result.value; },
           hasSelection: () => engine.term.hasSelection(), clearSelection: () => engine.term.clearSelection(),
+          isFind: (e) => matchAction(e, defaultShortcuts(/Mac/.test(navigator.platform))) === "find",
           openSearch: () => fixtureSearchRef.current?.focus() };
         const handler = makeCopyPasteKeyHandler(clipboard);
         const container = hosts.current[kind]!;

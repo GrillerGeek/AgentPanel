@@ -23,7 +23,9 @@ import { applyVersionWindowTitle } from "./lib/appInfo";
 import { IS_MAC } from "./lib/platform";
 import { cycleRegion } from "./lib/focusRegions";
 import { tabElementId, tabPanelId } from "./lib/tabLabels";
-import { defaultShortcuts, matchAction } from "./lib/shortcuts";
+import "./lib/keyRecorder"; // listens before the shortcuts below
+import { isBenchmarkKey, matchAction, matchTab, settingsTitle } from "./lib/shortcuts";
+import { currentShortcuts, useShortcuts } from "./lib/useShortcuts";
 import { applyUiZoom } from "./lib/uiZoom";
 import { useFocusAfterClose } from "./lib/useFocusTrap";
 import "./App.css";
@@ -111,14 +113,11 @@ const NARROW = "(max-width: 759.98px)";
 const REVIEW_MIN = 320;
 const REVIEW_MAX = 900;
 
-const SHORTCUTS = defaultShortcuts(IS_MAC);
-
 /** Which palette a keystroke opens, or null if it isn't a palette hotkey.
  *
- *  Ctrl+P / Ctrl+Shift+P follow VS Code, which is where this app's users live.
- *  Alt is excluded so we never shadow an OS or terminal binding. */
+ *  The defaults follow VS Code, which is where this app's users live. */
 export function paletteModeForKey(e: KeyboardEvent): "files" | "commands" | null {
-  const action = matchAction(e, SHORTCUTS);
+  const action = matchAction(e, currentShortcuts());
   if (action === "palette") return "commands";
   return action === "quickOpen" ? "files" : null;
 }
@@ -143,6 +142,7 @@ function App() {
   const toggleNotes = useStore((s) => s.toggleNotes);
   const diffOpen = useStore((s) => s.diffOpen);
   const toggleDiff = useStore((s) => s.toggleDiff);
+  const shortcuts = useShortcuts();
   const [paletteMode, setPaletteMode] = useState<"files" | "commands" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [machinesOpen, setMachinesOpen] = useState(false);
@@ -197,7 +197,7 @@ function App() {
       if (req) void run();
     });
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && (e.key === "B" || e.key === "b")) {
+      if (isBenchmarkKey(e)) {
         e.preventDefault();
         e.stopPropagation();
         void run();
@@ -314,7 +314,7 @@ function App() {
     };
   }, [refreshStatuses, refreshPrs]);
 
-  // Global command-palette hotkeys (Ctrl+P files, Ctrl+Shift+P commands).
+  // Global hotkeys of the command palette and quick open.
   // Capture phase so it fires before xterm.js consumes the keystroke when a
   // terminal is focused.
   useEffect(() => {
@@ -335,9 +335,9 @@ function App() {
   // fresh from the store so the listener can register once.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const action = matchAction(e, SHORTCUTS);
-      const digit = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9";
-      if (!action && !digit) return;
+      const action = matchAction(e, currentShortcuts());
+      const tabNumber = matchTab(e, IS_MAC);
+      if (!action && !tabNumber) return;
       const isRegion = action === "nextRegion" || action === "prevRegion";
       const zoom = action === "zoomIn" ? 1 : action === "zoomOut" ? -1 : action === "zoomReset" ? 0 : null;
       // Holding the key closes one tab, or moves on or zooms once. Repeats are still taken, even
@@ -409,12 +409,9 @@ function App() {
           ? (idx - 1 + wtTabs.length) % wtTabs.length
           : (idx + 1) % wtTabs.length;
         st.setActiveTab(wtTabs[next].id);
-      } else if (digit) {
-        const n = Number(e.key) - 1;
-        if (n < wtTabs.length) {
-          take();
-          st.setActiveTab(wtTabs[n].id);
-        }
+      } else if (tabNumber && tabNumber <= wtTabs.length) {
+        take();
+        st.setActiveTab(wtTabs[tabNumber - 1].id);
       }
     };
     window.addEventListener("keydown", onKey, { capture: true });
@@ -474,7 +471,7 @@ function App() {
                   settings needs a home on the empty screen too. */}
               <button
                 className="placeholder-settings"
-                title="Settings — command palette: Ctrl+Shift+P"
+                title={settingsTitle(shortcuts.palette, IS_MAC)}
                 onClick={() => setSettingsOpen(true)}
               >
                 <Icon name="settings" />

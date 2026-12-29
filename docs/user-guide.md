@@ -81,7 +81,7 @@ window while the tab is open, clears **Finished**, and so does new work there.
 
 Sessions stay in the order of their first tabs, whatever their agents do. The heading says how many
 need you, such as **2 need you**: those with an agent that needs your input, failed, or finished or
-exited while you were not looking. Click it, or press **Ctrl+Shift+A** (**Cmd+Shift+A** on macOS), to
+exited while you were not looking. Click it, or press **Ctrl+Shift+A** (**⇧⌘A** on macOS), to
 go to the next tab that needs you. Repeat to visit each in turn. Seeing a finish or an exit takes it
 off the count; an agent that waits or failed stays on it until that changes.
 
@@ -165,13 +165,44 @@ then use the arrow keys, **Home** and **End**.
 Messages in the corner go away by themselves after 6 seconds, but not while you point at one or are in
 one with the keyboard. Each has a button to dismiss it, which shows when you do either.
 
+### Keyboard shortcuts
+
+These are the shortcuts at first. Tooltips, the command palette and Settings show the ones you have now.
+
+| Action | Windows and Linux | macOS |
+| --- | --- | --- |
+| Command palette | **Ctrl+Shift+P** | **⇧⌘P** |
+| Quick open, to find a file in a local worktree | **Ctrl+P** | **⌘P** |
+| Find in terminal, while you are in it | **Ctrl+F** | **⌘F** |
+| New terminal | **Ctrl+T** | **⌘T** |
+| Close terminal | **Ctrl+W** | **⌘W** |
+| Reopen closed terminal | **Ctrl+Shift+T** | **⇧⌘T** |
+| Next tab, previous tab | **Ctrl+Tab**, **Ctrl+Shift+Tab** | **⌃Tab**, **⌃⇧Tab** |
+| Select tab 1 to 9 (can't be changed) | **Ctrl+1–9** | **⌘1–9** |
+| Next session, previous session | **Ctrl+Shift+↓**, **Ctrl+Shift+↑** | **⌃⇧↓**, **⌃⇧↑** |
+| Next agent that needs you | **Ctrl+Shift+A** | **⇧⌘A** |
+| Next area, previous area | **F6**, **Shift+F6** | **F6**, **⇧F6** |
+| Zoom in, zoom out, reset zoom | **Ctrl++**, **Ctrl+-**, **Ctrl+0** | **⌘+**, **⌘-**, **⌘0** |
+
+On macOS, ⌘ is Cmd, ⇧ is Shift, ⌥ is Option and ⌃ is Ctrl. AgentPanel now uses Cmd there for the command
+palette, quick open, find, new terminals and selecting a tab. **Ctrl+T**, **Ctrl+P**, **Ctrl+Shift+P**,
+**Ctrl+F** and **Ctrl+1–9**, which did this before, go to the program in the terminal.
+
+To change a shortcut, open **Settings** and go to **Keyboard shortcuts**. Choose **Change** next to the
+action and press the new shortcut. It works at once, also in open terminals. If it can't be used, you see
+why and can press another one; **Escape** cancels. **Remove** leaves the action without a shortcut, so the
+key goes to the terminal. **Reset** brings the default back, unless another action has it by now, and
+**Reset all** does so for every action.
+
+A shortcut needs Ctrl, Alt or Cmd, or a function key. You can't use those that terminals need, such as
+**Ctrl+C**, or that your system uses. Nor can you use Option with a letter on macOS, or Ctrl+Alt with one
+on Windows, because these type characters. On a keyboard whose letters aren't Latin, such as a Russian or
+Greek one, press the key that has the letter on a US keyboard.
+
 ### Make everything larger or smaller
 
-| Key | What it does |
-| --- | --- |
-| **Ctrl+=** or **Ctrl++** (**Cmd** on macOS) | Zooms in |
-| **Ctrl+-** (**Cmd+-**) | Zooms out |
-| **Ctrl+0** (**Cmd+0**) | Goes back to 100% |
+Press **Ctrl++** to zoom in, **Ctrl+-** to zoom out and **Ctrl+0** to go back to 100%, or **⌘+**, **⌘-** and
+**⌘0** on macOS. You need no Shift for the plus.
 
 The sizes are 90, 100, 110, 125 and 150%. They apply to the whole app, terminals included, and stay
 when you restart. The keys work everywhere, also in a terminal, so programs there don't get them; in
@@ -256,7 +287,7 @@ program. A terminal can therefore keep running after its tab disappears.
 | Existing terminal imported through **Machines & terminals**, local or remote | Detaches | Detaches |
 | Terminal created for a remote project | Detaches | Detaches |
 
-Close the current terminal with **Ctrl+W** on Windows and Linux, or **Cmd+W** on macOS, where
+Close the current terminal with **Ctrl+W** on Windows and Linux, or **⌘W** on macOS, where
 Ctrl+W goes to the shell and deletes a word. AgentPanel asks first when closing would end an
 agent that is running or waiting for input, or another program that is printing or waiting at a
 question, such as a build. It asks whether you use the close button on a tab or pane, the
@@ -276,7 +307,7 @@ a split tab puts you in the pane you last used there. If a terminal failed, you 
 or **Reconnect** button. Holding the key that closed something does not type into the terminal.
 
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
-**Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It
+**⇧⌘T** on macOS, or run **Reopen closed terminal** from the command palette. It
 starts a fresh shell in the same worktree with the tab's name and color; it does not restart
 the agent or restore what was on screen. An agent's tab comes back with the worktree's name,
 unless you renamed the tab yourself. A split tab comes back as a single terminal. Press
@@ -430,7 +461,7 @@ terminal; AgentPanel can't tell whether you pressed Enter. On a sent comment:
 
 In **Review**:
 
-- Save with **Add comment** or Ctrl+Enter (Cmd+Enter also works on macOS).
+- Save with **Add comment** or Ctrl+Enter (⌘Enter also works on macOS).
 - Text you have not saved is kept as a draft for that line or file. It is still there after you
   click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
   open that place again, or click **Edit** if the draft is listed by itself, to continue.

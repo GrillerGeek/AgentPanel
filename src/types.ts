@@ -1,3 +1,5 @@
+import type { Shortcuts } from "./lib/shortcuts";
+
 // Mirrors the Rust `model.rs` structs (serialized camelCase).
 
 export interface Repository {
@@ -118,6 +120,9 @@ export interface Settings {
   notifications: boolean;
   /** agent tabs take their title from the running CLI session (OSC title) */
   autoTabTitles: boolean;
+  /** the shortcuts the user changed, "" for one that was removed; read them with
+   *  `useShortcuts` or `currentShortcuts`, which add the defaults and skip what can't be used */
+  shortcuts: Partial<Shortcuts>;
   /** dontAskKeys the user dismissed via "don't ask again" on a confirm dialog */
   confirmsDisabled: string[];
   /** keep each terminal's scrollback on disk so restored tabs come back with

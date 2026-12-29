@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import { IS_MAC } from "../lib/platform";
+import { ariaShortcut, withShortcut } from "../lib/shortcuts";
+import { useShortcuts } from "../lib/useShortcuts";
 import {
   agentStateLabel,
   panesNeedAttention,
@@ -29,6 +31,7 @@ export function ActiveSessions() {
   const setActiveWorktree = useStore((s) => s.setActiveWorktree);
   const goToNextWaiting = useStore((s) => s.goToNextWaiting);
   const requestCloseSession = useStore((s) => s.requestCloseSession);
+  const { nextWaiting } = useShortcuts();
 
   // Distinct worktrees with terminals, with terminal counts (a split tab has two)
   // and an aggregated agent state (most attention-worthy pane wins).
@@ -55,7 +58,8 @@ export function ActiveSessions() {
           <button
             className="needs-you"
             aria-label={`${needYouText}: go to the next one`}
-            title={`Go to the next one (${IS_MAC ? "Cmd" : "Ctrl"}+Shift+A)`}
+            aria-keyshortcuts={ariaShortcut(nextWaiting)}
+            title={withShortcut("Go to the next one", nextWaiting, IS_MAC)}
             onClick={goToNextWaiting}
           >
             {needYouText}

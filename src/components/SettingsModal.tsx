@@ -5,13 +5,13 @@ import { useStore } from "../state/store";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { focusFallback, useFocusTrap } from "../lib/useFocusTrap";
 import { runUpdateCheck } from "../lib/updater";
-import { IS_MAC } from "../lib/platform";
 import { getTelemetryConsent, setTelemetryConsent } from "../lib/telemetry";
 import { ZOOM_STEPS } from "../lib/uiZoom";
 import { SCHEMES } from "../themes/schemes";
 import type { ShellInfo } from "../types";
 import { HerdrExecutableField } from "./HerdrExecutableField";
 import { NumberField } from "./NumberField";
+import { ShortcutSettings } from "./ShortcutSettings";
 
 const CUSTOM = "__custom__";
 /** Empty shell = let the backend pick the platform default (PowerShell on
@@ -53,7 +53,6 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   useFocusTrap(dialogRef, { fallback: focusFallback });
   const titleId = useId();
   const accessibilityId = useId();
-  const mod = IS_MAC ? "Cmd" : "Ctrl";
 
   // Detect installed shells + fonts once when Settings opens.
   useEffect(() => {
@@ -487,20 +486,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           </div>
         </section>
 
-        <div className="settings-field">
-          <span>Keyboard shortcuts</span>
-          <ul className="shortcut-list">
-            <li><kbd>Ctrl+Shift+P</kbd> Command palette</li>
-            <li><kbd>Ctrl+T</kbd> New terminal · <kbd>{IS_MAC ? "Cmd+W" : "Ctrl+W"}</kbd> Close terminal</li>
-            <li><kbd>{IS_MAC ? "Cmd+Shift+T" : "Ctrl+Shift+T"}</kbd> Reopen closed terminal (starts a fresh shell)</li>
-            <li><kbd>Ctrl+Tab</kbd> Next tab · <kbd>Ctrl+1–9</kbd> Select tab</li>
-            <li><kbd>Ctrl+Shift+↓ / ↑</kbd> Switch session (worktree)</li>
-            <li><kbd>{IS_MAC ? "Cmd+Shift+A" : "Ctrl+Shift+A"}</kbd> Next agent that needs you</li>
-            <li><kbd>F6</kbd> Next area · <kbd>Shift+F6</kbd> Previous area</li>
-            <li><kbd>Ctrl+F</kbd> Find in terminal</li>
-            <li><kbd>{mod}+=</kbd> Zoom in · <kbd>{mod}+-</kbd> Zoom out · <kbd>{mod}+0</kbd> Reset zoom</li>
-          </ul>
-        </div>
+        <ShortcutSettings />
 
         <div className="settings-actions">
           <button className="icon-btn" onClick={onClose}>

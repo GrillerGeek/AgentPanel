@@ -31,6 +31,7 @@ function makeDeps(overrides: Partial<Parameters<typeof makeCopyPasteKeyHandler>[
     getSelection: vi.fn().mockReturnValue(""),
     hasSelection: vi.fn().mockReturnValue(false),
     clearSelection: vi.fn(),
+    isFind: vi.fn().mockReturnValue(false),
     openSearch: vi.fn(),
     ...overrides,
   };
@@ -99,6 +100,26 @@ describe("paste key chord (issue #31)", () => {
     const handler2 = makeCopyPasteKeyHandler(deps2);
     expect(handler2(keyEvent({ ctrlKey: true, key: "c" }))).toBe(true);
     expect(deps2.writeClipboard).not.toHaveBeenCalled();
+  });
+});
+
+describe("find, and other keyboards", () => {
+  it("opens the search on its shortcut of the moment, and keeps the key from the page and the shell", () => {
+    const deps = makeDeps({ isFind: (e) => e.key === "k" });
+    const handler = makeCopyPasteKeyHandler(deps);
+    expect(handler(keyEvent({ key: "f", ctrlKey: true }))).toBe(true);
+    expect(deps.openSearch).not.toHaveBeenCalled();
+    const e = keyEvent({ key: "k", ctrlKey: true });
+    expect(handler(e)).toBe(false);
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(deps.openSearch).toHaveBeenCalledOnce();
+  });
+
+  it("pastes with the V key of a Russian keyboard", async () => {
+    const deps = makeDeps();
+    expect(makeCopyPasteKeyHandler(deps)(keyEvent({ key: "м", code: "KeyV", ctrlKey: true }))).toBe(false);
+    await flush();
+    expect(deps.pasteToTerminal).toHaveBeenCalledExactlyOnceWith("CLIP");
   });
 });
 

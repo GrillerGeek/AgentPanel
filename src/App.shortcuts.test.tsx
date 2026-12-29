@@ -7,7 +7,7 @@ import { useStore } from "./state/store";
 import { forgetPane, noteProgramReport, noteRuntimeState } from "./state/agentRuntime";
 
 // Pin the platform so the shortcuts are the same on every machine that runs this.
-vi.mock("./lib/platform", () => ({ IS_MAC: false }));
+vi.mock("./lib/platform", () => ({ IS_MAC: false, IS_WINDOWS: false }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string) =>
     Promise.resolve(["list_repositories", "list_shells", "list_fonts"].includes(cmd) ? [] : undefined)),
@@ -180,6 +180,66 @@ describe("Ctrl+Shift+A", () => {
     act(() => void s().requestConfirm({ message: "Remove?" }));
     press();
     expect(s().activeTabId).toBe("t1");
+  });
+});
+
+describe("changed shortcuts", () => {
+  afterEach(() => act(() => s().updateSettings({ shortcuts: {} })));
+  const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey: true, ...more });
+
+  it("work at once, and the old key goes to the terminal", () => {
+    act(() => s().updateSettings({ shortcuts: { newTerminal: "Ctrl+K" } }));
+    expect(press("t")).toBe(true);
+    expect(s().terminals).toHaveLength(1);
+    expect(press("k")).toBe(false);
+    expect(s().terminals).toHaveLength(2);
+  });
+
+  it("show in tooltips, on buttons and in the palette, unless removed", async () => {
+    const newTab = () => screen.getByRole("button", { name: "New terminal" });
+    expect(newTab()).toHaveAttribute("title", "New terminal in this worktree (Ctrl+T)");
+    expect(newTab()).toHaveAttribute("aria-keyshortcuts", "Control+T");
+    act(() => s().updateSettings({ shortcuts: { newTerminal: "", palette: "Ctrl+K" } }));
+    expect(newTab()).toHaveAttribute("title", "New terminal in this worktree");
+    expect(newTab()).not.toHaveAttribute("aria-keyshortcuts");
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("title", "Settings — command palette: Ctrl+K");
+    press("k");
+    expect(await screen.findByRole("option", { name: "Close active terminal Ctrl+W" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "New terminal (current worktree)" })).toBeInTheDocument();
+  });
+
+  it("do nothing while a new one is recorded in Settings, which stays open", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    const before = s().settings.uiZoom;
+    for (const key of ["=", "w", "t", "p", "1"]) press(key);
+    press("B", { shiftKey: true });
+    press("F6", { ctrlKey: false });
+    press("Escape", { ctrlKey: false });
+    expect(s().settings.uiZoom).toBe(before);
+    expect(s().terminals).toHaveLength(1);
+    expect(s().confirmState).toBeNull();
+    expect(screen.queryByRole("dialog", { name: /palette|Quick open/ })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change Command palette" })).toHaveFocus();
+  });
+
+  it("don't act on the key that recorded them while it is held", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    press("k");
+    press("k", { repeat: true });
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    press("k");
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+  });
+
+  it("move on with Tab from the field, inside Settings", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    press("Tab", { ctrlKey: false });
+    expect(screen.getByRole("button", { name: "Change Quick open" })).toHaveFocus();
+    expect(screen.queryByRole("textbox", { name: /^New shortcut/ })).toBeNull();
   });
 });
 

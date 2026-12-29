@@ -8,7 +8,7 @@ import { useStore } from "../state/store";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue([]) }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn().mockResolvedValue("0.4.0") }));
 vi.mock("../lib/updater", () => ({ runUpdateCheck: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("../lib/platform", () => ({ IS_MAC: false }));
+vi.mock("../lib/platform", () => ({ IS_MAC: false, IS_WINDOWS: false }));
 
 const settings = () => useStore.getState().settings;
 const group = () => within(screen.getByRole("region", { name: "Accessibility" }));
@@ -23,7 +23,7 @@ it("offers the five sizes, applies one at once and lists the shortcuts once", as
   expect(within(size).getAllByRole("option").map((o) => o.textContent)).toEqual(["90%", "100%", "110%", "125%", "150%"]);
   await userEvent.selectOptions(size, "125%");
   expect(settings().uiZoom).toBe(125);
-  for (const keys of ["Ctrl+=", "Ctrl+-", "Ctrl+0"]) expect(screen.getAllByText(keys)).toHaveLength(1);
+  for (const keys of ["Ctrl++", "Ctrl+-", "Ctrl+0"]) expect(screen.getAllByText(keys, { selector: "kbd" })).toHaveLength(1);
 });
 
 it("turns screen reader mode on at once, and warns that it can be slow", async () => {

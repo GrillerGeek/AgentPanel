@@ -102,6 +102,7 @@ const DEFAULT_SETTINGS: Settings = {
   wrapDiff: true,
   notifications: true,
   autoTabTitles: true,
+  shortcuts: {},
   confirmsDisabled: [],
   persistScrollback: true,
 };

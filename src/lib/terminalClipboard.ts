@@ -9,6 +9,8 @@
  * applies bracketed-paste wrapping before the bytes reach the PTY.
  */
 
+import { pressedKey } from "./shortcuts";
+
 export interface ClipboardDeps {
   isMac: boolean;
   /** Tauri clipboard-manager readText */
@@ -21,7 +23,9 @@ export interface ClipboardDeps {
   getSelection: () => string | undefined;
   hasSelection: () => boolean;
   clearSelection: () => void;
-  /** open the search UI (Ctrl+F) */
+  /** whether this key press is the shortcut for find at this moment */
+  isFind: (e: KeyboardEvent) => boolean;
+  /** open the search UI */
   openSearch: () => void;
 }
 
@@ -40,8 +44,8 @@ const pasteClipboard = (deps: ClipboardDeps) => {
 export function makeCopyPasteKeyHandler(deps: ClipboardDeps) {
   return (e: KeyboardEvent): boolean => {
     if (e.type !== "keydown") return true;
-    // Find uses Ctrl on every platform (it predates the clipboard work).
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === "f" || e.key === "F")) {
+    if (deps.isFind(e)) {
+      e.preventDefault(); // or the WebView may open a search of its own, or type the key into ours
       deps.openSearch();
       return false;
     }
@@ -49,9 +53,10 @@ export function makeCopyPasteKeyHandler(deps: ClipboardDeps) {
     // modifier to be absent so e.g. macOS Ctrl+C still interrupts the shell.
     const copyPasteMod = deps.isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     if (copyPasteMod && !e.altKey && !e.shiftKey) {
+      const key = pressedKey(e).toLowerCase();
       // Copy when text is selected; with no selection, fall through so the
       // shell receives the interrupt — the key that stops a runaway agent.
-      if (e.key === "c" || e.key === "C") {
+      if (key === "c") {
         if (deps.hasSelection()) {
           copySelection(deps);
           deps.clearSelection();
@@ -59,7 +64,7 @@ export function makeCopyPasteKeyHandler(deps: ClipboardDeps) {
         }
         return true;
       }
-      if (e.key === "v" || e.key === "V") {
+      if (key === "v") {
         e.preventDefault();
         pasteClipboard(deps);
         return false;

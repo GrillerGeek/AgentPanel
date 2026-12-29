@@ -2,14 +2,19 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
 import { fuzzyScore } from "../lib/fuzzy";
+import type { ActionId } from "../lib/shortcuts";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { focusFallback, useFocusTrap } from "../lib/useFocusTrap";
+import { useShortcuts } from "../lib/useShortcuts";
 import { SCHEMES } from "../themes/schemes";
+import { Shortcut } from "./Shortcut";
 
 interface Command {
   id: string;
   title: string;
   subtitle?: string;
+  /** what its shortcut is for */
+  action?: ActionId;
   run: () => void | Promise<void>;
 }
 
@@ -45,6 +50,8 @@ export function CommandPalette({
   const updateSettings = useStore((s) => s.updateSettings);
   const requestCloseTab = useStore((s) => s.requestCloseTab);
 
+  const shortcuts = useShortcuts();
+
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -62,23 +69,23 @@ export function CommandPalette({
       { id: "add-repo", title: "Add repository…", run: addRepository },
       { id: "pr-dash", title: "Pull requests across all repos…", run: onOpenPrDashboard },
       { id: "settings", title: "Open settings…", run: onOpenSettings },
-      { id: "reopen-term", title: "Reopen closed terminal", run: () => useStore.getState().reopenLastTab() },
-      { id: "zoom-in", title: "Zoom in", run: () => useStore.getState().zoom(1) },
-      { id: "zoom-out", title: "Zoom out", run: () => useStore.getState().zoom(-1) },
-      { id: "zoom-reset", title: "Reset zoom", run: () => useStore.getState().zoom(0) },
+      { id: "reopen-term", title: "Reopen closed terminal", action: "reopenTerminal", run: () => useStore.getState().reopenLastTab() },
+      { id: "zoom-in", title: "Zoom in", action: "zoomIn", run: () => useStore.getState().zoom(1) },
+      { id: "zoom-out", title: "Zoom out", action: "zoomOut", run: () => useStore.getState().zoom(-1) },
+      { id: "zoom-reset", title: "Reset zoom", action: "zoomReset", run: () => useStore.getState().zoom(0) },
       { id: "toggle-notes", title: "Toggle notes panel", run: () => useStore.getState().toggleNotes() },
       ...(!attached ? [{ id: "toggle-diff", title: "Toggle Review panel (diff)", run: () => useStore.getState().toggleDiff() }] : []),
     ];
     if (activeTabId) {
       if (!attached) {
-      cmds.push({ id: "new-term", title: "New terminal (current worktree)", run: duplicateActiveTerminal });
+      cmds.push({ id: "new-term", title: "New terminal (current worktree)", action: "newTerminal", run: duplicateActiveTerminal });
       cmds.push({ id: "split", title: "Split: second terminal beside this one", run: splitActiveTab });
       for (const cmd of agentCommands) {
         cmds.push({ id: `agent:${cmd}`, title: `Run ${cmd}`, subtitle: "in a new terminal, or in this one if it can be reused", run: () => runAgentInActive(cmd) });
       }
       }
       cmds.push({ id: "rename-term", title: "Rename terminal…", run: () => useStore.getState().requestTabMenu(activeTabId) });
-      cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", run: () => void requestCloseTab(activeTabId) });
+      cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", action: "closeTerminal", run: () => void requestCloseTab(activeTabId) });
       if (activeWorktreeId) {
         cmds.push({
           id: "close-session",
@@ -200,8 +207,8 @@ export function CommandPalette({
   };
 
   const options = mode === "files"
-    ? shownFiles.map((file) => ({ key: file, title: file, subtitle: undefined }))
-    : filtered.map((cmd) => ({ key: cmd.id, title: cmd.title, subtitle: cmd.subtitle }));
+    ? shownFiles.map((file) => ({ key: file, title: file, subtitle: undefined, shortcut: "" }))
+    : filtered.map((cmd) => ({ key: cmd.id, title: cmd.title, subtitle: cmd.subtitle, shortcut: cmd.action ? shortcuts[cmd.action] : "" }));
   // Shown when it says more than the list does. Always there, for screen readers,
   // which read it out whenever it changes.
   const status = mode === "files" && (activeWorktree?.remote || remoteActive)
@@ -248,7 +255,7 @@ export function CommandPalette({
         />
         <div className="palette-list" ref={listRef}>
           <div role="listbox" id={listId} aria-label={mode === "files" ? "Files" : "Commands"}>
-            {options.map(({ key, title, subtitle }, i) => (
+            {options.map(({ key, title, subtitle, shortcut }, i) => (
               <div
                 key={key}
                 id={`${listId}-${i}`}
@@ -261,6 +268,7 @@ export function CommandPalette({
               >
                 <span className="palette-title">{title}</span>{" "}
                 {subtitle && <span className="palette-subtitle">{subtitle}</span>}
+                {shortcut && <span className="palette-subtitle"><Shortcut binding={shortcut} /></span>}
               </div>
             ))}
           </div>

@@ -21,6 +21,8 @@ import { swallowHeldKey } from "./lib/useEscapeToClose";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
+import { matchAction, withShortcut } from "./lib/shortcuts";
+import { currentShortcuts } from "./lib/useShortcuts";
 import { parseInjectedEnv, resolveSpawnEnv } from "./lib/spawnEnv";
 import type { HerdrRuntime } from "./types";
 import { openTerminal, startInitialCommand, type TerminalConnection } from "./lib/terminalRuntime";
@@ -174,6 +176,7 @@ export function TerminalPane({
       },
       hasSelection: () => term.hasSelection(),
       clearSelection: () => term.clearSelection(),
+      isFind: (e) => matchAction(e, currentShortcuts()) === "find",
       openSearch: () => setSearchOpen(true),
     };
     term.setKeyHandler(makeCopyPasteKeyHandler(clipboardDeps));
@@ -526,13 +529,13 @@ export function TerminalPane({
               if (e.key === "Escape") closeSearch();
             }}
           />
-          <button className="term-search-btn" aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => runSearch(query, true)}>
+          <button className="term-search-btn" aria-label="Previous match" title={withShortcut("Previous match", "Shift+Enter", IS_MAC)} onClick={() => runSearch(query, true)}>
             <Icon name="up" />
           </button>
-          <button className="term-search-btn" aria-label="Next match" title="Next match (Enter)" onClick={() => runSearch(query)}>
+          <button className="term-search-btn" aria-label="Next match" title={withShortcut("Next match", "Enter", IS_MAC)} onClick={() => runSearch(query)}>
             <Icon name="down" />
           </button>
-          <button className="term-search-btn" aria-label="Close find" title="Close find (Esc)" onClick={closeSearch}>
+          <button className="term-search-btn" aria-label="Close find" title={withShortcut("Close find", "Escape", IS_MAC)} onClick={closeSearch}>
             <Icon name="close" />
           </button>
         </div>
