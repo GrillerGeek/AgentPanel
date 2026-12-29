@@ -58,11 +58,13 @@ fn is_ignored(path: &Path) -> bool {
 /// Whether `path`, relative to a git directory, says where a branch, a remote's
 /// branch or a worktree's HEAD is, or which remotes there are. Commits, resets,
 /// checkouts, pushes and fetches write these; the commands that a refresh runs don't.
+/// Folders count too: on Linux a new one is watched only after git has written the
+/// first branch in it, so the folder is all that is noticed.
 fn is_ref_path(path: &Path) -> bool {
     let parts: Vec<&str> = path.components().map(|c| c.as_os_str().to_str().unwrap_or_default()).collect();
     match parts.as_slice() {
         ["HEAD" | "packed-refs" | "config"] | ["worktrees", _, "HEAD"] => true,
-        ["refs", "heads" | "remotes", .., name] => !name.ends_with(".lock"),
+        ["refs", "heads" | "remotes", rest @ ..] => !rest.last().is_some_and(|name| name.ends_with(".lock")),
         _ => false,
     }
 }
@@ -227,6 +229,7 @@ mod tests {
         assert!(!is_ref_change(Path::new("/r/.git/refs/heads/a.lock")));
         assert!(is_ref_change(Path::new("/r/.git/refs/remotes/origin/main")));
         assert!(!is_ref_change(Path::new("/r/.git/refs/remotes/origin/main.lock")));
+        assert!(is_ref_change(Path::new("/r/.git/refs/remotes")));
         for other in ["", "refs/tags/v1", "HEAD.lock", "worktrees/a", "worktrees/a/index", "logs/HEAD", "logs/refs/heads/a", "objects/ab/cd"] {
             assert!(!is_ref_change(&Path::new("/r/.git").join(other)), "{other}");
         }
