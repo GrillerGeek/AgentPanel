@@ -12,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
 import { agentStateLabel, sessionState } from "../state/activity";
 import { displayLabels } from "../lib/tabLabels";
+import { focusFallback } from "../lib/useFocusTrap";
 import { Icon } from "./Icon";
 
 // Tab color swatches for the right-click menu.
@@ -136,6 +137,11 @@ export function TabBar({
     setRenameValue(label);
     setMenu({ tabId, x: e.clientX, y: e.clientY, original: label });
   };
+  // To the terminal, since a right-click opened the menu.
+  const closeMenu = () => {
+    setMenu(null);
+    focusFallback();
+  };
   // Commit a pending rename and close. Only renames if the text actually changed
   // from the prefill, so clicking a color on an un-renamed tab doesn't pin its
   // auto-generated label (e.g. "Terminal 2") as a custom name.
@@ -144,7 +150,7 @@ export function TabBar({
       const name = renameValue.trim();
       if (name && name !== menu.original) renameTab(menu.tabId, name);
     }
-    setMenu(null);
+    closeMenu();
   };
   // Applying a color also commits whatever the user typed (the reported bug:
   // typing a name then clicking a swatch used to drop the name).
@@ -218,7 +224,7 @@ export function TabBar({
 
   return (
     <>
-      <div className="tabbar">
+      <div className="tabbar" data-region="tabs" role="region" aria-label="Tabs">
         {!context && activeTab?.remote && (
           <span className="tabbar-context" title={activeTab.cwd}>
             <span className="ctx-branch">
@@ -378,8 +384,10 @@ export function TabBar({
               placeholder="Tab name"
               onChange={(e) => setRenameValue(e.currentTarget.value)}
               onKeyDown={(e) => {
+                if (e.key !== "Enter" && e.key !== "Escape") return;
+                e.preventDefault(); // or the terminal, focused now, gets the Enter
                 if (e.key === "Enter") commitRename();
-                if (e.key === "Escape") setMenu(null); // Esc cancels (no rename)
+                else closeMenu(); // Esc cancels (no rename)
               }}
             />
             <div className="tab-menu-colors">

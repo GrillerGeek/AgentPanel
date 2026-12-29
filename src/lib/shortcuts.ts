@@ -8,6 +8,8 @@ export type ActionId =
   | "nextSession"
   | "prevSession"
   | "nextWaiting"
+  | "nextRegion"
+  | "prevRegion"
   | "quickOpen"
   | "palette";
 
@@ -26,6 +28,8 @@ export function defaultShortcuts(isMac: boolean): Record<ActionId, string> {
     nextSession: "Ctrl+Shift+ArrowDown",
     prevSession: "Ctrl+Shift+ArrowUp",
     nextWaiting: isMac ? "Meta+Shift+A" : "Ctrl+Shift+A",
+    nextRegion: "F6",
+    prevRegion: "Shift+F6",
     quickOpen: "Ctrl+P",
     palette: "Ctrl+Shift+P",
   };

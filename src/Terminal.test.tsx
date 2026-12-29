@@ -17,6 +17,7 @@ import { TerminalPane } from "./Terminal";
 import { agentCommand, agentName, forgetPane, isAgentPane, isUntouched, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
 import { PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { bracketedPaste, focusPane, pasteToPane, runInPane } from "./lib/paneWriters";
+import { focusActiveTerminal } from "./lib/focusRegions";
 import { livePaneIds, snapshotAll } from "./lib/scrollbackRegistry";
 const connection = () => ({ id: 10, created: true, write: vi.fn(async () => {}), resize: vi.fn(async () => {}), dispose: vi.fn(async () => {}) });
 beforeEach(() => {
@@ -127,6 +128,15 @@ describe("TerminalPane renderer boundary", () => {
     expect(view.queryByPlaceholderText("Find in terminal")).toBeNull(); expect(mocks.term.clearSearch).toHaveBeenCalledOnce(); expect(mocks.term.focus).toHaveBeenCalledOnce();
     openFind(); await userEvent.keyboard("{Escape}");
     expect(view.queryByPlaceholderText("Find in terminal")).toBeNull(); expect(mocks.term.focus).toHaveBeenCalledTimes(2);
+  });
+  it("can be focused as the active terminal for as long as it is there, also after a reconnect", async () => {
+    mocks.state.terminals = [{ id: "t1", panes: [{ id: "pane" }] }]; mocks.state.activeTabId = "t1";
+    mocks.open.mockRejectedValueOnce("core unavailable");
+    const view = render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    fireEvent.click(view.getByRole("button", { name: "Reconnect" })); await settle();
+    mocks.term.focus.mockClear();
+    expect(focusActiveTerminal()).toBe(true); expect(mocks.term.focus).toHaveBeenCalledOnce();
+    view.unmount(); expect(focusActiveTerminal()).toBe(false);
   });
   it("marks the pane as an agent only when its command was started", async () => {
     const view = render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();

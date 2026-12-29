@@ -21,6 +21,7 @@ import { runUpdateCheck } from "./lib/updater";
 import { initTelemetry } from "./lib/telemetry";
 import { applyVersionWindowTitle } from "./lib/appInfo";
 import { IS_MAC } from "./lib/platform";
+import { cycleRegion } from "./lib/focusRegions";
 import { defaultShortcuts, matchAction } from "./lib/shortcuts";
 import "./App.css";
 
@@ -266,9 +267,10 @@ function App() {
       const action = matchAction(e, SHORTCUTS);
       const digit = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9";
       if (!action && !digit) return;
+      const isRegion = action === "nextRegion" || action === "prevRegion";
       // Holding the key closes one tab, or moves on once. Repeats are still taken, even
       // with a question open or no tab left, so they never reach the shell or window.
-      if ((action === "closeTerminal" || action === "nextWaiting") && e.repeat) {
+      if ((action === "closeTerminal" || action === "nextWaiting" || isRegion) && e.repeat) {
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -285,6 +287,13 @@ function App() {
         e.preventDefault();
         e.stopPropagation();
       };
+
+      if (isRegion) {
+        take();
+        // An open menu keeps the focus.
+        if (!document.querySelector(".ctx-menu-backdrop")) cycleRegion(action === "nextRegion" ? 1 : -1);
+        return;
+      }
 
       // Jump across worktrees (sessions), not just tabs.
       if (action === "nextSession" || action === "prevSession") {
@@ -380,7 +389,7 @@ function App() {
         />
         <main className="content">
           {terminals.length === 0 ? (
-            <div className="placeholder">
+            <div className="placeholder" data-region="terminal" role="region" aria-label="Terminal">
               <span>Select a worktree to open a terminal.</span>
               {/* The tab bar (and its Settings button) isn't rendered without terminals, so
                   settings needs a home on the empty screen too. */}
@@ -403,7 +412,7 @@ function App() {
                 diffOpen={diffOpen}
               />
               <div className="content-row" style={{ "--review-width": `${reviewWidth}px` } as CSSProperties}>
-                <div className="terminal-stack">
+                <div className="terminal-stack" data-region="terminal" role="region" aria-label="Terminal">
                   {/* All tabs (and their panes) stay mounted so PTYs keep running
                       in parallel; only the active tab is visible. The xterm chunk
                       loads on first terminal (Suspense). */}

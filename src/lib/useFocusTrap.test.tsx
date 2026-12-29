@@ -85,6 +85,37 @@ describe("returning the focus", () => {
     other.remove();
   });
 
+  it("leaves the focus where a command put it before the modal closed", () => {
+    const { rerender } = render(page("Terminal"));
+    act(() => button("Terminal").focus());
+    rerender(page("Terminal", <Modal name="Palette" />));
+    const other = document.body.appendChild(document.createElement("input"));
+    act(() => other.focus());
+    const opener = vi.spyOn(button("Terminal"), "focus");
+    rerender(page("Terminal"));
+    expect(other).toHaveFocus();
+    expect(opener).not.toHaveBeenCalled(); // not taken and then restored by React
+    other.remove();
+  });
+
+  it("stops waiting for the opener to vanish once the page itself has the focus", async () => {
+    const { opener, close, rerender } = openFrom("Remove shop-api");
+    close();
+    opener.blur();
+    await act(async () => {});
+    rerender(page(null));
+    await act(async () => {});
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("uses the fallback in a browser that blurs the opener as it removes it", async () => {
+    const { opener, close, rerender } = openFrom("Remove shop-api");
+    close();
+    opener.blur();
+    rerender(page(null));
+    await waitFor(() => expect(fallback).toHaveBeenCalledOnce());
+  });
+
   it("survives a lazy modal and effects that run twice", async () => {
     let load!: (module: { default: typeof Modal }) => void;
     const Lazy = lazy(() => new Promise<{ default: typeof Modal }>((resolve) => { load = resolve; }));

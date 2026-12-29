@@ -448,7 +448,7 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
   const anyExpanded = repositories.some((r) => expanded[r.id]);
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" data-region="sidebar" aria-label="Sidebar">
       <ActiveSessions />
       <div className="sidebar-header">
         <span>Repositories</span>

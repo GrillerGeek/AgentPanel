@@ -16,6 +16,7 @@ import {
 import { useStore } from "./state/store";
 import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteCommandRun, noteProgramReport, noteShellConnected, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
 import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
+import { registerPaneFocus } from "./lib/focusRegions";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
@@ -459,6 +460,11 @@ export function TerminalPane({
     return () => cancelAnimationFrame(id);
   }, [autoFocus]);
 
+  // After the effect that makes the terminal, and kept through a reconnect.
+  useEffect(() => {
+    if (paneId) return registerPaneFocus(paneId, () => termRef.current?.focus());
+  }, [paneId]);
+
   const runSearch = (q: string, prev = false) => {
     if (!q) return;
     termRef.current?.search(q, prev);
@@ -470,7 +476,7 @@ export function TerminalPane({
   };
 
   return (
-    <div className="terminal-pane-wrap">
+    <div className="terminal-pane-wrap" data-pane={paneId}>
       {!runtime && connectionError && <div className="runtime-status" role="alert">
         {connectionError} <Button onClick={() => setReconnect((n) => n + 1)}>Retry</Button>
       </div>}

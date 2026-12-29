@@ -125,6 +125,13 @@ Point at a row, or move to it with Tab, to show the button at its end. It closes
 session, removes a repository from AgentPanel, or removes a worktree; point at the button to see
 which. **Machines & terminals** is always at the bottom of the sidebar.
 
+### Move around with the keyboard
+
+Press **F6** for the next area of the window and **Shift+F6** for the previous one: the sidebar, the
+tab bar, the terminal, and Review or Notes if one is open. Each area takes you back to where you last
+were in it. The keys work inside a terminal too, so programs there don't get them. They do nothing
+while a dialog or menu is open.
+
 ### Branch names and existing branches
 
 Spaces in a branch name become hyphens. As you type, the form shows the name it will use:
@@ -200,7 +207,9 @@ confirm them. Holding the shortcut closes only one tab. Detaching never asks.
 
 In every dialog, including Settings and the command palette, **Tab** and **Shift+Tab** stay inside
 it until you close it, and **Escape** closes it. The keyboard then goes back to where it was
-before. If that is gone, as after removing a repository, it goes to the first control in the sidebar.
+before. If that is gone, as after removing a repository, it goes to the terminal, or without one to
+the first control in the sidebar. Renaming or coloring a tab, and hiding Review or Notes while you
+are in it, also put you back in the terminal.
 
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
 **Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It

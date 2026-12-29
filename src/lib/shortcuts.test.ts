@@ -37,6 +37,12 @@ describe("matchAction", () => {
     expect(matchAction(key("a", { ctrlKey: true }), defaultShortcuts(false))).toBeNull();
   });
 
+  it("moves between areas on F6 and Shift+F6", () => {
+    expect(matchAction(key("F6"), defaultShortcuts(false))).toBe("nextRegion");
+    expect(matchAction(key("F6", { shiftKey: true }), defaultShortcuts(true))).toBe("prevRegion");
+    expect(matchAction(key("F6", { ctrlKey: true }), defaultShortcuts(false))).toBeNull();
+  });
+
   it("ignores letter case, so Caps Lock doesn't change the shortcut", () => {
     expect(matchAction(key("W", { ctrlKey: true }), defaultShortcuts(false))).toBe("closeTerminal");
   });

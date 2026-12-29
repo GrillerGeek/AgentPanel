@@ -12,6 +12,7 @@ import { CommitBox } from "./CommitBox";
 import { DetachedComments } from "./DetachedComments";
 import { DiffView } from "./DiffView";
 import { SendReview } from "./SendReview";
+import { SidePanel } from "./SidePanel";
 
 // One reference for "none", since zustand compares selected values by identity.
 const NO_COMMENTS: DiffComment[] = [];
@@ -246,7 +247,7 @@ export function DiffPanel() {
   ]);
 
   return (
-    <aside className="diff-panel">
+    <SidePanel name="Review" className="diff-panel">
       <header className="panel-head">
         <span className="panel-title">Review</span>
         {!!files?.length && (
@@ -308,6 +309,6 @@ export function DiffPanel() {
           refs={refs}
         />
       )}
-    </aside>
+    </SidePanel>
   );
 }
