@@ -106,6 +106,8 @@ function PaneWrap({ style, children }: { style?: CSSProperties; children: ReactN
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 500;
 // Review and Notes share one width.
+/** Where Review and Notes cover the terminal; App.css has the same. */
+const NARROW = "(max-width: 759.98px)";
 const REVIEW_MIN = 320;
 const REVIEW_MAX = 900;
 
@@ -131,6 +133,7 @@ function App() {
   const setSplitRatio = useStore((s) => s.setSplitRatio);
   const pushToast = useStore((s) => s.pushToast);
   const theme = useStore((s) => s.settings.theme);
+  const panelBehind = useStore((s) => s.panelBehind);
   const uiZoom = useStore((s) => s.settings.uiZoom);
   const sidebarWidth = useStore((s) => s.settings.sidebarWidth);
   const reviewWidth = useStore((s) => s.settings.reviewWidth);
@@ -149,6 +152,27 @@ function App() {
   // Before the effect that loads the repositories and with them the terminals, so that
   // they start at the right size.
   useEffect(() => applyUiZoom(uiZoom), [uiZoom]);
+
+  // In a narrow window the terminal, or the panel over it, is in front: whichever had the focus
+  // last, so that nobody types into what they can't see. A click on a button changes nothing.
+  useEffect(() => {
+    const narrow = window.matchMedia?.(NARROW);
+    if (!narrow) return; // jsdom
+    let inTerminal = false;
+    const update = () => useStore.setState({ panelBehind: narrow.matches && inTerminal });
+    const onFocusIn = ({ target }: FocusEvent) => {
+      const region = (target as Element).closest<HTMLElement>("[data-region]")?.dataset.region;
+      if (region !== "terminal" && region !== "panel") return;
+      inTerminal = region === "terminal";
+      update();
+    };
+    document.addEventListener("focusin", onFocusIn);
+    narrow.addEventListener("change", update);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      narrow.removeEventListener("change", update);
+    };
+  }, []);
 
   // Apply the selected theme to the app chrome (CSS variables on :root).
   useEffect(() => {
@@ -462,11 +486,11 @@ function App() {
               <TabBar
                 onOpenSettings={() => setSettingsOpen(true)}
                 onToggleNotes={toggleNotes}
-                notesOpen={notesOpen}
+                notesOpen={notesOpen && !panelBehind}
                 onToggleDiff={toggleDiff}
-                diffOpen={diffOpen}
+                diffOpen={diffOpen && !panelBehind}
               />
-              <div className="content-row" style={{ "--review-width": `${reviewWidth}px` } as CSSProperties}>
+              <div className="content-row" data-panel-behind={panelBehind || undefined} style={{ "--review-width": `${reviewWidth}px` } as CSSProperties}>
                 <div className="terminal-stack" data-region="terminal" role="region" aria-label="Terminal">
                   {/* All tabs (and their panes) stay mounted so PTYs keep running
                       in parallel; only the active tab is visible. The xterm chunk

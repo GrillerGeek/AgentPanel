@@ -238,6 +238,66 @@ describe("zoom", () => {
   });
 });
 
+describe("Review and Notes in a window too narrow for them and the terminal", () => {
+  const css = document.createElement("style");
+  css.textContent = ".notes-panel { position: absolute }";
+  let narrow: EventTarget & { matches: boolean };
+  const pane = () => screen.getByRole("button", { name: "Close left pane" });
+  const button = () => screen.getByRole("button", { name: "Notes" });
+  const row = () => document.querySelector(".content-row")!;
+  const note = () => screen.queryByRole("textbox", { name: "Session notes" });
+
+  beforeEach(() => {
+    cleanup();
+    act(() => useStore.setState({ notesOpen: false, diffOpen: false }));
+    narrow = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => narrow);
+    document.head.append(css);
+    render(<App />);
+  });
+  afterEach(() => {
+    act(() => useStore.setState({ notesOpen: false }));
+    css.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("brings a panel behind the terminal to the front first, and then closes it", async () => {
+    await userEvent.click(button());
+    expect(note()).toHaveFocus();
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    act(() => pane().focus());
+    expect(row()).toHaveAttribute("data-panel-behind");
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(button());
+    expect(note()).toHaveFocus();
+    expect(row()).not.toHaveAttribute("data-panel-behind");
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(button());
+    expect(note()).toBeNull();
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("does the same from the palette", async () => {
+    await userEvent.click(button());
+    act(() => pane().focus());
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await userEvent.click(await screen.findByText("Toggle notes panel"));
+    expect(note()).toHaveFocus();
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows both again when there is room", async () => {
+    await userEvent.click(button());
+    act(() => pane().focus());
+    css.remove(); // the media rule ends at the same width
+    act(() => { narrow.matches = false; narrow.dispatchEvent(new Event("change")); });
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    expect(pane()).toHaveFocus();
+    await userEvent.click(button());
+    expect(note()).toBeNull();
+  });
+});
+
 describe("the symbols help", () => {
   it("opens by keyboard and gives the focus back", async () => {
     const help = screen.getByRole("button", { name: "What the symbols mean" });

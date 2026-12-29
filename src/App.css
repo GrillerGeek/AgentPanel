@@ -221,6 +221,10 @@ body {
 .settings .danger-btn:hover {
   background: color-mix(in srgb, var(--red), var(--fg-strong) 12%);
 }
+/* They only hold the focus until the first Tab; what is in them has a ring. */
+:is([role="dialog"], [data-region="panel"]):focus-visible {
+  outline-color: transparent;
+}
 /* On a filled control the ring needs a gap to show. */
 :is(.btn-primary, .btn-danger, .filter-chip, .tab-swatch):focus-visible,
 .settings :is(.add-btn, .danger-btn):focus-visible {
@@ -303,6 +307,9 @@ body {
      name in Sessions) push past the flex basis and block drag-shrink;
      zero it so the dragged width always wins and rows ellipsize instead. */
   min-width: 0;
+  /* Leaves 5px for the handle and 322px beside it: enough for the buttons of the toolbar and
+     for Review at its narrowest. The saved width stays as it is. */
+  max-width: max(180px, 100% - 327px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -321,23 +328,21 @@ body {
   background: var(--accent);
 }
 
+/* 40px high, or more where the heading has to go above its buttons. */
 .sidebar-header {
-  flex: 0 0 40px;
+  flex: none;
+  min-height: 40px;
+  box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 0 10px 0 12px;
+  gap: 4px 6px;
+  padding: 7px 10px 7px 12px;
   font-size: var(--t-sm);
   font-weight: 600;
   color: var(--fg-muted);
 }
-.sidebar-header > :first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .needs-you {
   flex: 0 0 auto;
   height: var(--ctl-row);
@@ -1495,17 +1500,23 @@ kbd {
   inset: 0;
   z-index: 999;
 }
-.tab-menu {
+/* Puts the menu at the cursor (--x, --y), or as near as it fits whole: the tracks before it
+   only grow into the room that it leaves. */
+.tab-menu-place {
   position: fixed;
-  /* At the cursor (--x, --y), but whole: 202px wide and 71px high, 8px from the edge. */
-  left: min(var(--x), 100vw - 210px);
-  top: min(var(--y), 100vh - 79px);
+  inset: 0 8px 8px 0;
   z-index: 1000;
-  box-sizing: border-box;
+  display: grid;
+  grid-template: minmax(0, var(--y)) max-content / minmax(0, var(--x)) max-content;
+  pointer-events: none;
+}
+.tab-menu {
+  grid-area: 2 / 2;
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 202px;
+  min-width: 184px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
@@ -2351,11 +2362,6 @@ button.diff-lineno:is(:hover, :focus-visible) {
 /* ---- Narrow and low windows ----
    Smaller than the smallest window at 100% (tauri.conf.json), so only zoom leads here. */
 @media (max-width: 759.98px) {
-  /* Leaves the toolbar its buttons. The saved width stays as it is. */
-  .sidebar {
-    max-width: max(180px, 100% - 327px);
-  }
-
   /* The branch is in the sidebar too. Its room goes to the agent buttons, which would
      have none: one fits, and the rest scroll. */
   .tabbar-context {
@@ -2378,8 +2384,7 @@ button.diff-lineno:is(:hover, :focus-visible) {
     display: none;
   }
 
-  /* No room for both: Review or Notes covers the terminal. Whichever has the focus is on
-     top, so nobody types into what they can't see. */
+  /* No room for both: Review or Notes covers the terminal, or is behind it (App.tsx). */
   .content-row {
     position: relative;
   }
@@ -2396,7 +2401,7 @@ button.diff-lineno:is(:hover, :focus-visible) {
     isolation: isolate;
     background: var(--bg);
   }
-  .terminal-stack:focus-within {
+  .content-row[data-panel-behind] > .terminal-stack {
     z-index: 2;
   }
 }

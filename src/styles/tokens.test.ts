@@ -59,6 +59,32 @@ it("draws Review and Notes at least 280px wide, before the terminal's 360px", ()
   expect(css).toMatch(/\n\.terminal-stack \{[^}]*min-width: min\(360px, 100% - 293px\);/);
 });
 
+it("leaves room for Review and the toolbar beside a wide sidebar, in a window of any width", () => {
+  // The first rule is outside the @media rules. 5px of the 327px are the handle.
+  expect(css.match(/\n\.sidebar \{[^}]*\}/)?.[0]).toMatch(/max-width: max\(180px, 100% - 327px\);/);
+  expect(css.match(/max-width: max\(180px/g)).toHaveLength(1);
+});
+
+it("covers the terminal from the width that App.tsx watches", () => {
+  const app = readFileSync("src/App.tsx", "utf8");
+  expect(css).toContain(`@media ${app.match(/const NARROW = "([^"]*)"/)?.[1]} {`);
+});
+
+it("keeps the tab menu in the window without knowing its size", () => {
+  const place = css.match(/\n\.tab-menu-place \{[^}]*\}/)?.[0];
+  expect(place).toMatch(/grid-template: minmax\(0, var\(--y\)\) max-content \/ minmax\(0, var\(--x\)\) max-content;/);
+});
+
+it("draws no focus ring round a whole dialog or panel", () => {
+  expect(css).toMatch(/\n:is\(\[role="dialog"\], \[data-region="panel"\]\):focus-visible \{\s*outline-color: transparent;/);
+});
+
+it("wraps the sidebar's headings above their buttons rather than cutting them", () => {
+  const header = css.match(/\n\.sidebar-header \{[^}]*\}/)?.[0];
+  expect(header).toMatch(/flex-wrap: wrap;/);
+  expect(css).not.toMatch(/\n\.sidebar-header > :first-child \{[^}]*overflow: hidden/);
+});
+
 it("keeps 12 characters of the branch in the toolbar", () => {
   expect(css).toMatch(/\n\.ctx-branch \{[^}]*flex:[^;]*, 12ch\);/);
 });

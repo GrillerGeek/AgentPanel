@@ -180,8 +180,9 @@ Bash, use **Ctrl+X Ctrl+U** to undo where **Ctrl+-** did that. You can also choo
 the command palette. To change only the text in terminals, use their font size in Settings.
 
 If a small window gets too narrow for both, Review or Notes covers the terminal, and the sidebar can
-be narrower than you made it. **F6** switches between the terminal and the panel, and the panel's button
-in the tab bar closes it. Your widths come back when there is room.
+be narrower than you made it. **F6** switches between the terminal and the panel. So does the panel's
+button in the tab bar while the terminal is in front; while the panel is, it closes the panel. Your
+widths come back when there is room.
 
 ### Use a screen reader
 
@@ -381,9 +382,10 @@ the name are the lines added and removed, with zeros left out. In a diff, each b
 is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
 lines were removed.
 
-Added lines start with + and deleted ones with −, which are not copied with the code. Long lines wrap. To scroll them sideways instead, untick **Wrap lines** below the top of
-**Review**, or turn off **Wrap long lines in Review** in **Settings**. The keyboard can't scroll
-them sideways, so turn wrapping on to read long lines without a mouse.
+Added lines start with + and deleted ones with −, which are not copied with the code. Long lines
+wrap. To scroll them sideways instead, untick **Wrap lines** below the top of **Review**, or turn
+off **Wrap long lines in Review** in **Settings**. The keyboard can't scroll them sideways, so turn
+wrapping on to read long lines without a mouse.
 
 The line at the top says what a local worktree is compared with, such as **Compared with
 origin/main, 3 commits**: the list has everything that changed since the worktree left that branch.

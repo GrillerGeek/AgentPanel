@@ -472,10 +472,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             >
               {ZOOM_STEPS.map((percent) => <option key={percent} value={percent}>{percent}%</option>)}
             </select>
-            <small>
-              Applies instantly to the whole app, with its terminals. <kbd>{mod}+=</kbd> larger,{" "}
-              <kbd>{mod}+-</kbd> smaller, <kbd>{mod}+0</kbd> back to 100%.
-            </small>
+            <small>Applies instantly to the whole app, with its terminals.</small>
           </label>
           <div className="settings-field">
             <label className="settings-check">

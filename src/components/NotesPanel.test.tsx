@@ -2,6 +2,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 import { NotesPanel } from "./NotesPanel";
+import { SidePanel } from "./SidePanel";
 import { useStore, worktreeLabels } from "../state/store";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
@@ -58,6 +59,14 @@ describe("NotesPanel", () => {
     expect(screen.getByRole("textbox")).toHaveFocus();
     narrow.remove();
     terminal.remove();
+  });
+
+  it("takes the focus itself where it opens over the terminal without a control", () => {
+    const narrow = document.head.appendChild(document.createElement("style"));
+    narrow.textContent = "aside { position: absolute }";
+    render(<SidePanel name="Review" className="x">Reading changes…</SidePanel>);
+    expect(screen.getByRole("complementary", { name: "Review" })).toHaveFocus();
+    narrow.remove();
   });
 
   it("is titled Notes, with the branch beside it and in a tooltip", () => {

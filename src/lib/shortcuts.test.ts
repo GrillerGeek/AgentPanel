@@ -72,6 +72,25 @@ describe("matchAction", () => {
     expect(matchAction(key("+", { ctrlKey: true, shiftKey: true }), b)).toBe("zoomIn");
   });
 
+  it("zooms in with Shift and =, which macOS reports as =, but not with = on another key", () => {
+    const mac = defaultShortcuts(true);
+    expect(matchAction(key("=", { metaKey: true, shiftKey: true, code: "Equal" }), mac)).toBe("zoomIn");
+    // Shift+0 on a German keyboard
+    expect(matchAction(key("=", { metaKey: true, shiftKey: true, code: "Digit0" }), mac)).toBeNull();
+  });
+
+  it("resets zoom with the 0 key where 0 needs Shift, but leaves other characters on it alone", () => {
+    const b = defaultShortcuts(false);
+    const zero = (k: string, mods = {}) => matchAction(key(k, { ctrlKey: true, code: "Digit0", ...mods }), b);
+    expect(zero("à")).toBe("zoomReset"); // French
+    expect(zero("0", { shiftKey: true })).toBe("zoomReset");
+    expect(zero(")", { shiftKey: true })).toBeNull();
+    expect(zero("9")).toBeNull(); // goes to the ninth tab
+    expect(zero("-")).toBe("zoomOut");
+    expect(zero("à", { altKey: true })).toBeNull();
+    expect(zero("à", { ctrlKey: false })).toBeNull();
+  });
+
   it("can bind the key +, although + also joins the parts", () => {
     const b = { ...defaultShortcuts(false), newTerminal: "Alt++", closeTerminal: "+" };
     expect(matchAction(key("+", { altKey: true }), b)).toBe("newTerminal");

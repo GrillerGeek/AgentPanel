@@ -18,12 +18,12 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it("offers the five sizes, applies one at once and shows the shortcut", async () => {
+it("offers the five sizes, applies one at once and lists the shortcuts once", async () => {
   const size = group().getByRole("combobox", { name: /^Interface size/ });
   expect(within(size).getAllByRole("option").map((o) => o.textContent)).toEqual(["90%", "100%", "110%", "125%", "150%"]);
   await userEvent.selectOptions(size, "125%");
   expect(settings().uiZoom).toBe(125);
-  expect(group().getByText("Ctrl+=")).toBeInTheDocument();
+  for (const keys of ["Ctrl+=", "Ctrl+-", "Ctrl+0"]) expect(screen.getAllByText(keys)).toHaveLength(1);
 });
 
 it("turns screen reader mode on at once, and warns that it can be slow", async () => {

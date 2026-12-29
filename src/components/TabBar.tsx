@@ -500,56 +500,57 @@ export function TabBar({
               commitRename();
             }}
           />
-          <div
-            className="tab-menu"
-            role="dialog"
-            aria-label={`Name and color of ${menu.original}`}
-            style={{ "--x": `${menu.x}px`, "--y": `${menu.y}px` } as CSSProperties}
-            onPointerDown={() => { menuKeyUsed.current = false; }}
-            onContextMenu={(e) => {
-              if (menuKeyUsed.current) e.preventDefault();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Tab") moveFocus(e.nativeEvent, e.currentTarget);
-              if (e.key !== "Escape") return;
-              e.preventDefault();
-              closeMenu(); // no rename
-            }}
-          >
-            <input
-              autoFocus
-              className="tab-menu-input"
-              aria-label="Tab name"
-              value={renameValue}
-              placeholder="Tab name"
-              onChange={(e) => setRenameValue(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter") return;
-                e.preventDefault(); // or the terminal, focused now, gets the Enter
-                commitRename();
+          <div className="tab-menu-place" style={{ "--x": `${menu.x}px`, "--y": `${menu.y}px` } as CSSProperties}>
+            <div
+              className="tab-menu"
+              role="dialog"
+              aria-label={`Name and color of ${menu.original}`}
+              onPointerDown={() => { menuKeyUsed.current = false; }}
+              onContextMenu={(e) => {
+                if (menuKeyUsed.current) e.preventDefault();
               }}
-            />
-            <div className="tab-menu-colors" role="group" aria-label="Tab color">
-              {TAB_COLORS.map(({ name, value }) => (
+              onKeyDown={(e) => {
+                if (e.key === "Tab") moveFocus(e.nativeEvent, e.currentTarget);
+                if (e.key !== "Escape") return;
+                e.preventDefault();
+                closeMenu(); // no rename
+              }}
+            >
+              <input
+                autoFocus
+                className="tab-menu-input"
+                aria-label="Tab name"
+                value={renameValue}
+                placeholder="Tab name"
+                onChange={(e) => setRenameValue(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.preventDefault(); // or the terminal, focused now, gets the Enter
+                  commitRename();
+                }}
+              />
+              <div className="tab-menu-colors" role="group" aria-label="Tab color">
+                {TAB_COLORS.map(({ name, value }) => (
+                  <button
+                    key={value}
+                    className="tab-swatch"
+                    style={{ background: value }}
+                    aria-label={name}
+                    aria-pressed={menuTab?.color === value}
+                    title="Set tab color"
+                    onClick={() => applyColor(value)}
+                  />
+                ))}
                 <button
-                  key={value}
-                  className="tab-swatch"
-                  style={{ background: value }}
-                  aria-label={name}
-                  aria-pressed={menuTab?.color === value}
-                  title="Set tab color"
-                  onClick={() => applyColor(value)}
-                />
-              ))}
-              <button
-                className="tab-swatch tab-swatch-none"
-                aria-label="No color"
-                aria-pressed={!menuTab?.color}
-                title="No color"
-                onClick={() => applyColor(undefined)}
-              >
-                <Icon name="close" />
-              </button>
+                  className="tab-swatch tab-swatch-none"
+                  aria-label="No color"
+                  aria-pressed={!menuTab?.color}
+                  title="No color"
+                  onClick={() => applyColor(undefined)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
             </div>
           </div>
         </>

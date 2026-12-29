@@ -311,6 +311,9 @@ interface AppState {
   /** set (replace) the note text for a worktree */
   setNote: (worktreeId: string, text: string) => void;
   /** open/close the notes side panel */
+  /** Review or Notes, if one is open, is behind the terminal: a narrow window shows only one
+   *  of them. The toggles then bring it to the front (kept by App.tsx) */
+  panelBehind: boolean;
   toggleNotes: () => void;
   /** attach a review comment to a line (or to a whole file when line is null) */
   addDiffComment: (worktreeId: string, draft: Omit<DiffComment, "id">) => void;
@@ -484,6 +487,7 @@ export const useStore = create<AppState>((set, get) => ({
   viewedFiles: readViewedFiles(),
   publish: {},
   diffOpen: false,
+  panelBehind: false,
   selectedDiffFile: null,
   updateStatus: "idle",
   updateVersion: null,
@@ -1019,7 +1023,7 @@ export const useStore = create<AppState>((set, get) => ({
   setNote: (worktreeId, text) =>
     set((s) => ({ notes: { ...s.notes, [worktreeId]: text } })),
 
-  toggleNotes: () => set((s) => ({ notesOpen: !s.notesOpen, diffOpen: false })),
+  toggleNotes: () => set((s) => ({ notesOpen: !s.notesOpen || s.panelBehind, diffOpen: false, panelBehind: false })),
 
   addDiffComment: (worktreeId, draft) =>
     set((s) => ({
@@ -1083,7 +1087,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   // Only one side panel at a time, so the terminal never loses two panels'
   // width (spec D8).
-  toggleDiff: () => set((s) => s.terminals.find((t) => t.id === s.activeTabId)?.attachment ? s : ({ diffOpen: !s.diffOpen, notesOpen: false })),
+  toggleDiff: () => set((s) => s.terminals.find((t) => t.id === s.activeTabId)?.attachment ? s : ({ diffOpen: !s.diffOpen || s.panelBehind, notesOpen: false, panelBehind: false })),
 
   setSelectedDiffFile: (file) => set({ selectedDiffFile: file }),
 
