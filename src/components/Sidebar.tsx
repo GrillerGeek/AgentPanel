@@ -250,7 +250,11 @@ function RepoRow({
   const deleteWorktree = useStore((s) => s.deleteWorktree);
   const requestConfirm = useStore((s) => s.requestConfirm);
 
-  const showWorktrees = expanded || filtering;
+  // A filter opens every repository it shows. Closing one then lasts as long as the
+  // filter, and leaves what is expanded without it alone.
+  const [closedInFilter, setClosedInFilter] = useState(false);
+  useEffect(() => { if (!filtering) setClosedInFilter(false); }, [filtering]);
+  const showWorktrees = filtering ? !closedInFilter : expanded;
   const repoLabel = repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
 
   return (
@@ -266,10 +270,10 @@ function RepoRow({
         <button
           className="disclosure"
           aria-expanded={showWorktrees}
-          onClick={() => toggleExpand(repo.id)}
+          onClick={() => (filtering ? setClosedInFilter(!closedInFilter) : toggleExpand(repo.id))}
           title={repo.remote ? `${repo.remote.machine} · ${repo.path}` : repo.path}
         >
-          <span className={`chevron ${expanded ? "open" : ""}`}><Icon name="chevron" /></span>
+          <span className={`chevron ${showWorktrees ? "open" : ""}`}><Icon name="chevron" /></span>
           <span className="repo-name">{repoLabel}</span>
           {!repo.isGit && <span className="badge">folder</span>}
         </button>

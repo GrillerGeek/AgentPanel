@@ -66,10 +66,10 @@ function ToastItem({ toast, held, onClose }: { toast: Toast; held: boolean; onCl
     // first button, which is there for the keyboard.
     <div
       className={`toast toast-${kind} ${focusTabId ? "toast-action" : ""}`}
-      title={focusTabId ? "Go to this terminal" : "Dismiss"}
+      title={focusTabId ? undefined : "Dismiss"}
       onClick={() => onClose(true)}
     >
-      {focusTabId ? <button className="toast-go">{message}</button> : <span aria-hidden>{message}</span>}
+      {focusTabId ? <button className="toast-go" title="Go to this terminal">{message}</button> : <span aria-hidden>{message}</span>}
       <button
         className="toast-close"
         aria-label={`Dismiss: ${message}`}

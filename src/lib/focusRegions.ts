@@ -45,19 +45,19 @@ export function focusActiveTerminal(): boolean {
   return focus?.() ?? false;
 }
 
-/** The tab that became active from the tab bar by keyboard, until it is shown. */
-let keptOnTabs: string | null = null;
+/** The tab that becomes active without taking the focus, until it is shown. */
+let quietTab: string | null = null;
 
-/** Call this when `tabId` is about to become active and the focus should stay in the tab bar. */
-export function keepFocusOnTabs(tabId: string) {
-  keptOnTabs = tabId;
+/** Call this when `tabId` is about to become active and the focus should stay where it is. */
+export function keepFocusWhenShown(tabId: string) {
+  quietTab = tabId;
 }
 
-/** When a tab has become active: focus its terminal, unless the focus should stay in the tab bar. */
+/** When a tab has become active: focus its terminal, unless the focus should stay where it is. */
 export function focusShownTab(): void {
-  const stay = keptOnTabs !== null && keptOnTabs === useStore.getState().activeTabId
-    && regionOf(document.activeElement) === "tabs";
-  keptOnTabs = null;
+  const stay = quietTab !== null && quietTab === useStore.getState().activeTabId
+    && document.activeElement !== null && document.activeElement !== document.body;
+  quietTab = null;
   if (!stay) focusActiveTerminal();
 }
 
@@ -66,7 +66,10 @@ function focusRegion(name: string): boolean {
   if (!region) return false;
   if (name === "terminal" && focusActiveTerminal()) return true;
   const last = lastFocused.get(name);
-  return [...(last && region.contains(last) ? [last] : []), ...tabStops(region)].some((el) => {
+  // Not to a tab that had the focus: another one can be selected by now.
+  const isBack = last && region.contains(last) && last.getAttribute("role") !== "tab";
+  const selected = region.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  return [...(isBack ? [last] : []), ...(selected ? [selected] : []), ...tabStops(region)].some((el) => {
     el.focus();
     return document.activeElement === el;
   });

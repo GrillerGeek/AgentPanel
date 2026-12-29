@@ -9,6 +9,7 @@ import { forgetPane, markAgentPane, noteOutput } from "../state/agentRuntime";
 import { useStore } from "../state/store";
 import type { TerminalTab } from "../types";
 
+const mocks = vi.hoisted(() => ({ terminate: vi.fn(), files: vi.fn() }));
 vi.mock("../lib/platform", () => ({ IS_MAC: false, IS_WINDOWS: false }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn().mockResolvedValue(undefined) }));
 const PATCH = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,2 @@\n one\n+two\n";
@@ -18,7 +19,9 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "worktree_diff_base") return { label: "origin/main", commits: 1, rev: "abc" };
     if (cmd === "worktree_file_patch") return PATCH;
     if (cmd === "worktree_uncommitted") return { files: [{ path: "src/a.ts", kept: false, stamp: "1" }], nested: [] };
-    return ["list_repositories", "list_shells", "list_fonts", "worktree_files"].includes(cmd) ? [] : undefined;
+    if (cmd === "herdr_terminate") return mocks.terminate();
+    if (cmd === "worktree_files") return mocks.files();
+    return ["list_repositories", "list_shells", "list_fonts"].includes(cmd) ? [] : undefined;
   }),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
@@ -87,6 +90,8 @@ beforeEach(() => {
   Element.prototype.setPointerCapture = vi.fn();
   scrolled.mockClear();
   vi.mocked(openUrl).mockClear();
+  mocks.terminate.mockReset();
+  mocks.files.mockReset().mockResolvedValue([]);
   localStorage.clear();
 });
 afterEach(() => {
@@ -94,7 +99,7 @@ afterEach(() => {
   cleanup();
   forgetPane("p1");
   useStore.setState({ repositories: [], worktrees: {}, statuses: {}, prs: {}, terminals: [], activeTabId: null, closedTabs: [],
-    toasts: [], notesOpen: false, diffOpen: false, selectedDiffFile: null, agentStatus: {}, unseenFinished: {} });
+    toasts: [], paneSessions: {}, notesOpen: false, diffOpen: false, selectedDiffFile: null, agentStatus: {}, unseenFinished: {} });
 });
 
 describe("names", () => {
@@ -181,6 +186,21 @@ describe("tabs", () => {
     // Any other way of going to a tab still goes to its terminal.
     press("Tab", { ctrlKey: true });
     await waitFor(() => expect(pane("p1")).toHaveFocus());
+  });
+
+  it("are where F6 goes, to the selected one", async () => {
+    await renderWholeApp();
+    focus(button("Machines & terminals"));
+    press("F6");
+    expect(tab(/Terminal 1/)).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    press("F6");
+    press("F6", { shiftKey: true });
+    expect(tab(/Terminal 1/)).toHaveFocus();
+    focus(button("Notes"));
+    press("F6");
+    press("F6", { shiftKey: true });
+    expect(button("Notes")).toHaveFocus();
   });
 
   it("start at the selected tab again after the focus has left", async () => {
@@ -270,10 +290,78 @@ describe("closing a tab with Delete", () => {
     await renderWholeApp({ tabs: [terminal(1), terminal(2, { worktreeId: "/api", title: "main" })] });
     focus(tab("Terminal"));
     await userEvent.keyboard("{Delete}");
-    await waitFor(() => expect(pane("p2")).toHaveFocus());
+    await nextFrames();
+    expect(pane("p2")).toHaveFocus();
     focus(tab("Terminal"));
     await userEvent.keyboard("{Delete}");
     await waitFor(() => expect(document.activeElement!.closest(".sidebar")).not.toBeNull());
+  });
+});
+
+describe("closing a Herdr tab with Delete", () => {
+  const herdr = (n: number) => terminal(n, { panes: [{ id: `p${n}`, runtime: { kind: "herdr", executable: "hc", session: "work", key: "k" } }] });
+  /** Three tabs, the first selected, focused and connected; the answer to its stop is up to the test. */
+  async function deleteFirst({ connected = true } = {}) {
+    await renderWholeApp({ tabs: [herdr(1), terminal(2), terminal(3)] });
+    if (connected) act(() => useStore.setState({ paneSessions: { p1: 7 } }));
+    let stopped = () => {};
+    let failed = (_: string) => {};
+    mocks.terminate.mockImplementation(() => new Promise<void>((resolve, reject) => { stopped = resolve; failed = reject; }));
+    focus(tab(/Terminal 1/));
+    await userEvent.keyboard("{Delete}");
+    return { stopped: () => act(async () => stopped()), failed: () => act(async () => failed("unavailable")) };
+  }
+  /** Closed in another way, from nowhere, the tab leads to a terminal and not to a neighbour. */
+  async function expectForgotten() {
+    act(() => (document.activeElement as HTMLElement).blur());
+    mocks.terminate.mockResolvedValue(undefined);
+    await act(async () => useStore.setState((st) => ({ terminals: st.terminals.filter((t) => t.id !== "t1"), activeTabId: "t3" })));
+    await nextFrames();
+    expect(pane("p3")).toHaveFocus();
+  }
+
+  it("goes to a neighbour once the program has stopped, if the focus is still there", async () => {
+    const { stopped } = await deleteFirst();
+    expect(tab(/Terminal 1/)).toHaveFocus();
+    await userEvent.keyboard("{Delete}"); // not a second time
+    expect(mocks.terminate).toHaveBeenCalledOnce();
+    await stopped();
+    await nextFrames();
+    expect(s().terminals.map((t) => t.id)).toEqual(["t2", "t3"]);
+    expect(screen.getAllByRole("tab")[0]).toHaveFocus();
+  });
+
+  it("leaves the focus where it went in the meantime", async () => {
+    const { stopped } = await deleteFirst();
+    focus(button("Notes"));
+    await stopped();
+    await nextFrames();
+    expect(s().activeTabId).toBe("t3");
+    expect(button("Notes")).toHaveFocus();
+  });
+
+  it("leaves it on another tab too", async () => {
+    const { stopped } = await deleteFirst();
+    await userEvent.keyboard("{End}");
+    const last = tab(/Terminal 3/);
+    await stopped();
+    await nextFrames();
+    expect(last).toHaveFocus();
+  });
+
+  it("is forgotten when the program could not be stopped", async () => {
+    const { failed } = await deleteFirst();
+    await failed();
+    expect(s().toasts.at(-1)?.message).toContain("unavailable");
+    expect(tab(/Terminal 1/)).toHaveFocus();
+    await expectForgotten();
+  });
+
+  it("is forgotten when the question about a program that is not connected is cancelled", async () => {
+    await deleteFirst({ connected: false });
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(tab(/Terminal 1/)).toHaveFocus();
+    await expectForgotten();
   });
 });
 
@@ -368,6 +456,27 @@ describe("sidebar lists", () => {
     expect(within(repo).queryByRole("list")).toBeNull();
   });
 
+  it("can be closed and opened while a filter shows them all, for as long as it does", async () => {
+    await renderWholeApp();
+    act(() => useStore.setState({ expanded: {} }));
+    const toggle = () => button("shop-api");
+    const shows = () => [toggle().getAttribute("aria-expanded"), !!toggle().querySelector(".chevron.open"), !!screen.queryByRole("list", { name: "Worktrees of shop-api" })];
+    expect(shows()).toEqual(["false", false, false]);
+    const filter = screen.getByRole("textbox", { name: "Filter repositories" });
+    await userEvent.type(filter, "feat");
+    expect(shows()).toEqual(["true", true, true]);
+    await userEvent.click(toggle());
+    expect(shows()).toEqual(["false", false, false]);
+    expect(s().expanded.r).toBeFalsy();
+    await userEvent.click(toggle());
+    expect(shows()).toEqual(["true", true, true]);
+    await userEvent.click(toggle());
+    await userEvent.clear(filter);
+    expect(shows()).toEqual(["false", false, false]); // as before the filter
+    await userEvent.type(filter, "feat");
+    expect(shows()).toEqual(["true", true, true]);
+  });
+
   it("mark the active session", async () => {
     await renderWholeApp({ tabs: [terminal(1), terminal(2, { worktreeId: "/api", title: "main" })] });
     const sessions = within(screen.getByRole("list", { name: "Sessions" }));
@@ -435,6 +544,19 @@ describe("palette", () => {
   });
 });
 
+it("says that quick open is reading the files until it has them", async () => {
+  let answer = (_: string[]) => {};
+  mocks.files.mockReturnValue(new Promise<string[]>((r) => { answer = r; }));
+  await renderWholeApp();
+  press("p", { ctrlKey: true });
+  const status = within(await screen.findByRole("dialog", { name: "Quick open" })).getByRole("status");
+  expect(status).toHaveTextContent(/^Reading files…$/);
+  await act(async () => answer(["README.md"]));
+  expect(status).toHaveTextContent(/^1 match$/);
+  await userEvent.keyboard("zzz");
+  expect(status).toHaveTextContent(/^No matches$/);
+});
+
 describe("toasts", () => {
   afterEach(() => vi.useRealTimers());
   const push = (...args: Parameters<ReturnType<typeof s>["pushToast"]>) => act(() => s().pushToast(...args));
@@ -456,6 +578,7 @@ describe("toasts", () => {
     await renderWholeApp();
     push("claude needs your input", "info", "t2");
     push("Couldn't push");
+    expect(button("claude needs your input")).toHaveAccessibleDescription("Go to this terminal");
     focus(button("Dismiss: Couldn't push"));
     await userEvent.keyboard("{Enter}");
     expect(s().toasts.map((t) => t.message)).toEqual(["claude needs your input"]);

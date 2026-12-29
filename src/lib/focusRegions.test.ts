@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "../state/store";
-import { cycleRegion, focusActiveTerminal, focusShownTab, keepFocusOnTabs, registerPaneFocus } from "./focusRegions";
+import { cycleRegion, focusActiveTerminal, focusShownTab, keepFocusWhenShown, registerPaneFocus } from "./focusRegions";
 
 const unregister: (() => void)[] = [];
 const el = (id: string) => document.getElementById(id)!;
@@ -66,24 +66,24 @@ describe("focusActiveTerminal", () => {
 });
 
 describe("focusShownTab", () => {
-  it("focuses the terminal, but leaves the focus in the tab bar once when asked", () => {
+  it("focuses the terminal, but leaves the focus where it is once when asked", () => {
     mountRegions(ALL);
     el("tabs1").focus();
-    keepFocusOnTabs("t1");
+    keepFocusWhenShown("t1");
     focusShownTab();
     expect(activeId()).toBe("tabs1");
     focusShownTab();
     expect(activeId()).toBe("p1");
   });
 
-  it("focuses the terminal if another tab became active, or the focus has left the tab bar", () => {
+  it("focuses the terminal if another tab became active, or nothing has the focus", () => {
     mountRegions(ALL);
     el("tabs1").focus();
-    keepFocusOnTabs("t2");
+    keepFocusWhenShown("t2");
     focusShownTab();
     expect(activeId()).toBe("p1");
-    el("sidebar1").focus();
-    keepFocusOnTabs("t1");
+    el("p1").blur();
+    keepFocusWhenShown("t1");
     focusShownTab();
     expect(activeId()).toBe("p1");
   });

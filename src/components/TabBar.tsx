@@ -11,7 +11,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import { agentStateLabel, sessionState, sessionStatusText } from "../state/activity";
-import { focusActiveTerminal, keepFocusOnTabs } from "../lib/focusRegions";
+import { focusActiveTerminal, keepFocusWhenShown } from "../lib/focusRegions";
 import { displayLabels, tabElementId, tabPanelId } from "../lib/tabLabels";
 import { swallowHeldKey } from "../lib/useEscapeToClose";
 import { focusFallback, moveFocus, useFocusAfterClose } from "../lib/useFocusTrap";
@@ -262,22 +262,31 @@ export function TabBar({
   const barRef = useRef<HTMLDivElement>(null);
   useFocusAfterClose(barRef);
 
-  /** The tab that is being closed by keyboard. Its neighbour gets the focus once it is gone. */
-  const closing = useRef<{ tab: TerminalTab; index: number; active: boolean } | null>(null);
-  const closeByKeyboard = async (tab: TerminalTab, index: number) => {
-    closing.current = { tab, index, active: tab.id === activeTabId };
-    if (!(await requestCloseTab(tab.id))) closing.current = null;
+  /** The tabs being closed by keyboard. Stopping a program in Herdr can take a while. */
+  const closing = useRef(new Set<string>());
+  const closeByKeyboard = async (id: string) => {
+    if (closing.current.has(id)) return;
+    closing.current.add(id);
+    if (!(await requestCloseTab(id))) closing.current.delete(id);
   };
+  // Where the focus is before this render removes a tab, and with it perhaps the focus.
+  const focused = closing.current.size > 0 ? document.activeElement : null;
+  const before = useRef({ activeTabId, terminals });
   useLayoutEffect(() => {
-    const closed = closing.current;
-    if (!closed || allTerminals.some((t) => t.id === closed.tab.id)) return;
-    closing.current = null;
-    // Without a neighbour another session is shown, and its terminal takes the focus.
-    const next = terminals[Math.min(closed.index, terminals.length - 1)];
-    if (!activeTabId || next?.worktreeId !== closed.tab.worktreeId) return;
-    if (closed.active) keepFocusOnTabs(activeTabId);
-    tabElement(next.id)?.focus();
-  }, [allTerminals]);
+    const { activeTabId: wasActive, terminals: tabs } = before.current;
+    before.current = { activeTabId, terminals };
+    for (const id of closing.current) {
+      if (allTerminals.some((t) => t.id === id)) continue;
+      closing.current.delete(id);
+      if (id === wasActive && activeTabId) keepFocusWhenShown(activeTabId);
+      // Its neighbour gets the focus, unless that has gone elsewhere in the meantime.
+      if (focused && focused !== document.body && focused.id !== tabElementId(id)) continue;
+      // Without a neighbour another session is shown, and its terminal takes the focus.
+      const index = tabs.findIndex((t) => t.id === id);
+      const next = terminals[Math.min(index, terminals.length - 1)];
+      if (next && next.worktreeId === tabs[index]?.worktreeId) tabElement(next.id)?.focus();
+    }
+  });
 
   const onTabKeyDown = (e: ReactKeyboardEvent, tab: TerminalTab, index: number) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -291,9 +300,9 @@ export function TabBar({
       menuKeyUsed.current = true;
       openMenuAtTab(tab.id, tabLabels[index], true);
     } else if (closes) {
-      void closeByKeyboard(tab, index);
+      void closeByKeyboard(tab.id);
     } else if (tab.id !== activeTabId) {
-      keepFocusOnTabs(tab.id);
+      keepFocusWhenShown(tab.id);
       setActiveTab(tab.id);
     }
   };

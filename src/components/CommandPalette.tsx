@@ -50,7 +50,8 @@ export function CommandPalette({
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
-  const [files, setFiles] = useState<string[]>([]);
+  /** null until they have been read */
+  const [files, setFiles] = useState<string[] | null>(null);
   const editorCommand = useStore((s) => s.settings.editorCommand);
   const activeWorktree = useStore((s) =>
     Object.values(s.worktrees).flat().find((w) => w.id === selectActiveWorktreeId(s)) ?? null,
@@ -131,7 +132,7 @@ export function CommandPalette({
   // deliberate, infrequent action, and caching would need invalidating against
   // the file-watcher event that fires constantly while an agent writes.
   useEffect(() => {
-    setFiles([]);
+    setFiles(null);
     if (mode !== "files" || !activeWorktree || activeWorktree.remote || remoteActive) return;
     let cancelled = false;
     void invoke<string[]>("worktree_files", { path: activeWorktree.path })
@@ -157,7 +158,7 @@ export function CommandPalette({
   const MAX_ROWS = 200;
 
   const filteredFiles = useMemo(() => {
-    const scored = files
+    const scored = (files ?? [])
       .map((f) => ({ f, score: fuzzyScore(query, f) }))
       .filter((x): x is { f: string; score: number } => x.score !== null);
     if (query) scored.sort((a, b) => b.score - a.score);
@@ -202,6 +203,7 @@ export function CommandPalette({
   // which read it out whenever it changes.
   const status = mode === "files" && (activeWorktree?.remote || remoteActive)
     ? "Remote file opening is unavailable. Use Review or the remote terminal."
+    : mode === "files" && activeWorktree && files === null ? "Reading files…"
     : options.length === 0 ? "No matches"
     : truncated > 0 ? `Showing ${shownFiles.length} of ${filteredFiles.length} — keep typing to narrow`
     : `${options.length} ${options.length === 1 ? "match" : "matches"}`;

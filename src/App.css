@@ -1427,7 +1427,9 @@ kbd {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding-left: 12px;
+  /* Room for the focus ring, taken from the gap before the close button. */
+  padding: 0 4px 0 12px;
+  margin-right: -4px;
 }
 .tab-title {
   min-width: 0;

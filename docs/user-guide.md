@@ -117,8 +117,9 @@ edge to widen it.
 Type in **Filter repositories** to find a repository or branch by name. **Needs attention** shows
 only worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks
 fail. **Uncommitted** shows only those with changed files. With both on, a worktree that matches
-either is shown. Collapsed repositories are searched too. If some worktrees could not be checked, or
-not yet, an empty list says so. It can't tell when pull request checks could not be read, because
+either is shown. Collapsed repositories are searched too, and open while the filter is on; closing one
+then lasts until you clear the filter. If some worktrees could not be checked, or not yet, an empty
+list says so. It can't tell when pull request checks could not be read, because
 `gh` is missing or failed, nor does it say that those of remote repositories are not looked up.
 
 Point at a row, or move to it with Tab, to show the button at its end. It closes or detaches a
@@ -129,8 +130,8 @@ which. **Machines & terminals** is always at the bottom of the sidebar.
 
 Press **F6** for the next area of the window and **Shift+F6** for the previous one: the sidebar, the
 tab bar, the terminal, Review or Notes if one is open, and messages in the corner while there are any.
-Each area takes you back to where you last were in it. The keys work inside a terminal too, so programs
-there don't get them. They do nothing while a dialog or menu is open.
+Each area takes you back to where you last were in it, but among the tabs to the selected one. The keys
+work inside a terminal too, so programs there don't get them. They do nothing while a dialog or menu is open.
 
 In the tab bar, **Tab** takes you to the selected tab. From there:
 

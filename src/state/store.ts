@@ -282,8 +282,8 @@ interface AppState {
   /** close one pane; if it was the tab's last pane, close the tab */
   closePane: (tabId: string, paneId: string) => void;
   closeTab: (id: string) => void;
-  /** close a tab, asking first if an agent in it is working. False if the user
-   *  or an open question stopped that. This and the two below are what every
+  /** close a tab, asking first if an agent in it is working. Resolves once the tab is
+   *  gone, or to false when it stays: cancelled, or its program could not be stopped. This and the two below are what every
    *  button, shortcut and command should call. They do nothing while another
    *  question is open. */
   requestCloseTab: (id: string) => Promise<boolean>;
@@ -903,48 +903,13 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   closeTab: (id) => {
-    const persistent = get().terminals.find((t) => t.id === id)?.panes.filter(stopsHerdrProgram) ?? [];
-    const complete = () => set((s) => {
-      const tab = s.terminals.find((t) => t.id === id);
-      const terminals = s.terminals.filter((t) => t.id !== id);
-      let activeTabId = s.activeTabId;
-      if (s.activeTabId === id) {
-        // Prefer another tab in the same worktree so closing a tab keeps you in
-        // the same session; otherwise fall back to any remaining tab.
-        const sameWt = tab ? terminals.filter((t) => t.worktreeId === tab.worktreeId) : [];
-        activeTabId = (sameWt.at(-1) ?? terminals.at(-1))?.id ?? null;
-      }
-      const paneSessions = { ...s.paneSessions };
-      if (tab) for (const p of tab.panes) delete paneSessions[p.id];
-      return { terminals, activeTabId, paneSessions, closedTabs: recordClosed(s.closedTabs, tab ? [tab] : []) };
-    });
-    if (persistent.length) {
-      if (persistent.some((p) => get().paneSessions[p.id] === undefined)) {
-        void get().requestConfirm({ message: "Forget unconnected panes in this tab?",
-          detail: "Their terminals may keep running in Herdr core. Connected terminals will be stopped. Reconnect first to confirm every terminal stops.",
-          confirmLabel: "Stop connected terminals and forget tab", danger: true }).then(async (ok) => {
-            if (!ok) return;
-            try {
-              await Promise.all(persistent.flatMap((p) => {
-                const sid = get().paneSessions[p.id];
-                return sid === undefined ? [] : [invoke("herdr_terminate", { id: sid })];
-              }));
-              complete();
-            } catch (err) { get().pushToast(`Could not stop terminal: ${err}`); }
-          });
-        return;
-      }
-      void Promise.all(persistent.map((p) => invoke("herdr_terminate", { id: get().paneSessions[p.id] })))
-        .then(complete).catch((err) => get().pushToast(`Could not stop terminal: ${err}`));
-    } else complete();
+    void endTab(id);
   },
 
   requestCloseTab: async (id) => {
     const tab = get().terminals.find((t) => t.id === id);
     if (!tab || get().confirmState) return false;
-    if (!(await confirmClosingPanes(tab, tab.panes))) return false;
-    get().closeTab(id);
-    return true;
+    return (await confirmClosingPanes(tab, tab.panes)) && endTab(id);
   },
 
   requestClosePane: async (tabId, paneId) => {
@@ -1454,6 +1419,45 @@ export async function checkStarted(paneId: string): Promise<void> {
 
 /** Worktrees with a review being sent. */
 const sendingReviews = new Set<string>();
+
+/** Close a tab, at once unless programs in Herdr must be stopped first. Resolves to
+ *  whether it is gone. */
+async function endTab(id: string): Promise<boolean> {
+  const { terminals, paneSessions, requestConfirm, pushToast } = useStore.getState();
+  const persistent = terminals.find((t) => t.id === id)?.panes.filter(stopsHerdrProgram) ?? [];
+  if (persistent.some((p) => paneSessions[p.id] === undefined) && !(await requestConfirm({
+    message: "Forget unconnected panes in this tab?",
+    detail: "Their terminals may keep running in Herdr core. Connected terminals will be stopped. Reconnect first to confirm every terminal stops.",
+    confirmLabel: "Stop connected terminals and forget tab",
+    danger: true,
+  }))) return false;
+  if (persistent.length) {
+    try {
+      await Promise.all(persistent.flatMap((p) => {
+        const sid = useStore.getState().paneSessions[p.id];
+        return sid === undefined ? [] : [invoke("herdr_terminate", { id: sid })];
+      }));
+    } catch (err) {
+      pushToast(`Could not stop terminal: ${err}`);
+      return false;
+    }
+  }
+  useStore.setState((s) => {
+    const tab = s.terminals.find((t) => t.id === id);
+    const terminals = s.terminals.filter((t) => t.id !== id);
+    let activeTabId = s.activeTabId;
+    if (s.activeTabId === id) {
+      // Prefer another tab in the same worktree so closing a tab keeps you in
+      // the same session; otherwise fall back to any remaining tab.
+      const sameWt = tab ? terminals.filter((t) => t.worktreeId === tab.worktreeId) : [];
+      activeTabId = (sameWt.at(-1) ?? terminals.at(-1))?.id ?? null;
+    }
+    const paneSessions = { ...s.paneSessions };
+    if (tab) for (const p of tab.panes) delete paneSessions[p.id];
+    return { terminals, activeTabId, paneSessions, closedTabs: recordClosed(s.closedTabs, tab ? [tab] : []) };
+  });
+  return true;
+}
 
 /** Ask before closing `panes` of `tab` if an agent or another program in
  *  them is busy. Resolves true when closing should go ahead. */
