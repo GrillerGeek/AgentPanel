@@ -443,6 +443,13 @@ fn large_file_patch(worktree_path: &str, file: &str) -> Result<Option<String>, S
     )))
 }
 
+/// Where a link leads, as git stores it: with "/" on Windows too.
+pub(crate) fn link_target(path: &Path) -> Option<String> {
+    let target = fs::read_link(path).ok()?;
+    let target = target.to_string_lossy();
+    Some(if cfg!(windows) { target.replace('\\', "/") } else { target.into_owned() })
+}
+
 /// The patch of a file that is neither tracked nor in the base, just as it will be
 /// once the file is added: `patchHash` in the frontend relies on that. `git diff`
 /// leaves such files out (spec D3), so this compares it with nothing.
@@ -450,10 +457,7 @@ fn untracked_patch(worktree_path: &str, file: &str) -> Result<String, String> {
     let full = Path::new(worktree_path).join(file);
     if full.is_dir() {
         // git lists a repository inside this one as a single untracked folder.
-        let Ok(target) = fs::read_link(&full) else { return Ok(String::new()) };
-        // Git writes it with "/" on Windows too.
-        let target = target.to_string_lossy();
-        let target = if cfg!(windows) { target.replace('\\', "/") } else { target.into_owned() };
+        let Some(target) = link_target(&full) else { return Ok(String::new()) };
         // For a link to a folder, `--no-index` would look inside the folder.
         return Ok(format!(
             "diff --git a/{file} b/{file}\nnew file mode 120000\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file\n"

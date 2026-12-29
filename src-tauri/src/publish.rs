@@ -217,7 +217,11 @@ fn half_rename<'a>(path: &str, changes: &'a [(String, String)], chosen: &HashSet
 }
 
 fn is_as_committed(path: &str, file: &str, env: &HashMap<String, String>) -> Result<bool, String> {
-    let now = run(path, &["hash-object", "--", file], env, "")?;
+    let now = match diff::link_target(&Path::new(path).join(file)) {
+        // Given its name, git would read what the link leads to.
+        Some(target) => run(path, &["hash-object", "--stdin"], env, &target)?,
+        None => run(path, &["hash-object", "--", file], env, "")?,
+    };
     check(&now, "hash-object")?;
     let committed = diff::run_git(path, &["rev-parse", &format!("HEAD:./{file}")])?;
     Ok(String::from_utf8_lossy(&now.stdout).trim() == committed.trim())
@@ -486,6 +490,27 @@ mod tests {
         commit_files(&repo.path, &files, "- Many", &no_env()).unwrap();
         assert_eq!(status(&repo.path), " M a.ts");
         assert_eq!(repo.committed(), "A -dash.ts\nA [ab].ts\nD b.ts\nD gone.ts\nA staged.ts\nA with space é.ts");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_removed_from_git_but_kept_is_compared_by_its_target() {
+        use std::os::unix::fs::symlink;
+        let repo = Repo::new("links");
+        symlink("a.ts", repo.dir.join("link")).unwrap();
+        symlink("missing", repo.dir.join("broken")).unwrap();
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-m", "links"]);
+        repo.git(&["rm", "--cached", "link", "broken"]);
+        for name in ["link", "broken"] {
+            let error = commit_files(&repo.path, &[name.into()], "Again", &no_env()).unwrap_err();
+            assert!(error.contains("still in the folder"), "{name}: {error}");
+        }
+        // One that leads elsewhere now is a change, also if that doesn't exist.
+        fs::remove_file(repo.dir.join("broken")).unwrap();
+        symlink("missing too", repo.dir.join("broken")).unwrap();
+        commit_files(&repo.path, &["broken".into()], "New target", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "M broken");
     }
 
     /// The files that can be committed, with "kept" after those still in the folder.
