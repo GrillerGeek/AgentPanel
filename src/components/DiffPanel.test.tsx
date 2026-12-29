@@ -67,6 +67,22 @@ describe("DiffPanel", () => {
     expect(screen.queryByText("Loading changes…")).toBeNull();
   });
 
+  it("leaves the focus on the row of a file that is opened by keyboard", async () => {
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+      if (cmd === "worktree_diff") return FILES;
+      if (cmd === "worktree_file_patch") return "@@ -1,0 +1,1 @@\n+const a = 1;\n";
+      throw new Error("not asked in this test");
+    }) as never);
+    activateWorktree();
+    render(<DiffPanel />);
+    const file = (await screen.findByText("src/a.ts")).closest("button")!;
+    act(() => file.focus());
+    await userEvent.keyboard("{Enter}");
+    await screen.findByText("const a = 1;");
+    expect(file).toHaveFocus();
+    expect(file).toBeInTheDocument();
+  });
+
   it("shows a calm empty state when nothing changed", async () => {
     vi.mocked(invoke).mockResolvedValue([]);
     activateWorktree();
@@ -452,6 +468,24 @@ describe("comments on files that left the diff", () => {
     act(() => state().setDiffDraft(draft, "Again"));
     await userEvent.click(group().getByRole("button", { name: "Delete draft" }));
     expect(group().queryByText("Again")).toBeNull();
+  });
+
+  it("gives the focus back when an editor there closes", async () => {
+    await renderPanel();
+    for (const name of ["Edit comment", "Edit draft"]) {
+      await userEvent.click(group().getByRole("button", { name }));
+      await userEvent.keyboard("{Escape}");
+      expect(group().getByRole("button", { name })).toHaveFocus();
+    }
+    await userEvent.click(group().getByRole("button", { name: "Edit draft" }));
+    await userEvent.click(group().getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("region", { name: TITLE })).toContainElement(document.activeElement as HTMLElement);
+
+    act(() => useStore.setState({ diffComments: {}, diffDrafts: { [draft]: "Last" } }));
+    await userEvent.click(group().getByRole("button", { name: "Edit draft" }));
+    await userEvent.click(group().getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Review" })).toContainElement(document.activeElement as HTMLElement);
   });
 
   it.each<[string, (files: (next: DiffFile[]) => void) => Promise<void>]>([

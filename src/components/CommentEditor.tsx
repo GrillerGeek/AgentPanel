@@ -7,7 +7,7 @@ import { Button } from "./Button";
  * The text box for a new review comment, or for editing a saved one.
  *
  * Every change is kept as a draft in the store, so closing or unmounting the
- * editor loses nothing. Only Cancel and saving delete the draft.
+ * editor loses nothing. Only Cancel and saving delete the draft; Escape keeps it.
  */
 export function CommentEditor({
   draftKey,
@@ -24,6 +24,7 @@ export function CommentEditor({
   saveLabel: string;
   /** receives trimmed, non-empty text; the draft is deleted afterwards */
   onSave: (body: string) => void;
+  /** saved, cancelled or left with Escape: the focus was in here and needs a new place */
   onClose: () => void;
 }) {
   const setDiffDraft = useStore((s) => s.setDiffDraft);
@@ -51,7 +52,22 @@ export function CommentEditor({
   };
 
   return (
-    <div className="diff-comment-editor">
+    <div
+      className="diff-comment-editor"
+      onKeyDown={(e) => {
+        // WebKit can send the key that ends a composition after compositionend,
+        // marked only by keyCode 229.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === "Escape") {
+          e.preventDefault(); // or macOS also leaves full screen
+          e.stopPropagation(); // it closes only this
+          onClose();
+        } else if (e.key === "Enter" && e.target === boxRef.current && (e.ctrlKey || (IS_MAC && e.metaKey))) {
+          e.preventDefault();
+          save();
+        }
+      }}
+    >
       <textarea
         ref={boxRef}
         autoFocus
@@ -59,14 +75,6 @@ export function CommentEditor({
         aria-label={label}
         placeholder={`${label}…`}
         onChange={(e) => change(e.target.value)}
-        onKeyDown={(e) => {
-          // WebKit can send the Enter that ends a composition after compositionend,
-          // marked only by keyCode 229.
-          if (e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
-          if (!e.ctrlKey && !(IS_MAC && e.metaKey)) return;
-          e.preventDefault();
-          save();
-        }}
       />
       <Button
         onClick={() => {

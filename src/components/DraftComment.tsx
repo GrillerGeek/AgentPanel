@@ -11,6 +11,7 @@ export function DraftComment({
   place,
   openEditor,
   setOpenEditor,
+  onClose,
 }: {
   worktreeId: string;
   draftKey: string;
@@ -19,6 +20,8 @@ export function DraftComment({
   /** the draft key of the one open editor, shared by the whole list */
   openEditor: string | null;
   setOpenEditor: (key: string | null) => void;
+  /** close the open editor and give the focus back */
+  onClose: () => void;
 }) {
   const text = useStore((s) => s.diffDrafts[draftKey]);
   const addDiffComment = useStore((s) => s.addDiffComment);
@@ -28,10 +31,10 @@ export function DraftComment({
     return (
       <CommentEditor
         draftKey={draftKey}
-        label={place.line === null ? "Comment on this file" : "Comment on this line"}
+        label={place.line === null ? "Comment on this file" : `Comment on line ${place.line}`}
         saveLabel="Add comment"
         onSave={(body) => addDiffComment(worktreeId, { ...place, body })}
-        onClose={() => setOpenEditor(null)}
+        onClose={onClose}
       />
     );
   }
@@ -40,7 +43,7 @@ export function DraftComment({
     <div className="diff-comment">
       <span className="diff-comment-body">{text}</span>
       <span className="diff-draft-mark">Draft</span>
-      <Button variant="quiet" aria-label="Edit draft" onClick={() => setOpenEditor(draftKey)}>
+      <Button variant="quiet" aria-label="Edit draft" data-edit={draftKey} onClick={() => setOpenEditor(draftKey)}>
         Edit
       </Button>
       <Button variant="quiet" aria-label="Delete draft" title="Delete draft" onClick={() => setDiffDraft(draftKey, "")}>

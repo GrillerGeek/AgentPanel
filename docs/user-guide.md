@@ -145,6 +145,18 @@ In the tab bar, **Tab** takes you to the selected tab. From there:
 A right-click on a tab opens the same menu, and so does **Rename terminal…** in the command palette for
 the tab you are in.
 
+In a file's diff in **Review**, **Tab** takes you to the number of the first changed line, or of the
+line you were on last:
+
+| Key | What it does |
+| --- | --- |
+| **Up** and **Down** arrow | Move between the lines you can comment on; deleted lines are skipped |
+| **Page Up**, **Page Down**, **Home**, **End** | Move by a screen, or to the first or last line |
+| **Enter** or **Space** | Opens the comment box of the line, or closes it |
+
+When you save, cancel or leave the comment box, you are back on the line, or on **Edit** if you were
+editing a comment. If the line is gone, you are on **Comment on this file**.
+
 The divider of a split terminal is moved like the edges of the sidebar and Review: go to it with **Tab**,
 then use the arrow keys, **Home** and **End**.
 
@@ -363,9 +375,11 @@ and tick **Viewed**. A file that was removed from git but is still in the folder
 deleted, since a commit would delete it. Once its text there is different, it is listed as modified.
 
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
-write a comment. The button at the top puts the worktree's comments that are not yet sent or
-resolved into an agent's terminal and takes you there; press Enter to send them. They only go to
-an agent of this worktree, never to a plain shell:
+write a comment. Selecting text in the diff doesn't open the comment box.
+
+The button at the top puts the worktree's comments that are not yet sent or resolved into an
+agent's terminal and takes you there; press Enter to send them. They only go to an agent of this
+worktree, never to a plain shell:
 
 - With one agent, the button names it, such as **Send 2 to claude**, whichever tab is showing.
 - With several, **Send 2 to agent** opens a menu of their tabs and what each agent is doing.
@@ -391,11 +405,12 @@ In **Review**:
 - Text you have not saved is kept as a draft for that line or file. It is still there after you
   click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
   open that place again, or click **Edit** if the draft is listed by itself, to continue.
-  **Cancel** deletes the draft. Drafts are not sent; the line below the top of **Review** says how
-  many there are, such as **1 draft not included**.
+  **Cancel** deletes the draft; **Escape** closes the comment box and keeps it. Drafts are not
+  sent; the line below the top of **Review** says how many there are, such as **1 draft not
+  included**.
 - **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
   until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
-  comment. If you change the text of a sent comment, it counts as not sent.
+  comment; **Escape** keeps both. If you change the text of a sent comment, it counts as not sent.
 - The cross deletes one comment. **Clear** deletes every saved comment for the worktree, also
   sent and resolved ones, with any unfinished edits to them, and always asks first. It keeps
   drafts of new comments.

@@ -2045,6 +2045,19 @@ kbd {
   color: var(--fg-dim);
   user-select: none;
 }
+/* Looks like the plain number beside it. At the top, also when the line wraps. */
+button.diff-lineno {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  cursor: pointer;
+}
+button.diff-lineno:is(:hover, :focus-visible) {
+  color: var(--fg-strong);
+  text-decoration: underline;
+}
 .diff-text {
   flex: 1;
   overflow-x: auto;

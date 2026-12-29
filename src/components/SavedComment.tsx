@@ -13,12 +13,15 @@ export function SavedComment({
   comment,
   openEditor,
   setOpenEditor,
+  onClose,
 }: {
   worktreeId: string;
   comment: DiffComment;
   /** the draft key of the one open editor, shared by the whole diff */
   openEditor: string | null;
   setOpenEditor: (key: string | null) => void;
+  /** close the open editor and give the focus back */
+  onClose: () => void;
 }) {
   const key = draftKey(worktreeId, comment.file, comment.line, comment.id);
   const hasUnsavedEdit = useStore((s) => s.diffDrafts[key] !== undefined);
@@ -34,7 +37,7 @@ export function SavedComment({
         label="Edit comment"
         saveLabel="Save comment"
         onSave={(body) => updateDiffComment(worktreeId, comment.id, body)}
-        onClose={() => setOpenEditor(null)}
+        onClose={onClose}
       />
     );
   }
@@ -77,7 +80,7 @@ export function SavedComment({
             <SendAgain worktreeId={worktreeId} commentId={comment.id} />
           </>
         )}
-        <Button variant="quiet" aria-label="Edit comment" onClick={() => setOpenEditor(key)}>
+        <Button variant="quiet" aria-label="Edit comment" data-edit={key} onClick={() => setOpenEditor(key)}>
           Edit
         </Button>
         {deleteButton}
