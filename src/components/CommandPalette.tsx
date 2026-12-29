@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
 import { fuzzyScore } from "../lib/fuzzy";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { focusFallback, useFocusTrap } from "../lib/useFocusTrap";
 import { SCHEMES } from "../themes/schemes";
 
 interface Command {
@@ -24,6 +25,8 @@ export function CommandPalette({
   onOpenPrDashboard: () => void;
 }) {
   const backdropRef = useEscapeToClose<HTMLDivElement>(onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, { fallback: focusFallback });
   const repositories = useStore((s) => s.repositories);
   const worktrees = useStore((s) => s.worktrees);
   const terminals = useStore((s) => s.terminals);
@@ -192,7 +195,15 @@ export function CommandPalette({
 
   return (
     <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
-      <div className="palette" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label={mode === "files" ? "Quick open" : "Command palette"}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <input
           autoFocus
           className="palette-input"

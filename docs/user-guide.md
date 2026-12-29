@@ -198,6 +198,10 @@ always asks while anything there is busy; otherwise **Don't ask again** turns of
 Questions about closing or deleting start on **Cancel**, so a key meant for the terminal does not
 confirm them. Holding the shortcut closes only one tab. Detaching never asks.
 
+In every dialog, including Settings and the command palette, **Tab** and **Shift+Tab** stay inside
+it until you close it, and **Escape** closes it. The keyboard then goes back to where it was
+before. If that is gone, as after removing a repository, it goes to the first control in the sidebar.
+
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
 **Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It
 starts a fresh shell in the same worktree with the tab's name and color; it does not restart

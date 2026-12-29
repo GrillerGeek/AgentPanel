@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Sidebar } from "./Sidebar";
 import { useStore } from "../state/store";
 import { invoke } from "@tauri-apps/api/core";
@@ -36,5 +38,19 @@ describe("Remove repository", () => {
     expect(useStore.getState().repositories).toEqual([repo]);
     expect(useStore.getState().terminals).toHaveLength(1);
     expect(useStore.getState().notes).toEqual({ w1: "todo" });
+  });
+
+  it("does not leave the focus on the button that goes with the repository", async () => {
+    let removed!: () => void;
+    render(<><ConfirmDialog /><Sidebar /></>);
+    const remove = screen.getByRole("button", { name: "Remove shop-api from AgentPanel" });
+    await userEvent.click(remove);
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise<void>((resolve) => { removed = resolve; }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop terminals and remove" }));
+    expect(remove).toHaveFocus();
+    await act(async () => removed());
+    expect(remove).not.toBeInTheDocument();
+    // The first control in the sidebar: the session of the repository is gone too.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add" })).toHaveFocus());
   });
 });

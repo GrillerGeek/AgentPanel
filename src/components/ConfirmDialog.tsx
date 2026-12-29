@@ -18,11 +18,13 @@ export function ConfirmDialog() {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const detailId = useId();
 
+  const initialRef = req?.danger ? cancelRef : confirmRef;
+
   // Reset the checkbox and focus whenever a new question opens, including one
-  // that replaces a question already on screen.
+  // that replaces a question already on screen, where the dialog stays open.
   useEffect(() => {
     setDontAsk(false);
-    (req?.danger ? cancelRef : confirmRef).current?.focus();
+    initialRef.current?.focus();
   }, [req]);
 
   if (!req) return null;
@@ -33,6 +35,7 @@ export function ConfirmDialog() {
       onClose={() => resolve(false)}
       width={420}
       describedBy={req.detail ? detailId : undefined}
+      initialFocus={initialRef}
       footer={
         <>
           <Button ref={cancelRef} onClick={() => resolve(false)}>

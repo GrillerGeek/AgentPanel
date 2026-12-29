@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { useStore } from "../state/store";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { focusFallback, useFocusTrap } from "../lib/useFocusTrap";
 import { runUpdateCheck } from "../lib/updater";
 import { IS_MAC } from "../lib/platform";
 import { getTelemetryConsent, setTelemetryConsent } from "../lib/telemetry";
@@ -47,6 +48,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
   // Escape = close without saving (same as Cancel / clicking the backdrop).
   const backdropRef = useEscapeToClose<HTMLDivElement>(onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, { fallback: focusFallback });
+  const titleId = useId();
 
   // Detect installed shells + fonts once when Settings opens.
   useEffect(() => {
@@ -164,8 +168,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
-      <div className="settings" onClick={(e) => e.stopPropagation()}>
-        <h2>Settings</h2>
+      <div
+        ref={dialogRef}
+        className="settings"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id={titleId}>Settings</h2>
 
         <label className="settings-field">
           <span>Theme</span>

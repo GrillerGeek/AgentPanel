@@ -6,8 +6,14 @@ import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Dialog } from "./Dialog";
 import { useStore } from "../state/store";
+import type { ConfirmRequest } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
+
+const openConfirm = (req: ConfirmRequest) => {
+  render(<><button>Behind</button><ConfirmDialog /></>);
+  act(() => void useStore.getState().requestConfirm(req));
+};
 
 beforeEach(() => useStore.setState({ confirmState: null }));
 afterEach(cleanup);
@@ -26,6 +32,45 @@ describe("ConfirmDialog", () => {
     expect(screen.getByRole("dialog")).toHaveAccessibleDescription("The branch is kept.");
     act(() => useStore.setState({ confirmState: { message: "Remove?" } }));
     expect(screen.getByRole("dialog")).not.toHaveAttribute("aria-describedby");
+  });
+});
+
+describe("focus", () => {
+  it("starts on Cancel for destructive questions and keeps Tab inside", async () => {
+    openConfirm({ message: "Remove?", confirmLabel: "Remove", danger: true });
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Remove" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "Remove" })).toHaveFocus();
+  });
+
+  it("starts on the dialog, or on a field that asks for it", () => {
+    const { unmount } = render(<Dialog title="Machines" onClose={vi.fn()}><input /></Dialog>);
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    unmount();
+    render(<Dialog title="Machines" onClose={vi.fn()}><input autoFocus /></Dialog>);
+    expect(screen.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("goes back to the opener after a question that replaced another", async () => {
+    openConfirm({ message: "First?" });
+    act(() => useStore.getState().resolveConfirm(false));
+    act(() => screen.getByRole("button", { name: "Behind" }).focus());
+    act(() => void useStore.getState().requestConfirm({ message: "Second?" }));
+    act(() => void useStore.getState().requestConfirm({ message: "Third?", danger: true }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Behind" })).toHaveFocus();
+  });
+
+  it("goes to the first control in the sidebar when nothing had it", async () => {
+    render(<><button>Before</button><aside className="sidebar"><button disabled>Off</button><button>Add</button></aside><ConfirmDialog /></>);
+    act(() => void useStore.getState().requestConfirm({ message: "Remove?" }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
   });
 });
 

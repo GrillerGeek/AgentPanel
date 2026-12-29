@@ -113,6 +113,21 @@ describe("the palette over Settings", () => {
 });
 
 describe("Settings from the palette", () => {
+  it("gives the focus back to what had it before the palette", async () => {
+    const opener = screen.getByRole("button", { name: "Machines & terminals" });
+    act(() => opener.focus());
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByPlaceholderText(/run a command/)).toHaveFocus();
+    await userEvent.keyboard("open settings{Enter}");
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    expect(settings).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(settings).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
   it("closes the pull request list, so Settings is not underneath it", async () => {
     const openFromPalette = async (command: string) => {
       fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
