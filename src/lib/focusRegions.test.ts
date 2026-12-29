@@ -145,6 +145,17 @@ describe("cycleRegion", () => {
     expect(activeId()).toBe("tabs1");
   });
 
+  it("does not return to the frame of an area, which a click on its text focuses", () => {
+    mountRegions(ALL);
+    const frame = document.querySelector<HTMLElement>("[data-region=panel]")!;
+    frame.tabIndex = -1;
+    el("panel2").focus();
+    frame.focus();
+    el("p1").focus();
+    cycleRegion(1);
+    expect(activeId()).toBe("panel2");
+  });
+
   it("goes to the button on the empty screen when there is no terminal", () => {
     useStore.setState({ terminals: [], activeTabId: null });
     document.body.innerHTML = '<div data-region="sidebar"><button id="add"></button></div><div data-region="terminal"><button id="settings"></button></div>';

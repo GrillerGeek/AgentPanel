@@ -310,10 +310,10 @@ interface AppState {
   goToNextWaiting: () => void;
   /** set (replace) the note text for a worktree */
   setNote: (worktreeId: string, text: string) => void;
-  /** open/close the notes side panel */
   /** Review or Notes, if one is open, is behind the terminal: a narrow window shows only one
    *  of them. The toggles then bring it to the front (kept by App.tsx) */
   panelBehind: boolean;
+  /** open/close the notes side panel */
   toggleNotes: () => void;
   /** attach a review comment to a line (or to a whole file when line is null) */
   addDiffComment: (worktreeId: string, draft: Omit<DiffComment, "id">) => void;

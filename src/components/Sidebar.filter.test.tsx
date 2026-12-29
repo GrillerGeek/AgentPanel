@@ -75,6 +75,45 @@ describe("the filters", () => {
   });
 });
 
+describe("collapsing while a filter is on", () => {
+  it("collapses and expands what is shown, and leaves the list without a filter alone", async () => {
+    useStore.setState({ expanded: { web: true } });
+    render(<Sidebar />);
+    await userEvent.type(search(), "e");
+    expect(rows()).toEqual(["edited", "red", "other"]);
+    await userEvent.click(toggle("Collapse all repositories"));
+    expect(rows()).toEqual([]);
+    await userEvent.click(toggle("Expand all repositories"));
+    expect(rows()).toEqual(["edited", "red", "other"]);
+    await userEvent.click(toggle("shop"));
+    expect(rows()).toEqual(["other"]);
+    await userEvent.click(toggle("Collapse all repositories"));
+    expect(toggle("Expand all repositories")).toBeInTheDocument();
+    await userEvent.clear(search());
+    expect(rows()).toEqual(["other"]);
+  });
+
+  it("goes by the repositories that are shown", async () => {
+    render(<Sidebar />);
+    await userEvent.type(search(), "other");
+    await userEvent.click(toggle("web"));
+    expect(toggle("Expand all repositories")).toBeInTheDocument();
+  });
+
+  it("keeps one closed while any filter is on, also when it was not shown for a while", async () => {
+    render(<Sidebar />);
+    await userEvent.type(search(), "other");
+    await userEvent.click(toggle("web"));
+    await userEvent.type(search(), "x");
+    expect(screen.queryByRole("button", { name: "web" })).toBeNull();
+    await userEvent.type(search(), "{Backspace}");
+    expect(rows()).toEqual([]);
+    await userEvent.clear(search());
+    await userEvent.type(search(), "other");
+    expect(rows()).toEqual(["other"]);
+  });
+});
+
 describe("an empty result", () => {
   it("says so for each filter", async () => {
     quiet();

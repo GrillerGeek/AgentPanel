@@ -17,7 +17,8 @@ document.addEventListener("focusin", ({ target }) => {
   // Don't keep what was removed in memory.
   for (const [name, el] of lastFocused) if (!el.isConnected) lastFocused.delete(name);
   const region = regionOf(target);
-  if (region) lastFocused.set(region, target);
+  // Not the region itself, which a click on its text focuses: F6 would show nothing there.
+  if (region && !target.dataset.region) lastFocused.set(region, target);
   const pane = target.closest<HTMLElement>("[data-pane]")?.dataset.pane;
   if (pane) recentPanes = [pane, ...recentPanes.filter((id) => id !== pane)];
 });

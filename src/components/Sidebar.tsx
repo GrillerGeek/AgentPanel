@@ -228,15 +228,18 @@ function RepoRow({
   repo,
   rows,
   filtering,
+  open,
+  onToggle,
   drag,
 }: {
   repo: Repository;
   /** the worktrees to show, in order */
   rows: Worktree[];
   filtering: boolean;
+  open: boolean;
+  onToggle: () => void;
   drag: RepoDragHandlers;
 }) {
-  const expanded = useStore((s) => s.expanded[repo.id] ?? false);
   const worktrees = useStore((s) => s.worktrees[repo.id]);
   const statuses = useStore((s) => s.statuses);
   const repositoryError = useStore((s) => s.repositoryErrors[repo.id]);
@@ -245,17 +248,11 @@ function RepoRow({
   const refreshStatuses = useStore((s) => s.refreshStatuses);
   const prs = useStore((s) => s.prs);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
-  const toggleExpand = useStore((s) => s.toggleExpand);
   const openWorktreeTerminal = useStore((s) => s.openWorktreeTerminal);
   const removeRepository = useStore((s) => s.removeRepository);
   const deleteWorktree = useStore((s) => s.deleteWorktree);
   const requestConfirm = useStore((s) => s.requestConfirm);
 
-  // A filter opens every repository it shows. Closing one then lasts as long as the
-  // filter, and leaves what is expanded without it alone.
-  const [closedInFilter, setClosedInFilter] = useState(false);
-  useEffect(() => { if (!filtering) setClosedInFilter(false); }, [filtering]);
-  const showWorktrees = filtering ? !closedInFilter : expanded;
   const repoLabel = repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
 
   return (
@@ -270,11 +267,11 @@ function RepoRow({
       >
         <button
           className="disclosure"
-          aria-expanded={showWorktrees}
-          onClick={() => (filtering ? setClosedInFilter(!closedInFilter) : toggleExpand(repo.id))}
+          aria-expanded={open}
+          onClick={onToggle}
           title={repo.remote ? `${repo.remote.machine} · ${repo.path}` : repo.path}
         >
-          <span className={`chevron ${showWorktrees ? "open" : ""}`}><Icon name="chevron" /></span>
+          <span className={`chevron ${open ? "open" : ""}`}><Icon name="chevron" /></span>
           <span className="repo-name">{repoLabel}</span>
           {!repo.isGit && <span className="badge">folder</span>}
         </button>
@@ -292,7 +289,7 @@ function RepoRow({
         </button>
       </div>
 
-      {showWorktrees && (
+      {open && (
         <div className="worktrees">
           {repo.remote && <button className="remote-refresh" onClick={() => void loadWorktrees(repo.id).then(refreshStatuses)}>Refresh remote project</button>}
           {repositoryError && <div className="muted" role="status">Worktrees unavailable: {repositoryError}. Existing entries may be stale.</div>}
@@ -423,6 +420,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
   const repositories = useStore((s) => s.repositories);
   const addRepository = useStore((s) => s.addRepository);
   const setAllExpanded = useStore((s) => s.setAllExpanded);
+  const toggleExpand = useStore((s) => s.toggleExpand);
   const sortRepositoriesByName = useStore((s) => s.sortRepositoriesByName);
   const repoDrag = useRepoDrag();
   const expanded = useStore((s) => s.expanded);
@@ -454,7 +452,15 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
       : "Nothing needs you right now.";
   };
 
-  const anyExpanded = repositories.some((r) => expanded[r.id]);
+  // A filter opens every repository it shows. Closing them then lasts as long as any
+  // filter is on, and leaves what is expanded without one alone.
+  const [closedInFilter, setClosedInFilter] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => { if (!filtering) setClosedInFilter(new Set()); }, [filtering]);
+  const isOpen = (id: string) => (filtering ? !closedInFilter.has(id) : expanded[id] ?? false);
+  const setOpen = (ids: string[], open: boolean) => setClosedInFilter((closed) =>
+    new Set(open ? [...closed].filter((id) => !ids.includes(id)) : [...closed, ...ids]));
+  const shownIds = results.filter((r) => !r.hidden).map((r) => r.repo.id);
+  const anyExpanded = shownIds.some(isOpen);
 
   return (
     <aside className="sidebar" data-region="sidebar" aria-label="Sidebar">
@@ -477,7 +483,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
               className="icon-btn"
               aria-label={`${anyExpanded ? "Collapse" : "Expand"} all repositories`}
               title={anyExpanded ? "Collapse all" : "Expand all"}
-              onClick={() => setAllExpanded(!anyExpanded)}
+              onClick={() => (filtering ? setOpen(shownIds, !anyExpanded) : setAllExpanded(!anyExpanded))}
             >
               <Icon name={anyExpanded ? "collapse" : "expand"} />
             </button>
@@ -557,7 +563,17 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
         {results.some((r) => !r.hidden) && (
           <ul className="row-list" role="list" aria-label="Repositories">
             {results.map(({ repo, rows, hidden }) =>
-              hidden ? null : <RepoRow key={repo.id} repo={repo} rows={rows} filtering={filtering} drag={repoDrag} />)}
+              hidden ? null : (
+                <RepoRow
+                  key={repo.id}
+                  repo={repo}
+                  rows={rows}
+                  filtering={filtering}
+                  open={isOpen(repo.id)}
+                  onToggle={() => (filtering ? setOpen([repo.id], !isOpen(repo.id)) : toggleExpand(repo.id))}
+                  drag={repoDrag}
+                />
+              ))}
           </ul>
         )}
         {filtering && repositories.length > 0 && results.every((r) => r.hidden) && (

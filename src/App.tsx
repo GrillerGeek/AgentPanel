@@ -105,9 +105,9 @@ function PaneWrap({ style, children }: { style?: CSSProperties; children: ReactN
 
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 500;
-// Review and Notes share one width.
 /** Where Review and Notes cover the terminal; App.css has the same. */
 const NARROW = "(max-width: 759.98px)";
+// Review and Notes share one width.
 const REVIEW_MIN = 320;
 const REVIEW_MAX = 900;
 

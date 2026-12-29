@@ -475,8 +475,9 @@ export function TerminalPane({
   }, [screenReaderMode]);
 
   // Focus the tab when it becomes active, on the pane that last had the focus, so
-  // keystrokes go straight to it without a click. Not if the tab was selected in the tab
-  // bar by keyboard. (A short rAF lets the host become visible first.)
+  // keystrokes go straight to it without a click. Not if it became active because of a key
+  // in the tab bar, which selected it or closed the one before: the focus stays there.
+  // (A short rAF lets the host become visible first.)
   useEffect(() => {
     if (!autoFocus) return;
     const id = requestAnimationFrame(focusShownTab);
