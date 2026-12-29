@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -18,6 +19,7 @@ import { focusFallback, moveFocus, useFocusAfterClose } from "../lib/useFocusTra
 import { useRovingFocus } from "../lib/useRovingFocus";
 import type { TerminalTab } from "../types";
 import { Icon } from "./Icon";
+import { StatusIcon } from "./StatusIcon";
 
 // Tab color swatches for the tab menu.
 const TAB_COLORS = [
@@ -400,7 +402,7 @@ export function TabBar({
                   }}
                   onKeyDown={(e) => onTabKeyDown(e, t, i)}
                 >
-                  {tabState && <span className={`agent-dot agent-${tabState}`} aria-hidden />}
+                  {tabState && <StatusIcon state={tabState} />}
                   <span className="tab-title">{label}</span>
                 </div>
                 <button
@@ -502,7 +504,7 @@ export function TabBar({
             className="tab-menu"
             role="dialog"
             aria-label={`Name and color of ${menu.original}`}
-            style={{ left: menu.x, top: menu.y }}
+            style={{ "--x": `${menu.x}px`, "--y": `${menu.y}px` } as CSSProperties}
             onPointerDown={() => { menuKeyUsed.current = false; }}
             onContextMenu={(e) => {
               if (menuKeyUsed.current) e.preventDefault();

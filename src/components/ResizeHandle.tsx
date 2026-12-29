@@ -125,10 +125,11 @@ export function ResizeHandle({
         const panel = panelBeside(e.currentTarget);
         if (!panel) return;
         // Measure and restore synchronously — no paint happens in between.
-        const prev = panel.style.flexBasis;
+        const { flexBasis, maxWidth } = panel.style;
         panel.style.flexBasis = "max-content";
+        panel.style.maxWidth = "none"; // a narrow window has one
         const fit = Math.ceil(panel.getBoundingClientRect().width);
-        panel.style.flexBasis = prev;
+        Object.assign(panel.style, { flexBasis, maxWidth });
         onCommit(clamp(fit));
       } : undefined}
       title={fitOnDoubleClick ? "Drag to resize — double-click to fit content" : "Drag to resize"}

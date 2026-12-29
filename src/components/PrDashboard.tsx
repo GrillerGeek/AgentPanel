@@ -4,6 +4,7 @@ import { prStateLabel } from "../lib/prState";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { PrLink } from "./PrLink";
+import { CheckIcon } from "./StatusIcon";
 
 // Sort order: failing CI first (that's what needs you), then pending, none, passing.
 const CHECK_RANK: Record<string, number> = { failing: 0, pending: 1, none: 2, passing: 3 };
@@ -41,7 +42,7 @@ export function PrDashboard({ onClose }: { onClose: () => void }) {
                 title={`${pr.title}\nchecks: ${pr.checks}`}
                 description={[label?.branch ?? wtId, label?.repo, prStateLabel(pr.state)].filter(Boolean).join(", ")}
               >
-                <span className={`pr-dot pr-${pr.checks}`} />
+                <CheckIcon checks={pr.checks} />
                 <span className="pr-num">#{pr.number}</span>
                 <span className="pr-branch">{label?.branch ?? wtId}</span>
                 <span className="pr-repo">{label?.repo ?? ""}</span>

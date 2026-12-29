@@ -15,12 +15,12 @@ describe("matchAction", () => {
     expect(matchAction(key("t", { ctrlKey: true }), defaultShortcuts(false))).toBe("newTerminal");
   });
 
-  it("uses Cmd only for close, reopen and the next waiting agent on macOS", () => {
+  it("uses Cmd only for close, reopen, the next waiting agent and zoom on macOS", () => {
     const mac = defaultShortcuts(true);
     const other = defaultShortcuts(false);
     expect(mac.reopenTerminal).toBe("Meta+Shift+T");
     expect(mac.nextWaiting).toBe("Meta+Shift+A");
-    const same = { closeTerminal: "", reopenTerminal: "", nextWaiting: "" };
+    const same = { closeTerminal: "", reopenTerminal: "", nextWaiting: "", zoomIn: "", zoomOut: "", zoomReset: "" };
     expect({ ...mac, ...same }).toEqual({ ...other, ...same });
   });
 
@@ -53,6 +53,30 @@ describe("matchAction", () => {
     expect(matchAction(key("Tab", { ctrlKey: true, shiftKey: true }), b)).toBe("prevTab");
     expect(matchAction(key("ArrowDown", { ctrlKey: true, shiftKey: true }), b)).toBe("nextSession");
     expect(matchAction(key("ArrowUp", { ctrlKey: true, shiftKey: true }), b)).toBe("prevSession");
+  });
+
+  it.each([
+    ["on Windows and Linux", false, { ctrlKey: true }, { metaKey: true }],
+    ["on macOS", true, { metaKey: true }, { ctrlKey: true }],
+  ])("zooms with =, - and 0 %s", (_, isMac, mods, others) => {
+    const b = defaultShortcuts(isMac);
+    expect(["=", "-", "0"].map((k) => matchAction(key(k, mods), b))).toEqual(["zoomIn", "zoomOut", "zoomReset"]);
+    expect(["=", "+", "-", "0"].map((k) => matchAction(key(k, others), b))).toEqual([null, null, null, null]);
+    expect(matchAction(key("+"), b)).toBeNull();
+    expect(matchAction(key("+", { ...mods, altKey: true }), b)).toBeNull();
+  });
+
+  it("zooms in with + too, where it has a key of its own, on a keypad or with Shift", () => {
+    const b = defaultShortcuts(false);
+    expect(matchAction(key("+", { ctrlKey: true }), b)).toBe("zoomIn");
+    expect(matchAction(key("+", { ctrlKey: true, shiftKey: true }), b)).toBe("zoomIn");
+  });
+
+  it("can bind the key +, although + also joins the parts", () => {
+    const b = { ...defaultShortcuts(false), newTerminal: "Alt++", closeTerminal: "+" };
+    expect(matchAction(key("+", { altKey: true }), b)).toBe("newTerminal");
+    expect(matchAction(key("+"), b)).toBe("closeTerminal");
+    expect(matchAction(key("", { altKey: true }), b)).toBeNull();
   });
 
   it("needs exactly the bound modifiers", () => {

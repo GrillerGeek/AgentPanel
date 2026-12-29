@@ -104,6 +104,10 @@ export interface Settings {
   fontFamily: string;
   /** terminal font size in px */
   fontSize: number;
+  /** let screen readers read the terminals; slows down very busy ones */
+  screenReaderMode: boolean;
+  /** size of the whole interface in percent, one of `ZOOM_STEPS` */
+  uiZoom: number;
   /** sidebar width in px; drag the divider next to the sidebar to change */
   sidebarWidth: number;
   /** width in px of Review and Notes; drag the divider next to the panel to change */

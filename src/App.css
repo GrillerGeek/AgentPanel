@@ -31,6 +31,11 @@ body,
   height: 100%;
   background: var(--bg);
 }
+/* The window never scrolls. Zoom can make it a fraction of a pixel smaller than the app,
+   and WebKit would then show scrollbars. */
+body {
+  overflow: hidden;
+}
 
 .app {
   display: flex;
@@ -589,8 +594,29 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- Status symbols (StatusIcon.tsx): agents, and pull request checks ----
+   Drawn a little over the 8px they take up. */
+:is(.agent-dot, .pr-dot) {
+  flex: 0 0 auto;
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  /* Neutral, unless the state is one of those below. */
+  color: var(--fg-dim);
+}
+:is(.agent-dot, .pr-dot) > .icon {
+  width: 12px;
+  height: 12px;
+  margin: -2px;
+  stroke-width: 2.6;
+}
+
 .pr {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin: 0;
   border: none;
   font-size: var(--t-xs);
@@ -640,21 +666,6 @@ body,
 }
 .pr-row:hover {
   background: var(--bg-hover);
-}
-.pr-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--fg-dim);
-}
-.pr-dot.pr-passing {
-  background: var(--green);
-}
-.pr-dot.pr-failing {
-  background: var(--red);
-}
-.pr-dot.pr-pending {
-  background: var(--yellow);
 }
 .pr-num {
   text-align: right;
@@ -779,6 +790,42 @@ kbd {
   font-family: var(--mono);
   font-size: var(--t-xs);
   color: var(--fg-strong);
+}
+
+/* Settings that belong together, under a heading. */
+.settings-group {
+  margin-bottom: 14px;
+  border-block: 1px solid var(--border);
+  padding-top: 12px;
+}
+.settings-group h3,
+.symbols h3 {
+  margin: 0 0 8px;
+  font-size: var(--t-md);
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+/* ---- What the symbols mean ---- */
+.symbols + .symbols {
+  margin-top: 14px;
+}
+.symbols li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+  color: var(--fg-muted);
+  line-height: 1.4;
+}
+.symbols strong {
+  font-weight: 500;
+  color: var(--fg);
+}
+.symbol {
+  flex: 0 0 14px;
+  display: flex;
+  justify-content: center;
 }
 
 .confirm-detail {
@@ -956,8 +1003,7 @@ kbd {
   align-items: center;
   gap: 2px;
 }
-.header-actions .icon-btn,
-.legend-help {
+.header-actions .icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -967,11 +1013,7 @@ kbd {
   border-radius: var(--r-sm);
   color: var(--fg-dim);
 }
-.legend-help {
-  cursor: help;
-}
-.header-actions .icon-btn:hover,
-.legend-help:hover {
+.header-actions .icon-btn:hover {
   background: var(--bg-hover);
   color: var(--fg);
 }
@@ -1180,8 +1222,9 @@ kbd {
   color: var(--fg-strong);
   font-weight: 600;
 }
-/* No room beside the tab and the buttons that must stay in view. */
-@container (max-width: 379.98px) {
+/* No room beside the tab and the buttons that must stay in view: below 380px. In rem,
+   because WebKit compares px with the width before zoom. */
+@container (max-width: 23.74rem) {
   .tabbar-context {
     display: none;
   }
@@ -1236,7 +1279,8 @@ kbd {
   position: relative;
   padding: 0 9px 0 6px;
 }
-@container (max-width: 859.98px) {
+/* Below 860px. */
+@container (max-width: 53.74rem) {
   .gear:has(.gear-label) {
     padding: 0;
   }
@@ -1339,17 +1383,7 @@ kbd {
   border-color: var(--accent);
 }
 
-/* ---- Agent state dots (running / idle / awaiting / finished / exited) ---- */
-.agent-dot {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  /* Neutral, unless the state is one of those below. */
-  background: var(--fg-dim);
-  display: inline-block;
-  align-self: center;
-}
+/* ---- Agent states ---- */
 .tab .agent-dot {
   margin-right: 1px;
 }
@@ -1358,18 +1392,16 @@ kbd {
   margin-top: 5px;
 }
 .agent-running {
-  background: var(--green);
+  color: var(--green);
 }
 .agent-failed {
-  background: var(--red);
+  color: var(--red);
 }
-/* A ring, so that it differs from the other neutral dots by shape. */
 .agent-finished {
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--fg-strong);
+  color: var(--fg-strong);
 }
 .agent-awaiting {
-  background: var(--yellow);
+  color: var(--yellow);
   animation: agent-pulse 1.6s ease-out infinite;
 }
 @keyframes agent-pulse {
@@ -1465,11 +1497,15 @@ kbd {
 }
 .tab-menu {
   position: fixed;
+  /* At the cursor (--x, --y), but whole: 202px wide and 71px high, 8px from the edge. */
+  left: min(var(--x), 100vw - 210px);
+  top: min(var(--y), 100vh - 79px);
   z-index: 1000;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 184px;
+  width: 202px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
@@ -2058,6 +2094,14 @@ button.diff-lineno:is(:hover, :focus-visible) {
   color: var(--fg-strong);
   text-decoration: underline;
 }
+/* A pseudo-element is never selected, so copied code is only code. */
+.diff-sign {
+  flex: 0 0 1ch;
+  margin-right: -4px;
+}
+.diff-sign::before {
+  content: attr(data-sign);
+}
 .diff-text {
   flex: 1;
   overflow-x: auto;
@@ -2302,4 +2346,82 @@ button.diff-lineno:is(:hover, :focus-visible) {
   height: var(--ctl-row);
   margin-left: 4px;
   padding: 0 8px;
+}
+
+/* ---- Narrow and low windows ----
+   Smaller than the smallest window at 100% (tauri.conf.json), so only zoom leads here. */
+@media (max-width: 759.98px) {
+  /* Leaves the toolbar its buttons. The saved width stays as it is. */
+  .sidebar {
+    max-width: max(180px, 100% - 327px);
+  }
+
+  /* The branch is in the sidebar too. Its room goes to the agent buttons, which would
+     have none: one fits, and the rest scroll. */
+  .tabbar-context {
+    display: none;
+  }
+  .agent-launchers {
+    flex-basis: 66px;
+  }
+  .toolbar-end {
+    padding: 0 4px;
+  }
+  /* Its symbol and close button, whole. */
+  .tab {
+    min-width: 58px;
+  }
+  .agent-btn {
+    padding: 0 7px;
+  }
+  .agent-btn .icon {
+    display: none;
+  }
+
+  /* No room for both: Review or Notes covers the terminal. Whichever has the focus is on
+     top, so nobody types into what they can't see. */
+  .content-row {
+    position: relative;
+  }
+  .content-row > .resize-handle {
+    display: none;
+  }
+  .content-row > :is(.diff-panel, .notes-panel) {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: var(--bg);
+  }
+  .terminal-stack {
+    isolation: isolate;
+    background: var(--bg);
+  }
+  .terminal-stack:focus-within {
+    z-index: 2;
+  }
+}
+
+@media (max-height: 479.98px) {
+  /* Sessions, search and buttons leave the repositories no height of their own, so the
+     whole sidebar scrolls, over its last button. */
+  .sidebar {
+    overflow: hidden auto;
+    scroll-padding-bottom: 40px;
+    scrollbar-width: thin;
+  }
+  .sidebar > * {
+    flex-shrink: 0;
+  }
+  .sessions {
+    max-height: none;
+  }
+  .session-list,
+  .repo-list {
+    overflow: visible;
+  }
+  .browse-machines {
+    position: sticky;
+    bottom: 0;
+    background: var(--bg-sidebar);
+  }
 }

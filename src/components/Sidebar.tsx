@@ -11,6 +11,7 @@ import { ActiveSessions } from "./ActiveSessions";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { PrLink } from "./PrLink";
+import { CheckIcon } from "./StatusIcon";
 import { normalizeBranchName } from "../lib/branchName";
 import { prStateLabel } from "../lib/prState";
 import { IS_WINDOWS } from "../lib/platform";
@@ -334,7 +335,7 @@ function RepoRow({
                     className={`pr pr-${pr.checks}`}
                     title={`PR #${pr.number} · ${prStateLabel(pr.state)} · checks: ${pr.checks}\n${pr.title}`}
                   >
-                    #{pr.number}
+                    {pr.checks !== "none" && <CheckIcon checks={pr.checks} />}#{pr.number}
                   </PrLink>
                 )}
                 {!wt.isPrimary && (
@@ -418,7 +419,7 @@ function useRepoDrag(): RepoDragHandlers {
   };
 }
 
-export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } = {}) {
+export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?: () => void; onShowSymbols?: () => void } = {}) {
   const repositories = useStore((s) => s.repositories);
   const addRepository = useStore((s) => s.addRepository);
   const setAllExpanded = useStore((s) => s.setAllExpanded);
@@ -481,16 +482,17 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
               <Icon name={anyExpanded ? "collapse" : "expand"} />
             </button>
           )}
-          <span
-            className="legend-help"
-            role="img"
+          <button
+            className="icon-btn"
             aria-label="What the symbols mean"
-            title={
-              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\nUnavailable: Git's status could not be read\n\nDots in sessions and tabs\nyellow, pulsing: needs your input\ngreen: working\nred: failed\nring: finished, and you have not looked yet\ngray: anything else\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
-            }
+            title="What the symbols mean"
+            onClick={(e) => {
+              e.currentTarget.focus(); // WebKit doesn't on a click, and the dialog gives the focus back
+              onShowSymbols?.();
+            }}
           >
             <Icon name="help" />
-          </span>
+          </button>
           <Button title="Add a repository or folder" onClick={() => addRepository()}>
             <Icon name="plus" />
             Add

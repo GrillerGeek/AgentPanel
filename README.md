@@ -28,7 +28,8 @@ terminal. Built on Tauri (Rust) + React + xterm.js.
 - **Quick open** (`Ctrl+P`, active local worktree), **command palette** (`Ctrl+Shift+P`), keyboard
   shortcuts (`Ctrl+T/W/Tab/1–9`; on macOS `Cmd+W` closes), going to the next agent that needs you
   (`Ctrl+Shift+A`; `Cmd+Shift+A` on macOS), reopening a closed terminal with a
-  fresh shell (`Ctrl+Shift+T`; `Cmd+Shift+T` on macOS), session restore, and **12 themes**
+  fresh shell (`Ctrl+Shift+T`; `Cmd+Shift+T` on macOS), zooming the whole app (`Ctrl+=`, `Ctrl+-`,
+  `Ctrl+0`; `Cmd` on macOS), session restore, and **12 themes**
   (Tokyo Night, Catppuccin, Dracula, Nord, Solarized, …).
 
 ## User guide

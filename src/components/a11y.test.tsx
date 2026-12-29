@@ -376,7 +376,7 @@ describe("the tab menu", () => {
     expect(press(key, more)).toBe(false);
     expect(name()).toHaveFocus();
     expect(name()).toHaveValue("Terminal 2");
-    expect(screen.getByRole("dialog", { name: "Name and color of Terminal 2" })).toHaveStyle({ left: "120px", top: "40px" });
+    expect(screen.getByRole("dialog", { name: "Name and color of Terminal 2" })).toHaveStyle({ "--x": "120px", "--y": "40px" });
     await userEvent.keyboard("{Escape}");
     expect(name()).toBeNull();
     expect(tab(/Terminal 2/)).toHaveFocus();

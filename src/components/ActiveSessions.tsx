@@ -10,6 +10,7 @@ import {
   type SessionState,
 } from "../state/activity";
 import { Icon } from "./Icon";
+import { StatusIcon } from "./StatusIcon";
 
 /**
  * The "Sessions" section pinned to the top of the sidebar: every worktree that has
@@ -85,7 +86,7 @@ export function ActiveSessions() {
                   (state ? ` — ${agentStateLabel(state)}` : "")
                 }
               >
-                <span className={`agent-dot agent-${state ?? "unknown"}`} aria-hidden />
+                <StatusIcon state={state} />
                 <span className="session-text">
                   {/* The {" "}s take no room; they keep the words apart in the button's name. */}
                   <span className="session-branch">{branch}</span>{" "}

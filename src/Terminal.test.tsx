@@ -56,6 +56,17 @@ describe("TerminalPane renderer boundary", () => {
     expect(mocks.term.setAppearance).toHaveBeenCalledWith(expect.objectContaining({ fontSize: 18 }));
     expect(mocks.term.setVisibility).toHaveBeenLastCalledWith(false, true);
   });
+  it("follows screen reader mode without a remount, and only while its tab is shown", async () => {
+    mocks.state.settings.screenReaderMode = true;
+    const view = render(<TerminalPane paneId="pane" active />); await settle();
+    expect(mocks.factory.mock.calls[0][1]).toMatchObject({ screenReaderMode: true });
+    const last = () => mocks.term.setAppearance.mock.calls.map(([a]: any[]) => a).filter((a: any) => "screenReaderMode" in a).at(-1).screenReaderMode;
+    view.rerender(<TerminalPane paneId="pane" active={false} />); expect(last()).toBe(false);
+    view.rerender(<TerminalPane paneId="pane" active />); expect(last()).toBe(true);
+    mocks.state.settings.screenReaderMode = false;
+    view.rerender(<TerminalPane paneId="pane" active />); expect(last()).toBe(false);
+    expect(mocks.factory).toHaveBeenCalledOnce();
+  });
   it("does not register or save an unsupported history result", async () => {
     mocks.term.capabilities.styledHistory = "unsupported";
     mocks.term.serializeStyledHistory.mockReturnValue({ status: "unsupported", reason: "no replayable ANSI" });

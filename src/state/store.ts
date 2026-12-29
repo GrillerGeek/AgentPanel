@@ -32,6 +32,7 @@ import { isUnsent } from "../lib/reviewProgress";
 import { locateComments, readCommentedHunks, reviewSource } from "../lib/reviewDiff";
 import { displayLabels } from "../lib/tabLabels";
 import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
+import { nearestZoom, nextZoom } from "../lib/uiZoom";
 import { deletedText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
@@ -94,6 +95,8 @@ const DEFAULT_SETTINGS: Settings = {
   webgl: true,
   fontFamily: "Cascadia Code",
   fontSize: 14,
+  screenReaderMode: false,
+  uiZoom: 100,
   sidebarWidth: 260,
   reviewWidth: 460,
   wrapDiff: true,
@@ -105,7 +108,9 @@ const DEFAULT_SETTINGS: Settings = {
 function readSettings(): Settings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+    if (!raw) return DEFAULT_SETTINGS;
+    const settings: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    return { ...settings, uiZoom: nearestZoom(settings.uiZoom) };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -294,6 +299,8 @@ interface AppState {
   /** open a fresh shell where the most recently closed tab was */
   reopenLastTab: () => void;
   updateSettings: (partial: Partial<Settings>) => void;
+  /** Make the interface a step larger (1) or smaller (-1), or 100% again (0). */
+  zoom: (direction: 1 | -1 | 0) => void;
   setActiveTab: (id: string) => void;
   /** make a worktree the active one (its tabs fill the tab bar), returning to the
    *  tab last used in it */
@@ -1238,6 +1245,9 @@ export const useStore = create<AppState>((set, get) => ({
       arr.splice(to, 0, moved);
       return { terminals: arr };
     }),
+
+  zoom: (direction) =>
+    get().updateSettings({ uiZoom: direction ? nextZoom(get().settings.uiZoom, direction) : 100 }),
 
   updateSettings: (partial) => {
     // Turning the feature off must also delete what is already on disk —

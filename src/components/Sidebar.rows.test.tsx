@@ -56,7 +56,6 @@ describe("worktree rows", () => {
     expect(button(/^main primary Unavailable$/)).toBeInTheDocument();
     expect(screen.getByText("Unavailable")).toHaveAttribute("title", "Status unavailable: machine offline");
     expect(screen.queryByText("No status")).toBeNull();
-    expect(screen.getByRole("img", { name: "What the symbols mean" })).toHaveAttribute("title", expect.stringContaining("\nUnavailable: "));
   });
 
   it("removes the worktree its button and tooltip name", async () => {

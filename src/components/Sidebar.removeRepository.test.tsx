@@ -51,6 +51,6 @@ describe("Remove repository", () => {
     await act(async () => removed());
     expect(remove).not.toBeInTheDocument();
     // The first control in the sidebar: the session of the repository is gone too.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Add" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "What the symbols mean" })).toHaveFocus());
   });
 });

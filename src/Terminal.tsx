@@ -119,6 +119,8 @@ export function TerminalPane({
   const webglEnabled = useStore((s) => s.settings.webgl);
   const fontFamily = useStore((s) => s.settings.fontFamily);
   const fontSize = useStore((s) => s.settings.fontSize);
+  // In hidden tabs too, it would cost time and save up output to read when they are shown.
+  const screenReaderMode = useStore((s) => s.settings.screenReaderMode) && active;
   const pushToast = useStore((s) => s.pushToast);
   const updateSettings = useStore((s) => s.updateSettings);
   // WebGL is attached only when the pane is both enabled and visible.
@@ -148,6 +150,7 @@ export function TerminalPane({
       fontFamily: composeFont(fontFamily),
       fontSize,
       cursorBlink: true,
+      screenReaderMode,
       webgl: webglWanted,
       theme: xtermThemeFor(schemeBySlug(themeSlug)),
     });
@@ -466,6 +469,10 @@ export function TerminalPane({
   useEffect(() => {
     termRef.current?.setAppearance({ theme: xtermThemeFor(schemeBySlug(themeSlug)) });
   }, [themeSlug]);
+
+  useEffect(() => {
+    termRef.current?.setAppearance({ screenReaderMode });
+  }, [screenReaderMode]);
 
   // Focus the tab when it becomes active, on the pane that last had the focus, so
   // keystrokes go straight to it without a click. Not if the tab was selected in the tab

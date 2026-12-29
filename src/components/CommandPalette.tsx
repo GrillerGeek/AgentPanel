@@ -63,6 +63,9 @@ export function CommandPalette({
       { id: "pr-dash", title: "Pull requests across all repos…", run: onOpenPrDashboard },
       { id: "settings", title: "Open settings…", run: onOpenSettings },
       { id: "reopen-term", title: "Reopen closed terminal", run: () => useStore.getState().reopenLastTab() },
+      { id: "zoom-in", title: "Zoom in", run: () => useStore.getState().zoom(1) },
+      { id: "zoom-out", title: "Zoom out", run: () => useStore.getState().zoom(-1) },
+      { id: "zoom-reset", title: "Reset zoom", run: () => useStore.getState().zoom(0) },
       { id: "toggle-notes", title: "Toggle notes panel", run: () => useStore.getState().toggleNotes() },
       ...(!attached ? [{ id: "toggle-diff", title: "Toggle Review panel (diff)", run: () => useStore.getState().toggleDiff() }] : []),
     ];

@@ -63,6 +63,25 @@ it("keeps 12 characters of the branch in the toolbar", () => {
   expect(css).toMatch(/\n\.ctx-branch \{[^}]*flex:[^;]*, 12ch\);/);
 });
 
+it("sets container widths in rem, which WebKit compares rightly when the interface is zoomed", () => {
+  // WebKit compares px there with the width before zoom, so at 150% the toolbar would keep its labels.
+  const conditions = [...css.matchAll(/@container \(([^)]*)\)/g)].map((m) => m[1]);
+  expect(conditions.length).toBeGreaterThan(0);
+  for (const condition of conditions) expect(condition).toMatch(/^max-width: [\d.]+rem$/);
+});
+
+it("keeps the layouts for a zoomed window away from the smallest window at 100%", () => {
+  // tauri.conf.json: minWidth 760, minHeight 480
+  expect([...css.matchAll(/@media \(max-(width|height): ([^)]*)\)/g)].map((m) => m[0])).toEqual([
+    "@media (max-width: 759.98px)", "@media (max-height: 479.98px)",
+  ]);
+});
+
+it("draws status symbols larger than the 8px they take up, so that rows stay as they are", () => {
+  expect(css).toMatch(/\n:is\(\.agent-dot, \.pr-dot\) \{[^}]*width: 8px;\s*height: 8px;/);
+  expect(css).toMatch(/\n:is\(\.agent-dot, \.pr-dot\) > \.icon \{[^}]*width: 12px;\s*height: 12px;\s*margin: -2px;/);
+});
+
 it("hides the scrollbars in the tab bar, also where WebKit ignores scrollbar-width", () => {
   // README promises macOS 11, whose WebKit ignores it.
   expect(css).toMatch(/\n\.tabs-scroll::-webkit-scrollbar,\n\.agent-launchers::-webkit-scrollbar \{\s*display:\s*none;/);

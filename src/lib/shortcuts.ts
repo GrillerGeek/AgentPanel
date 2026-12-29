@@ -10,11 +10,16 @@ export type ActionId =
   | "nextWaiting"
   | "nextRegion"
   | "prevRegion"
+  | "zoomIn"
+  | "zoomOut"
+  | "zoomReset"
   | "quickOpen"
   | "palette";
 
 /**
  * Bindings are written as modifiers then a `KeyboardEvent.key`, e.g. "Ctrl+Shift+T".
+ *
+ * The key itself can be "+" too, as in "Alt++".
  *
  * On macOS closing uses Cmd, because the shell needs Ctrl+W to delete a word.
  */
@@ -30,6 +35,9 @@ export function defaultShortcuts(isMac: boolean): Record<ActionId, string> {
     nextWaiting: isMac ? "Meta+Shift+A" : "Ctrl+Shift+A",
     nextRegion: "F6",
     prevRegion: "Shift+F6",
+    zoomIn: isMac ? "Meta+=" : "Ctrl+=",
+    zoomOut: isMac ? "Meta+-" : "Ctrl+-",
+    zoomReset: isMac ? "Meta+0" : "Ctrl+0",
     quickOpen: "Ctrl+P",
     palette: "Ctrl+Shift+P",
   };
@@ -37,15 +45,21 @@ export function defaultShortcuts(isMac: boolean): Record<ActionId, string> {
 
 type KeyPress = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
 
-/** Modifiers must match exactly; the key ignores case, so Shift and Caps Lock don't matter to it. */
+/**
+ * Modifiers must match exactly; the key ignores case, so Shift and Caps Lock don't matter to it.
+ *
+ * "+" also counts as "=", with or without Shift: it shares that key on some keyboards, and has
+ * one of its own on others and on the numeric keypad.
+ */
 function matches(e: KeyPress, binding: string): boolean {
-  const parts = binding.split("+");
-  const key = parts.pop() ?? "";
+  const key = binding.endsWith("+") ? "+" : binding.slice(binding.lastIndexOf("+") + 1);
+  const parts = binding.slice(0, -key.length).split("+");
+  const isPlus = e.key === "+" && (key === "+" || key === "=");
   return (
-    e.key.toLowerCase() === key.toLowerCase() &&
+    (isPlus || e.key.toLowerCase() === key.toLowerCase()) &&
     e.ctrlKey === parts.includes("Ctrl") &&
     e.metaKey === parts.includes("Meta") &&
-    e.shiftKey === parts.includes("Shift") &&
+    (isPlus || e.shiftKey === parts.includes("Shift")) &&
     e.altKey === parts.includes("Alt")
   );
 }

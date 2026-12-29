@@ -64,20 +64,20 @@ without restoring that text.
 **Sessions** lists every worktree that has a terminal open. The second line of each row shows its
 repository, how many terminals it has if there are two or more, and what its agent is doing:
 
-| Status | Meaning |
-| --- | --- |
-| **Needs your input** (yellow) | The agent is waiting for an answer |
-| **Working** (green) | The agent is working |
-| **Finished** | An agent finished and you have not looked at it yet |
-| **Idle** | Nothing new is happening, or no agent was started here |
-| **Exited** | The program has ended |
-| **Failed** (red) | The agent reported an error |
-| **Disconnected** | The connection is lost; reconnect to see the program |
-| **No status** | Nothing is known yet, or the program does not report it |
+| Status | Symbol | Meaning |
+| --- | --- | --- |
+| **Needs your input** | Exclamation mark, yellow | The agent is waiting for an answer |
+| **Working** | Filled circle, green | The agent is working |
+| **Finished** | Tick | An agent finished and you have not looked at it yet |
+| **Idle** | Ring | Nothing new is happening, or no agent was started here |
+| **Exited** | Short dash | The program has ended |
+| **Failed** | Cross, red | The agent reported an error |
+| **Disconnected** | Short dash | The connection is lost; reconnect to see the program |
+| **No status** | Short dash | Nothing is known yet, or the program does not report it |
 
-If a session has several terminals, the row shows the one that needs you most. The dot on a tab
-shows the same for that tab; point at it for the words. A ring means **Finished**. Opening the
-tab, or returning to the window while the tab is open, clears it, and so does new work there.
+If a session has several terminals, the row shows the one that needs you most. The symbol on a
+tab shows the same for that tab; point at it for the words. Opening the tab, or returning to the
+window while the tab is open, clears **Finished**, and so does new work there.
 
 Sessions stay in the order of their first tabs, whatever their agents do. The heading says how many
 need you, such as **2 need you**: those with an agent that needs your input, failed, or finished or
@@ -109,7 +109,9 @@ of any agent that is killed instead of quitting; one killed while it waits for y
 
 **Repositories** lists each repository with its worktrees, its own folder first and the rest by
 name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
-upstream, ● counts changed files, and # is the pull request, colored by its checks.
+upstream, ● counts changed files, and # is the pull request. Before it, a tick means
+that its checks passed, a cross that some failed, and a filled circle that they still run; without a
+symbol it has none. The **?** button above the list shows every symbol with its meaning.
 **Unavailable** means Git's status could not be read; point at it for the reason. A narrow sidebar
 hides ↑ and ↓ first. Point at a row to see its full name and those counts, or drag the sidebar's
 edge to widen it.
@@ -162,6 +164,30 @@ then use the arrow keys, **Home** and **End**.
 
 Messages in the corner go away by themselves after 6 seconds, but not while you point at one or are in
 one with the keyboard. Each has a button to dismiss it, which shows when you do either.
+
+### Make everything larger or smaller
+
+| Key | What it does |
+| --- | --- |
+| **Ctrl+=** or **Ctrl++** (**Cmd** on macOS) | Zooms in |
+| **Ctrl+-** (**Cmd+-**) | Zooms out |
+| **Ctrl+0** (**Cmd+0**) | Goes back to 100% |
+
+The sizes are 90, 100, 110, 125 and 150%. They apply to the whole app, terminals included, and stay
+when you restart. The keys work everywhere, also in a terminal, so programs there don't get them; in
+Bash, use **Ctrl+X Ctrl+U** to undo where **Ctrl+-** did that. You can also choose
+**Interface size** under **Accessibility** in Settings, or **Zoom in**, **Zoom out** and **Reset zoom** in
+the command palette. To change only the text in terminals, use their font size in Settings.
+
+If a small window gets too narrow for both, Review or Notes covers the terminal, and the sidebar can
+be narrower than you made it. **F6** switches between the terminal and the panel, and the panel's button
+in the tab bar closes it. Your widths come back when there is room.
+
+### Use a screen reader
+
+Turn on **Screen reader mode** under **Accessibility** in Settings to have your screen reader read
+the terminal: new output as it comes, and the lines on the screen when you move through them. It
+applies at once, to the terminals you can see. It can slow down very busy terminals, so it is off at first.
 
 AgentPanel tells screen readers what an agent is doing in the name of its tab, such as **claude, needs
 your input**, and in its row under **Sessions**. Changes are not read out each time; the alerts are.
@@ -355,7 +381,7 @@ the name are the lines added and removed, with zeros left out. In a diff, each b
 is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
 lines were removed.
 
-Long lines wrap. To scroll them sideways instead, untick **Wrap lines** below the top of
+Added lines start with + and deleted ones with −, which are not copied with the code. Long lines wrap. To scroll them sideways instead, untick **Wrap lines** below the top of
 **Review**, or turn off **Wrap long lines in Review** in **Settings**. The keyboard can't scroll
 them sideways, so turn wrapping on to read long lines without a mouse.
 

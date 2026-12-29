@@ -18,6 +18,8 @@ vi.mock("./lib/telemetry", () => ({
   initTelemetry: vi.fn().mockResolvedValue(undefined),
   getTelemetryConsent: vi.fn().mockResolvedValue({ consent: "denied" }),
 }));
+const zoom = vi.hoisted(() => ({ set: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setZoom: zoom.set }) }));
 vi.mock("./Terminal", () => ({ TerminalPane: () => null }));
 vi.mock("./components/TelemetryBanner", () => ({ TelemetryBanner: () => null }));
 
@@ -178,6 +180,77 @@ describe("Ctrl+Shift+A", () => {
     act(() => void s().requestConfirm({ message: "Remove?" }));
     press();
     expect(s().activeTabId).toBe("t1");
+  });
+});
+
+describe("zoom", () => {
+  beforeEach(() => act(() => s().updateSettings({ uiZoom: 100 })));
+  afterEach(() => act(() => s().updateSettings({ uiZoom: 100 })));
+  // fireEvent returns false when the key was consumed
+  const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey: true, ...more });
+
+  it("sets the saved size before anything can open a terminal", () => {
+    cleanup();
+    act(() => s().updateSettings({ uiZoom: 125 }));
+    zoom.set.mockClear();
+    const order: string[] = [];
+    zoom.set.mockImplementationOnce(async () => void order.push("zoom"));
+    const { loadRepositories } = s();
+    useStore.setState({ loadRepositories: async () => void order.push("terminals") });
+    render(<App />);
+    useStore.setState({ loadRepositories });
+    expect(order).toEqual(["zoom", "terminals"]);
+    expect(zoom.set).toHaveBeenCalledExactlyOnceWith(1.25);
+  });
+
+  it("steps once per press, however long the key is held, and keeps the key from the terminal", () => {
+    expect(press("=")).toBe(false);
+    expect(press("=", { repeat: true })).toBe(false);
+    expect(s().settings.uiZoom).toBe(110);
+    expect(zoom.set).toHaveBeenLastCalledWith(1.1);
+    press("+", { shiftKey: true });
+    expect(s().settings.uiZoom).toBe(125);
+    press("-");
+    expect(s().settings.uiZoom).toBe(110);
+    press("0");
+    expect(s().settings.uiZoom).toBe(100);
+  });
+
+  it("works in Settings, in the palette and over a question", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("dialog", { name: "Settings" });
+    press("=");
+    expect(screen.getByRole("combobox", { name: /^Interface size/ })).toHaveValue("110");
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await screen.findByRole("dialog", { name: "Command palette" });
+    press("=");
+    act(() => void s().requestConfirm({ message: "Remove?" }));
+    press("=");
+    expect(s().settings.uiZoom).toBe(150);
+  });
+
+  it("is in the palette", async () => {
+    for (const [command, size] of [["Zoom in", 110], ["Zoom in", 125], ["Zoom out", 110], ["Reset zoom", 100]] as const) {
+      fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+      await userEvent.click(await screen.findByText(command));
+      expect(s().settings.uiZoom).toBe(size);
+    }
+  });
+});
+
+describe("the symbols help", () => {
+  it("opens by keyboard and gives the focus back", async () => {
+    const help = screen.getByRole("button", { name: "What the symbols mean" });
+    act(() => help.focus());
+    await userEvent.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "What the symbols mean" });
+    for (const word of ["Working", "Idle", "Needs your input", "Finished", "Failed", "Checks passed", "Checks failed", "Checks running", "Unavailable"]) {
+      expect(dialog).toHaveTextContent(word);
+    }
+    expect(dialog).not.toHaveTextContent(/green|yellow|red\b|gray/i);
+    await userEvent.keyboard("{Escape}");
+    expect(dialog).not.toBeInTheDocument();
+    expect(help).toHaveFocus();
   });
 });
 

@@ -41,6 +41,12 @@ describe("isolated Ghostty adapter", () => {
     expect(term.onTitleChange).not.toHaveBeenCalled(); expect(renderer.isMouseTracking()).toBe(true);
     renderer.paste("once"); expect(term.paste).toHaveBeenCalledExactlyOnceWith("once"); renderer.dispose();
   });
+  it("leaves out screen reader mode, which it can't do", async () => {
+    const { createGhosttyRenderer } = await import("./ghosttyRenderer");
+    const renderer = await createGhosttyRenderer(parent, { fontSize: 14, screenReaderMode: true }); const { options } = mocks.terms[0];
+    renderer.setAppearance({ fontSize: 18, screenReaderMode: true });
+    expect(options.fontSize).toBe(18); expect(options).not.toHaveProperty("screenReaderMode"); renderer.dispose();
+  });
   it("presents search and captures a bounded primary styled history", async () => {
     const { createGhosttyRenderer } = await import("./ghosttyRenderer"); const renderer = await createGhosttyRenderer(parent);
     expect(renderer.search("hello")).toEqual({ status: "supported", found: true });

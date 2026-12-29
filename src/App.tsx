@@ -24,6 +24,7 @@ import { IS_MAC } from "./lib/platform";
 import { cycleRegion } from "./lib/focusRegions";
 import { tabElementId, tabPanelId } from "./lib/tabLabels";
 import { defaultShortcuts, matchAction } from "./lib/shortcuts";
+import { applyUiZoom } from "./lib/uiZoom";
 import { useFocusAfterClose } from "./lib/useFocusTrap";
 import "./App.css";
 
@@ -37,6 +38,7 @@ const SettingsModal = lazy(() =>
   import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })),
 );
 const MachineBrowser = lazy(() => import("./components/MachineBrowser").then((m) => ({ default: m.MachineBrowser })));
+const SymbolsHelp = lazy(() => import("./components/SymbolsHelp").then((m) => ({ default: m.SymbolsHelp })));
 const PrDashboard = lazy(() =>
   import("./components/PrDashboard").then((m) => ({ default: m.PrDashboard })),
 );
@@ -129,6 +131,7 @@ function App() {
   const setSplitRatio = useStore((s) => s.setSplitRatio);
   const pushToast = useStore((s) => s.pushToast);
   const theme = useStore((s) => s.settings.theme);
+  const uiZoom = useStore((s) => s.settings.uiZoom);
   const sidebarWidth = useStore((s) => s.settings.sidebarWidth);
   const reviewWidth = useStore((s) => s.settings.reviewWidth);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
@@ -140,7 +143,12 @@ function App() {
   const [paletteMode, setPaletteMode] = useState<"files" | "commands" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [machinesOpen, setMachinesOpen] = useState(false);
+  const [symbolsOpen, setSymbolsOpen] = useState(false);
   const [prDashOpen, setPrDashOpen] = useState(false);
+
+  // Before the effect that loads the repositories and with them the terminals, so that
+  // they start at the right size.
+  useEffect(() => applyUiZoom(uiZoom), [uiZoom]);
 
   // Apply the selected theme to the app chrome (CSS variables on :root).
   useEffect(() => {
@@ -307,15 +315,22 @@ function App() {
       const digit = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9";
       if (!action && !digit) return;
       const isRegion = action === "nextRegion" || action === "prevRegion";
-      // Holding the key closes one tab, or moves on once. Repeats are still taken, even
+      const zoom = action === "zoomIn" ? 1 : action === "zoomOut" ? -1 : action === "zoomReset" ? 0 : null;
+      // Holding the key closes one tab, or moves on or zooms once. Repeats are still taken, even
       // with a question open or no tab left, so they never reach the shell or window.
-      if ((action === "closeTerminal" || action === "nextWaiting" || isRegion) && e.repeat) {
+      if ((action === "closeTerminal" || action === "nextWaiting" || isRegion || zoom !== null) && e.repeat) {
         e.preventDefault();
         e.stopPropagation();
         return;
       }
-      if (document.querySelector(".palette-backdrop")) return; // a modal is open
       const st = useStore.getState();
+      if (zoom !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        st.zoom(zoom);
+        return;
+      }
+      if (document.querySelector(".palette-backdrop")) return; // a modal is open
       const { terminals, activeTabId } = st;
       // Tab navigation is scoped to the active worktree (the tabs actually shown).
       const activeWt = terminals.find((t) => t.id === activeTabId)?.worktreeId ?? null;
@@ -385,6 +400,7 @@ function App() {
   return (
     <div className="app">
       {machinesOpen && <Suspense fallback={null}><MachineBrowser onClose={() => setMachinesOpen(false)} /></Suspense>}
+      {symbolsOpen && <Suspense fallback={null}><SymbolsHelp onClose={() => setSymbolsOpen(false)} /></Suspense>}
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsModal onClose={() => setSettingsOpen(false)} />
@@ -416,7 +432,7 @@ function App() {
       )}
       <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
-        <Sidebar onBrowseMachines={() => setMachinesOpen(true)} />
+        <Sidebar onBrowseMachines={() => setMachinesOpen(true)} onShowSymbols={() => setSymbolsOpen(true)} />
         <ResizeHandle
           side="left"
           value={sidebarWidth}

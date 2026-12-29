@@ -7,6 +7,7 @@ import { focusFallback, useFocusTrap } from "../lib/useFocusTrap";
 import { runUpdateCheck } from "../lib/updater";
 import { IS_MAC } from "../lib/platform";
 import { getTelemetryConsent, setTelemetryConsent } from "../lib/telemetry";
+import { ZOOM_STEPS } from "../lib/uiZoom";
 import { SCHEMES } from "../themes/schemes";
 import type { ShellInfo } from "../types";
 import { HerdrExecutableField } from "./HerdrExecutableField";
@@ -51,6 +52,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, { fallback: focusFallback });
   const titleId = useId();
+  const accessibilityId = useId();
+  const mod = IS_MAC ? "Cmd" : "Ctrl";
 
   // Detect installed shells + fonts once when Settings opens.
   useEffect(() => {
@@ -458,6 +461,35 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <small>Takes effect after restart.</small>
         </div>
 
+        <section className="settings-group" aria-labelledby={accessibilityId}>
+          <h3 id={accessibilityId}>Accessibility</h3>
+          <label className="settings-field">
+            <span>Interface size</span>
+            <select
+              className="settings-input"
+              value={settings.uiZoom}
+              onChange={(e) => updateSettings({ uiZoom: Number(e.currentTarget.value) })}
+            >
+              {ZOOM_STEPS.map((percent) => <option key={percent} value={percent}>{percent}%</option>)}
+            </select>
+            <small>
+              Applies instantly to the whole app, with its terminals. <kbd>{mod}+=</kbd> larger,{" "}
+              <kbd>{mod}+-</kbd> smaller, <kbd>{mod}+0</kbd> back to 100%.
+            </small>
+          </label>
+          <div className="settings-field">
+            <label className="settings-check">
+              <input
+                type="checkbox"
+                checked={settings.screenReaderMode}
+                onChange={(e) => updateSettings({ screenReaderMode: e.currentTarget.checked })}
+              />
+              <span>Screen reader mode</span>
+            </label>
+            <small>Lets screen readers read the terminal. Can slow down very busy terminals.</small>
+          </div>
+        </section>
+
         <div className="settings-field">
           <span>Keyboard shortcuts</span>
           <ul className="shortcut-list">
@@ -469,6 +501,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             <li><kbd>{IS_MAC ? "Cmd+Shift+A" : "Ctrl+Shift+A"}</kbd> Next agent that needs you</li>
             <li><kbd>F6</kbd> Next area · <kbd>Shift+F6</kbd> Previous area</li>
             <li><kbd>Ctrl+F</kbd> Find in terminal</li>
+            <li><kbd>{mod}+=</kbd> Zoom in · <kbd>{mod}+-</kbd> Zoom out · <kbd>{mod}+0</kbd> Reset zoom</li>
           </ul>
         </div>
 

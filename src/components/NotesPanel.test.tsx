@@ -45,6 +45,21 @@ describe("NotesPanel", () => {
     expect(useStore.getState().notes.wtA).toBe("new note");
   });
 
+  it("takes the focus where it opens over the terminal, and leaves it alone beside the terminal", () => {
+    const terminal = document.body.appendChild(document.createElement("button"));
+    terminal.focus();
+    seed(true);
+    render(<NotesPanel />);
+    expect(terminal).toHaveFocus();
+    cleanup();
+    const narrow = document.head.appendChild(document.createElement("style"));
+    narrow.textContent = ".notes-panel { position: absolute }";
+    render(<NotesPanel />);
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    narrow.remove();
+    terminal.remove();
+  });
+
   it("is titled Notes, with the branch beside it and in a tooltip", () => {
     seed(true);
     render(<NotesPanel />);

@@ -308,6 +308,8 @@ export function DiffView({
                     ? <span className="diff-lineno" role="img" aria-label="Deleted" />
                     : <span className="diff-lineno" />}
                   {hasDraft && <span className="diff-draft-mark">Draft</span>}
+                  {/* CSS shows the sign, so that copied code leaves it out. */}
+                  <span className="diff-sign" data-sign={added ? "+" : line.kind === "del" ? "−" : undefined} aria-hidden="true" />
                   {/* Chromium makes a line that scrolls a tab stop of its own. */}
                   <code id={no === null ? undefined : `${textId}-${no}`} className="diff-text" tabIndex={wrap ? undefined : -1}>{line.text}</code>
                 </div>

@@ -756,6 +756,18 @@ describe("commenting without a mouse", () => {
     expect(within(screen.getByText("const gone = 2;").parentElement!).getByRole("img", { name: "Deleted" })).toBeInTheDocument();
   });
 
+  it("marks added and deleted lines with a sign that is neither copied nor read out", async () => {
+    await show();
+    const row = (code: string) => screen.getByText(code).parentElement!;
+    const sign = (code: string) => row(code).querySelector(".diff-sign");
+    expect(["const added = 1;", "const gone = 2;", "const kept = 3;"].map((code) => sign(code)?.getAttribute("data-sign"))).toEqual(["+", "−", null]);
+    for (const code of ["const added = 1;", "const gone = 2;"]) {
+      expect(sign(code)).toHaveAttribute("aria-hidden", "true");
+      expect(row(code).textContent).not.toMatch(/[+−]/);
+      expect(within(row(code)).getAllByRole("img")).toHaveLength(1); // "Added" or "Deleted", once
+    }
+  });
+
   it.each([
     ["Cancel", async () => userEvent.click(button("Cancel")), []],
     ["Escape", async () => userEvent.keyboard("{Escape}"), ["Half"]],
