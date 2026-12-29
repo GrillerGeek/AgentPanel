@@ -71,11 +71,11 @@ const PUNCTUATION: Record<string, string> = {
 /**
  * What was typed. Where that is a letter that isn't Latin, as on a Russian keyboard, or what
  * Option made of a key on macOS, it is what the key types on a US keyboard, as in other apps.
- * Latin letters are never looked up: Dvorak and others have them in other places.
+ * Latin letters are otherwise never looked up: Dvorak and others have them in other places.
  */
-export function pressedKey({ key, code = "", altKey }: Pick<KeyPress, "key" | "code" | "altKey">): string {
+export function pressedKey({ key, code = "", altKey }: Pick<KeyPress, "key" | "code" | "altKey">, isMac = IS_MAC): string {
   const notLatin = /^\p{L}$/u.test(key) && !/^\p{Script=Latin}$/u.test(key);
-  const byOption = altKey && (key === "Dead" || /^[^\x20-\x7e]$/u.test(key));
+  const byOption = isMac && altKey && (key === "Dead" || /^[^\x20-\x7e]$/u.test(key));
   const typed = key === " " ? "Space" : key;
   return notLatin || byOption ? /^(?:Key|Digit)(.)$/.exec(code)?.[1] ?? PUNCTUATION[code] ?? typed : typed;
 }
@@ -87,13 +87,13 @@ const isPlus = (e: KeyPress) => e.key === "+" || (e.key === "=" && e.shiftKey &&
 
 /** Modifiers must match exactly; the key ignores case, so Shift and Caps Lock don't matter to it.
  *  "+" also counts as "=", with or without Shift. */
-function matches(e: KeyPress, binding: string): boolean {
+function matches(e: KeyPress, binding: string, isMac = IS_MAC): boolean {
   if (!binding) return false;
   const key = binding.endsWith("+") ? "+" : binding.slice(binding.lastIndexOf("+") + 1);
   const parts = binding.slice(0, -key.length).split("+");
   const plus = isPlus(e) && (key === "+" || key === "=");
   return (
-    (plus || pressedKey(e).toLowerCase() === key.toLowerCase()) &&
+    (plus || pressedKey(e, isMac).toLowerCase() === key.toLowerCase()) &&
     e.ctrlKey === parts.includes("Ctrl") &&
     e.metaKey === parts.includes("Meta") &&
     (plus || e.shiftKey === parts.includes("Shift")) &&
@@ -102,8 +102,8 @@ function matches(e: KeyPress, binding: string): boolean {
 }
 
 /** The action a key press is bound to, or null if it should go to the terminal. */
-export function matchAction(e: KeyPress, bindings: Shortcuts): ActionId | null {
-  const find = (press: KeyPress) => (Object.keys(bindings) as ActionId[]).find((id) => matches(press, bindings[id]));
+export function matchAction(e: KeyPress, bindings: Shortcuts, isMac = IS_MAC): ActionId | null {
+  const find = (press: KeyPress) => (Object.keys(bindings) as ActionId[]).find((id) => matches(press, bindings[id], isMac));
   // Where 0 needs Shift, as in French, its key works with and without. Only if what it types is
   // bound to nothing, neither here nor to select a tab.
   const isZero = e.code === "Digit0" && (e.shiftKey ? e.key === "0" : !/^[1-9]$/.test(e.key));
@@ -118,13 +118,13 @@ export function matchTab(e: KeyPress, isMac: boolean): number | null {
 
 export const isBenchmarkKey = (e: KeyPress) => matches(e, BENCHMARK);
 
-const NAMED_KEY = /^(?:F(?:[1-9]|1\d|2[0-4])|Arrow(?:Up|Down|Left|Right)|Enter|Escape|Tab|Space|Backspace|Delete|Insert|Home|End|PageUp|PageDown)$/;
+const NAMED_KEY = /^(?:F(?:[1-9]|1\d|2[0-4])|Arrow(?:Up|Down|Left|Right)|Enter|Escape|Tab|Space|Backspace|Delete|Insert|Home|End|PageUp|PageDown|ContextMenu)$/;
 const isKey = (key: string) => /^[^\s\p{C}]$/u.test(key) || NAMED_KEY.test(key);
 
 /** The binding for a key press, or null if it can't be one, such as a modifier alone. */
-export function bindingOf(e: KeyPress): string | null {
+export function bindingOf(e: KeyPress, isMac = IS_MAC): string | null {
   const plus = isPlus(e);
-  const typed = plus ? "=" : pressedKey(e);
+  const typed = plus ? "=" : pressedKey(e, isMac);
   if (!isKey(typed)) return null;
   const upper = typed.toUpperCase();
   return [
@@ -158,10 +158,11 @@ function refusal(binding: string, isMac: boolean, isWindows: boolean): string | 
   const parsed = parse(binding);
   const mods = parsed?.mods ?? [];
   const [ctrl, meta, alt] = ["Ctrl", "Meta", "Alt"].map((mod) => mods.includes(mod));
+  const isOneOf = (...bindings: string[]) => bindings.some((b) => sameKeys(b, binding));
+  if (parsed?.key === "ContextMenu" || isOneOf("F2", "Shift+F10")) return inUse("Tab menu"); // see TabBar
   if (!parsed || (!ctrl && !meta && !alt && !/^F\d/.test(parsed.key))) {
     return "Include Ctrl, Alt or Cmd, or use a function key.";
   }
-  const isOneOf = (...bindings: string[]) => bindings.some((b) => sameKeys(b, binding));
   if (
     isOneOf("Ctrl+C", "Ctrl+D", "Ctrl+Z", "Ctrl+V", "Ctrl+Shift+C", "Ctrl+Shift+V", "Ctrl+[") ||
     (isMac && isOneOf("Meta+C", "Meta+V", "Meta+X", "Meta+A"))
@@ -170,6 +171,7 @@ function refusal(binding: string, isMac: boolean, isWindows: boolean): string | 
     return "Your system uses this shortcut.";
   }
   if (/^[1-9]$/.test(parsed.key) && mods.join() === (isMac ? "Meta" : "Ctrl")) return inUse("Select tab");
+  if (isOneOf("Ctrl+Enter") || (isMac && isOneOf("Meta+Enter"))) return inUse("Save comment"); // see CommentEditor
   if (isOneOf(BENCHMARK)) return inUse("Run benchmark");
   const types = parsed.key === "Space" || [...parsed.key].length === 1;
   if (isMac && alt && !ctrl && !meta && types) return "Option types characters. Include Ctrl or Cmd too.";
@@ -212,10 +214,12 @@ export function resolveShortcuts(
 const MAC_SYMBOLS = [["Ctrl", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"], ["Meta", "⌘"]];
 const MAC_WORDS = [["Meta", "Command"], ["Ctrl", "Control"], ["Alt", "Option"], ["Shift", "Shift"]];
 const OTHER_NAMES = [["Ctrl", "Ctrl"], ["Alt", "Alt"], ["Shift", "Shift"], ["Meta", "Win"]];
-const KEY_SYMBOLS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", "=": "+", Escape: "Esc" };
+const KEY_SYMBOLS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", "=": "+", Escape: "Esc", ContextMenu: "Menu" };
 const KEY_WORDS: Record<string, string> = {
   ArrowUp: "Up arrow", ArrowDown: "Down arrow", ArrowLeft: "Left arrow", ArrowRight: "Right arrow",
-  "=": "Plus", "+": "Plus", "-": "Minus", "1–9": "1 to 9",
+  "=": "Plus", "+": "Plus", "-": "Minus", "1–9": "1 to 9", ContextMenu: "Menu key",
+  ",": "Comma", ".": "Period", ";": "Semicolon", "'": "Apostrophe", "[": "Left bracket", "]": "Right bracket",
+  "\\": "Backslash", "/": "Slash", "`": "Backtick",
 };
 
 function print(binding: string, modifiers: string[][], keys: Record<string, string>, separator: string): string {

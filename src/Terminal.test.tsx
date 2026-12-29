@@ -129,6 +129,9 @@ describe("TerminalPane renderer boundary", () => {
     const openFind = () => act(() => { mocks.term.setKeyHandler.mock.calls[0][0](new KeyboardEvent("keydown", { key: "f", ctrlKey: true })); });
     openFind();
     const input = view.getByPlaceholderText("Find in terminal"); expect(input).toHaveFocus();
+    for (const [name, keys] of [["Previous match", "Shift+Enter"], ["Next match", "Enter"], ["Close find", "Escape"]]) {
+      expect(view.getByRole("button", { name })).toHaveAttribute("aria-keyshortcuts", keys);
+    }
     await userEvent.type(input, "err"); expect(mocks.term.search).toHaveBeenLastCalledWith("err", false);
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}"); expect(mocks.term.search).toHaveBeenLastCalledWith("err", true);
     await userEvent.keyboard("{Enter}"); expect(mocks.term.search).toHaveBeenLastCalledWith("err", false);

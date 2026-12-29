@@ -100,6 +100,14 @@ describe("collapsing while a filter is on", () => {
     expect(toggle("Expand all repositories")).toBeInTheDocument();
   });
 
+  it("offers nothing to expand when no repository is shown", async () => {
+    render(<Sidebar />);
+    await userEvent.type(search(), "zzz");
+    expect(toggle("Expand all repositories")).toBeDisabled();
+    await userEvent.clear(search());
+    expect(toggle("Expand all repositories")).toBeEnabled();
+  });
+
   it("keeps one closed while any filter is on, also when it was not shown for a while", async () => {
     render(<Sidebar />);
     await userEvent.type(search(), "other");

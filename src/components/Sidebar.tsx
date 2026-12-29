@@ -483,6 +483,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
               className="icon-btn"
               aria-label={`${anyExpanded ? "Collapse" : "Expand"} all repositories`}
               title={anyExpanded ? "Collapse all" : "Expand all"}
+              disabled={shownIds.length === 0}
               onClick={() => (filtering ? setOpen(shownIds, !anyExpanded) : setAllExpanded(!anyExpanded))}
             >
               <Icon name={anyExpanded ? "collapse" : "expand"} />

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { IS_MAC } from "../lib/platform";
-import { formatShortcut } from "../lib/shortcuts";
+import { ariaShortcut, formatShortcut } from "../lib/shortcuts";
 import { Button } from "./Button";
 
 /**
@@ -52,6 +52,8 @@ export function CommentEditor({
     onClose();
   };
 
+  const saveKeys = IS_MAC ? "Meta+Enter" : "Ctrl+Enter";
+
   return (
     <div
       className="diff-comment-editor"
@@ -85,7 +87,7 @@ export function CommentEditor({
       >
         Cancel
       </Button>
-      <Button variant="primary" title={formatShortcut(IS_MAC ? "Meta+Enter" : "Ctrl+Enter", IS_MAC)} onClick={save}>{saveLabel}</Button>
+      <Button variant="primary" aria-keyshortcuts={ariaShortcut(saveKeys)} title={formatShortcut(saveKeys, IS_MAC)} onClick={save}>{saveLabel}</Button>
     </div>
   );
 }

@@ -838,6 +838,11 @@ kbd {
   border-block: 1px solid var(--border);
   padding-top: 12px;
 }
+/* The line of the one before is enough. */
+.settings-group + .settings-group {
+  border-top: none;
+  padding-top: 0;
+}
 .settings-group h3,
 .symbols h3 {
   margin: 0 0 8px;
@@ -1053,9 +1058,14 @@ kbd {
   border-radius: var(--r-sm);
   color: var(--fg-dim);
 }
-.header-actions .icon-btn:hover {
+.header-actions .icon-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--fg);
+}
+.header-actions .icon-btn:disabled {
+  opacity: 0.5;
+  color: var(--fg-dim);
+  cursor: default;
 }
 .first-run .btn {
   padding-left: 7px;

@@ -195,9 +195,15 @@ key goes to the terminal. **Reset** brings the default back, unless another acti
 **Reset all** does so for every action.
 
 A shortcut needs Ctrl, Alt or Cmd, or a function key. You can't use those that terminals need, such as
-**Ctrl+C**, or that your system uses. Nor can you use Option with a letter on macOS, or Ctrl+Alt with one
-on Windows, because these type characters. On a keyboard whose letters aren't Latin, such as a Russian or
-Greek one, press the key that has the letter on a US keyboard.
+**Ctrl+C**, that your system uses, or that always do the same in AgentPanel: **Ctrl+Enter** and **⌘Enter** save
+a comment, and **F2**, **Shift+F10** and the menu key open the menu of a tab. Nor can you use Option with a
+letter on macOS, or Ctrl+Alt with one on Windows, because these type characters.
+
+On a keyboard whose letters aren't Latin, such as a Russian or Greek one, press the key that has the letter on
+a US keyboard. This doesn't work for keys that type punctuation instead of a letter, such as those of W and Q
+on a Hebrew keyboard: switch to a Latin layout for these, or choose another shortcut. On macOS, a shortcut with
+Option and Cmd or Ctrl also goes by the place of the key on a US keyboard, whatever your layout, if Option
+changes what the key types.
 
 ### Make everything larger or smaller
 

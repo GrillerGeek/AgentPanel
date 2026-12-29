@@ -94,6 +94,15 @@ describe("changing one", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("names the use of a key that is fixed, such as the menu key", async () => {
+    show();
+    await userEvent.click(change("Command palette"));
+    press("ContextMenu");
+    expect(field("Command palette")).toHaveValue("Menu");
+    expect(screen.getByRole("alert")).toHaveTextContent("Already used by Tab menu.");
+    expect(saved()).toEqual({});
+  });
+
   it("saves nothing when the default is pressed again", async () => {
     show({ palette: "Ctrl+K" });
     await userEvent.click(change("Command palette"));

@@ -171,9 +171,19 @@ describe("bindingOf", () => {
   });
 
   it("has the letter that Option changes on macOS", () => {
-    expect(bindingOf(key("†", { metaKey: true, altKey: true, code: "KeyT" }))).toBe("Meta+Alt+T");
-    expect(bindingOf(key("Dead", { altKey: true, code: "KeyE" }))).toBe("Alt+E");
-    expect(bindingOf(key("å", { altKey: true, code: "KeyA" }))).toBe("Alt+A");
+    expect(bindingOf(key("†", { metaKey: true, altKey: true, code: "KeyT" }), true)).toBe("Meta+Alt+T");
+    expect(bindingOf(key("Dead", { altKey: true, code: "KeyE" }), true)).toBe("Alt+E");
+    expect(bindingOf(key("å", { altKey: true, code: "KeyA" }), true)).toBe("Alt+A");
+  });
+
+  it("keeps what Alt was pressed with elsewhere, as on a German keyboard, unless it isn't Latin", () => {
+    const press = key("ö", { altKey: true, code: "Semicolon" });
+    expect(bindingOf(press, false)).toBe("Alt+Ö");
+    const b = (palette: string) => ({ ...defaultShortcuts(false), palette });
+    expect(matchAction(press, b("Alt+Ö"), false)).toBe("palette");
+    expect(matchAction(press, b("Alt+;"), false)).toBeNull();
+    expect(bindingOf(key("Dead", { altKey: true, code: "Equal" }), false)).toBeNull();
+    expect(bindingOf(key("л", { altKey: true, code: "KeyK" }), false)).toBe("Alt+K");
   });
 
   it("matches the press it was made from", () => {
@@ -183,7 +193,9 @@ describe("bindingOf", () => {
       key("л", { ctrlKey: true, code: "KeyK" }), key("F5", { shiftKey: true }), key("-", { altKey: true }),
     ];
     const none = resolveShortcuts(false, Object.fromEntries(ACTIONS.map((id) => [id, ""])));
-    for (const press of presses) expect(matchAction(press, { ...none, palette: bindingOf(press)! })).toBe("palette");
+    for (const isMac of [true, false]) {
+      for (const press of presses) expect(matchAction(press, { ...none, palette: bindingOf(press, isMac)! }, isMac)).toBe("palette");
+    }
   });
 });
 
@@ -211,11 +223,15 @@ describe("checkBinding", () => {
     ["Windows", false, MODIFIER, plain],
     ["macOS", true, "Already used by Select tab.", ["Meta+1", "Meta+9"]],
     ["Windows", false, "Already used by Select tab.", ["Ctrl+1", "Ctrl+9"]],
+    ["macOS", true, "Already used by Save comment.", ["Ctrl+Enter", "Meta+Enter"]],
+    ["Windows", false, "Already used by Save comment.", ["Ctrl+Enter"]],
+    ["macOS", true, "Already used by Tab menu.", ["F2", "Shift+F10", "ContextMenu", "Ctrl+ContextMenu"]],
+    ["Windows", false, "Already used by Tab menu.", ["F2", "Shift+F10", "ContextMenu", "Ctrl+ContextMenu"]],
     ["macOS", true, "Already used by Run benchmark.", ["Ctrl+Shift+B"]],
     ["Windows", false, "Already used by Run benchmark.", ["Ctrl+Shift+B"]],
     ["macOS", true, "Option types characters. Include Ctrl or Cmd too.", ["Alt+K", "Alt+Shift+K", "Alt+7"]],
     ["Windows", false, "Ctrl+Alt types characters on some keyboards. Leave one out.", ["Ctrl+Alt+K", "Ctrl+Alt+Shift+K", "Ctrl+Alt+7"]],
-    ["macOS", true, null, ["Ctrl+T", "Ctrl+1", "Ctrl+Alt+K", "Meta+Alt+K", "Alt+F5", "Alt+ArrowUp", "F5", "Shift+F5", "Alt+F4", "Meta+Shift+C", ""]],
+    ["macOS", true, null, ["Ctrl+T", "Ctrl+1", "Ctrl+Alt+K", "Meta+Alt+K", "Alt+F5", "Alt+ArrowUp", "F5", "Shift+F5", "Alt+F4", "Meta+Shift+C", "Ctrl+F2", "F10", "Alt+Enter", ""]],
     ["Windows", false, null, ["Alt+K", "Ctrl+Alt+F5", "Ctrl+K", "F5", "Ctrl+Shift+1", "Ctrl+Shift+ArrowLeft", ""]],
   ])("on %s (%#)", (_, isMac, reason, bindings) => {
     for (const binding of bindings) expect([binding, check(binding, isMac)]).toEqual([binding, reason]);
@@ -250,6 +266,7 @@ describe("resolveShortcuts", () => {
     ["values that are no text", { palette: 7, find: null, quickOpen: { key: "K" } }],
     ["malformed bindings", { palette: "Ctrl+", find: "K+Ctrl", quickOpen: "Hyper+K", newTerminal: "ctrl+k", zoomIn: "Ctrl+Foo" }],
     ["forbidden bindings", { palette: "Ctrl+C", find: "K", quickOpen: "Meta+K", newTerminal: "Alt+F4", zoomIn: "Ctrl+1", zoomOut: "Ctrl+Shift+B" }],
+    ["keys with a fixed use", { palette: "F2", find: "Shift+F10", quickOpen: "Ctrl+Enter", newTerminal: "ContextMenu" }],
   ])("ignores %s in the saved settings", (_, saved) => {
     expect(resolve(saved)).toEqual(defaultShortcuts(false));
   });
@@ -294,6 +311,14 @@ describe("showing shortcuts", () => {
     expect(spokenShortcut("Ctrl+Shift+P", false)).toBe("Ctrl+Shift+P");
     expect(spokenShortcut("Ctrl+=", false)).toBe("Ctrl+Plus");
     expect(spokenShortcut("Ctrl+Shift+ArrowUp", false)).toBe("Ctrl+Shift+Up arrow");
+  });
+
+  it.each([
+    [",", "Comma"], [".", "Period"], [";", "Semicolon"], ["'", "Apostrophe"], ["[", "Left bracket"], ["]", "Right bracket"],
+    ["\\", "Backslash"], ["/", "Slash"], ["`", "Backtick"], ["ContextMenu", "Menu key"],
+  ])("has a word for %s", (k, word) => {
+    expect(spokenShortcut(`Alt+${k}`, false)).toBe(`Alt+${word}`);
+    expect(spokenShortcut(`Meta+${k}`, true)).toBe(`Command ${word}`);
   });
 
   it("adds a shortcut to a tooltip only if there is one", () => {

@@ -471,6 +471,13 @@ describe("editing a saved comment", () => {
 });
 
 describe("saving with the keyboard", () => {
+  it.each([[false, "Control+Enter"], [true, "Meta+Enter"]])("is named on the button (macOS: %s)", async (mac, keys) => {
+    platform.mac = mac;
+    renderDiffView();
+    await userEvent.click(await screen.findByTestId("diff-line-10"));
+    expect(screen.getByRole("button", { name: "Add comment" })).toHaveAttribute("aria-keyshortcuts", keys);
+  });
+
   const open = async () => {
     renderDiffView();
     await userEvent.click(await screen.findByTestId("diff-line-10"));
