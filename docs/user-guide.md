@@ -34,6 +34,12 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    **Open in editor** for a local checkout. Review, Notes and Settings stay at the right end of
    the tab bar; in a narrow window Review and Notes show only their icons. GitHub PR/CI
    information requires the `gh` CLI.
+   Drag the left edge of Review or Notes to change the width, which both share. You can also
+   move to the edge with the keyboard: the arrow keys move it, and Home and End make the panel
+   as narrow or as wide as it goes. In a narrow window the panel gives up width so that the
+   terminal keeps its room, but it stays wide enough to read, so a very narrow window narrows
+   the terminal too. There, the edge moves only as far as it can show, and the width you chose
+   comes back when the window is wider. The sidebar's edge is moved the same way.
 
 The default **Local PTY** runtime starts a shell owned by AgentPanel. Closing the app stops
 those shells. Session restore can reopen tabs and restore saved terminal text, but that text
@@ -97,9 +103,9 @@ then works on, it counts as finished once more at the end. An answer shorter tha
 missed. AgentPanel knows an agent is there when you start it with its button or type one of the
 agent commands from Settings, but not when you use shell history, Tab completion or an alias. If you
 quit such an agent but keep its shell open, the terminal still counts as an agent's until the shell
-ends. The same is true of any agent that is killed instead of quitting; one killed while it waits
-for you keeps showing **Needs your input**. Other programs, such as a build, show **Idle** even
-while they print.
+ends, or until you try to send a review there and AgentPanel finds the agent gone. The same is true
+of any agent that is killed instead of quitting; one killed while it waits for you keeps showing
+**Needs your input**. Other programs, such as a build, show **Idle** even while they print.
 
 **Repositories** lists each repository with its worktrees, its own folder first and the rest by
 name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
@@ -287,7 +293,8 @@ The remote server chooses the shell and its environment. Your computer's Shell s
 PATH import, and terminal environment overrides are not forwarded. Install/configure your
 agent CLI and authenticate it on the remote machine before quick-launching it there.
 
-Remote Quick Open, local editor launch, and remote GitHub PR lookup are currently unavailable.
+Remote Quick Open, local editor launch, commit and push from **Review**, and remote GitHub PR lookup
+are currently unavailable.
 Use the remote terminal for file operations; use Git review for the supported diff workflow.
 
 ## Comment on changes
@@ -298,31 +305,139 @@ the name are the lines added and removed, with zeros left out. In a diff, each b
 is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
 lines were removed.
 
+Long lines wrap. To scroll them sideways instead, untick **Wrap lines** below the top of
+**Review**, or turn off **Wrap long lines in Review** in **Settings**.
+
+The line at the top says what a local worktree is compared with, such as **Compared with
+origin/main, 3 commits**: the list has everything that changed since the worktree left that branch.
+The branch is your remote's default branch, or else the first that exists of origin/main,
+origin/master, main and master. If there is none, it says **Uncommitted changes only**. Files are
+listed under **Uncommitted** and **Committed**; a file with both kinds of changes is under
+**Uncommitted**. The review refreshes when files change and after each commit.
+
+Tick **Viewed** beside a file when you have read it; opening a file doesn't do that for you. The
+top of **Review** counts them, such as **2 of 6 viewed**. If the file's changes are different later,
+the tick goes away and the file says **Changed**. Committing a file as it is keeps the tick, and so
+does restarting AgentPanel. A file whose diff can't be read shows no tick until it can.
+
+A new text file over 1 MB in a local worktree is listed, but not shown. You can still comment on it
+and tick **Viewed**. A file that was removed from git but is still in the folder is listed as
+deleted, since a commit would delete it. Once its text there is different, it is listed as modified.
+
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
-write a comment. **Send to agent** puts every saved comment for the worktree into the agent's
-terminal; press Enter there to send them.
+write a comment. The button at the top puts the worktree's comments that are not yet sent or
+resolved into an agent's terminal and takes you there; press Enter to send them. They only go to
+an agent of this worktree, never to a plain shell:
+
+- With one agent, the button names it, such as **Send 2 to claude**, whichever tab is showing.
+- With several, **Send 2 to agent** opens a menu of their tabs and what each agent is doing.
+- With none, **Start claude to send** starts the first agent command from Settings in this worktree.
+  The button shows **Starting claude…** until the agent is ready, or for about 10 seconds if
+  AgentPanel can't tell. When it changes to **Send 2 to claude**, click it to send.
+
+If the agent is waiting for an answer, AgentPanel asks before it pastes, because the comments could
+end up in the agent's question. If neither the system nor the agent says that it still runs, as can
+happen on Windows and in Herdr terminals, AgentPanel asks you. If the agent has quit or, in a
+Local PTY terminal on macOS or Linux, does not accept pasted text as one piece yet, nothing is
+pasted and your comments stay.
+
+Comments stay in **Review** after you send them, marked **Sent**. That means they were put into the
+terminal; AgentPanel can't tell whether you pressed Enter. On a sent comment:
+
+- **Resolve** folds it away. Open **Resolved comment** to read it, and **Reopen** to bring it back.
+- **Send again** sends only that comment. With several agents, you choose one, as above.
+
+In **Review**:
 
 - Save with **Add comment** or Ctrl+Enter (Cmd+Enter also works on macOS).
 - Text you have not saved is kept as a draft for that line or file. It is still there after you
   click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
-  open that place again to continue. **Cancel** deletes the draft. Drafts are not sent.
+  open that place again, or click **Edit** if the draft is listed by itself, to continue.
+  **Cancel** deletes the draft. Drafts are not sent; the line below the top of **Review** says how
+  many there are, such as **1 draft not included**.
 - **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
   until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
-  comment.
-- The cross beside **Edit** deletes one comment. **Clear** deletes every saved comment for the
-  worktree, with any unfinished edits to them, and always asks first. It keeps drafts of new
-  comments.
+  comment. If you change the text of a sent comment, it counts as not sent.
+- The cross deletes one comment. **Clear** deletes every saved comment for the worktree, also
+  sent and resolved ones, with any unfinished edits to them, and always asks first. It keeps
+  drafts of new comments.
+
+Comments and drafts stay with their code. When lines are added or removed above it, they move
+along, and the agent gets the line number at the time you send. If the code itself has changed, or
+AgentPanel can't tell which of several equal lines it was, the comment is shown above the file's
+diff with its original code, under **The code has changed since these comments**. **Other drafts**
+there are those for which AgentPanel doesn't know that, such as a draft from an older version on a
+line that the diff doesn't show. Comments on files that have no changes any more are at the end of
+the list, under **No longer in this diff**. You can still edit and delete all of these. Comments
+that are not yet sent or resolved are sent too, with a note that the code has changed since. If
+AgentPanel can't read a file's diff when you send, its comments go with their saved line and code.
+
+If the changes can't be read, **Review** shows what git reported. **No changes in this worktree.**
+means that there are none, or that the folder is not a git repository. Before a local repository's
+first commit, only files that are not yet in git are listed.
 
 A diff stays on screen while it refreshes. If a refresh fails, the last one stays, with a
 message, and an open comment is not interrupted.
 
 Removing a worktree or its repository deletes its comments and drafts. The question says how many.
+It also forgets which files were viewed.
+
+## Commit and push
+
+For a local git worktree, **Commit** at the end of **Review** lists every file with uncommitted
+changes. That can include a file that the review doesn't show, because your change brings it back to
+how it was in the branch you compare with. To commit:
+
+1. Untick the files to leave out. Only ticked files are committed, each as it is on disk; what is
+   staged of other files stays staged. If you haven't ticked **Viewed** for some of them, or they
+   changed since, **Review** says how many, but you can still commit.
+2. Type a message and click **Commit**. If git or a hook stops the commit, its text is shown and
+   your message stays. The message and ticks are also kept when you close **Review** or go to
+   another worktree, until AgentPanel quits.
+
+Some files need care:
+
+- One that was removed from git but is still in the folder is not ticked at first. If it is unchanged
+  or ignored by git, it can't be committed here; commit it in a terminal.
+- A git repository inside the worktree can't be committed here, also if git already has a link to it.
+  A line below the files names it. A submodule that is listed in `.gitmodules` can be committed.
+- On a disk that ignores capitals, as is usual on macOS and Windows, a file that was renamed with
+  only other capitals is listed under both names. Tick both or neither; with one, nothing is
+  committed.
+- During a merge, git refuses to commit only some files, so finish the merge in a terminal.
+
+**Push** appears when the branch has commits that its remote doesn't have, as far as is known on
+this computer. It always asks first, and names the branch, the remote and the last commit, such as
+**Push feat/search to origin?** and **This pushes 2 commits, up to 1a2b3c4.** If that is the default
+branch, the question says that the push goes straight to it. If the push links the branch to the one
+on the remote, it says that too: **From then on, this branch follows origin/feat/search.** If the
+branch gets another commit before you answer, nothing is pushed, and you can push again. The branch
+is pushed under its own name, even if it was started from another one such as origin/main, and no
+other branches or tags are pushed. The remote is the one git is set to push the branch to, or else
+origin. Afterwards there is a button for
+the branch's open pull request, if the `gh` CLI finds one, or a reminder to open one.
+
+AgentPanel never forces a push. If the remote has newer commits, ask the agent to bring them in, then
+push again. If there is no remote, or no branch is checked out, **Review** says so instead. What the
+last commit or push did, or why it failed, stays in view until the listed files, their content, the
+branch or its commits change. What a hook wrote before it stopped the commit doesn't count.
+
+Hooks get what AgentPanel itself was started with, plus the environment variables from **Settings**
+and, on macOS, the PATH of your login shell if that is turned on. That is what a new local terminal
+starts with. They don't get what your shell's own start-up files for terminals add, such as
+`.zshrc` or `.bashrc`, so a tool that only those set up may not be found. During a push, messages
+are in English. Nothing can ask for a password here: if git needs one, push from a terminal once, or
+set up a credential helper or SSH agent.
+
+There is no time limit. A hook or push that never ends keeps **Commit** and **Push** of that worktree
+unavailable until you restart AgentPanel. AgentPanel doesn't merge branches.
 
 ## Review remote Git changes
 
 1. Select a terminal belonging to an added remote project and open **Review**.
 2. Select a changed file to inspect its patch. Review includes committed branch changes
-   relative to the review base, plus working changes and untracked files.
+   relative to the review base, plus working changes and untracked files, all in one list. It
+   does not say what the base is.
 3. Click **Refresh remote diff** after changes. Use **Refresh remote project** in the sidebar
    to rediscover worktrees and refresh status. Status also polls while AgentPanel is visible;
    remote files do not use your computer's local filesystem watcher.

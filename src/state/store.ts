@@ -11,6 +11,7 @@ import type {
   RemoteTarget,
   Pane,
   PrInfo,
+  Publish,
   Repository,
   Settings,
   TerminalTab,
@@ -19,13 +20,18 @@ import type {
   WorktreeStatus,
 } from "../types";
 import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
-import { agentCommand, isAgentPane, isUntouched, markAgentPane, paneBusy } from "./agentRuntime";
+import {
+  agentCommand, agentName, isAgentPane, isStarting, isUntouched, markAgentPane, noteShellInFront, noteStarted, paneBusy,
+  runningAgentState, stateIsReported,
+} from "./agentRuntime";
 import { DEFAULT_THEME } from "../themes/apply";
 import { saveAllScrollback } from "../lib/scrollbackRegistry";
-import { pasteToPane, runInPane } from "../lib/paneWriters";
+import { bracketedPaste, focusPane, pasteToPane, runInPane } from "../lib/paneWriters";
 import { composeReviewPrompt } from "../lib/reviewPrompt";
+import { isUnsent } from "../lib/reviewProgress";
+import { locateComments, readCommentedHunks, reviewSource } from "../lib/reviewDiff";
 import { displayLabels } from "../lib/tabLabels";
-import { draftKey, parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
+import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
 import { deletedText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
@@ -89,6 +95,8 @@ const DEFAULT_SETTINGS: Settings = {
   fontFamily: "Cascadia Code",
   fontSize: 14,
   sidebarWidth: 260,
+  reviewWidth: 460,
+  wrapDiff: true,
   notifications: true,
   autoTabTitles: true,
   confirmsDisabled: [],
@@ -153,6 +161,26 @@ function readDiffDrafts(): Record<string, string> {
   }
 }
 
+const VIEWED_FILES_KEY = "agentpanel.viewedFiles";
+
+function readViewedFiles(): Record<string, Record<string, string>> {
+  try {
+    const raw = localStorage.getItem(VIEWED_FILES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .filter(([, files]) => files && typeof files === "object")
+        .map(([id, files]) => [id, Object.fromEntries(Object.entries(files).filter(([, hash]) => typeof hash === "string"))]),
+    ) as Record<string, Record<string, string>>;
+  } catch {
+    return {};
+  }
+}
+
+/** Nothing typed, committed or pushed yet. */
+export const NOT_PUBLISHED: Publish = { message: "", ticks: {} };
+
 let commentSeq = 0;
 const nextCommentId = () => `c${Date.now().toString(36)}${++commentSeq}`;
 
@@ -192,6 +220,10 @@ interface AppState {
   diffComments: Record<string, DiffComment[]>;
   /** unsaved review text (new comments and edits), keyed by `draftKey` */
   diffDrafts: Record<string, string>;
+  /** for each worktree id, the files marked as viewed, with the `patchHash` they had */
+  viewedFiles: Record<string, Record<string, string>>;
+  /** commit messages, commits and pushes by worktree id; not saved */
+  publish: Record<string, Publish>;
   /** whether the diff review side panel is open (mutually exclusive with notes) */
   diffOpen: boolean;
   /** the diff file currently being read, or null for "none selected" */
@@ -241,8 +273,8 @@ interface AppState {
   duplicateActiveTerminal: () => void;
   /** run `command` in the active terminal if that is local, not split and still
    *  untouched, and otherwise in a new terminal in the same worktree. Always a new
-   *  one if new terminals open in Herdr. */
-  runAgentInActive: (command: string) => void;
+   *  one if new terminals open in Herdr. With `worktreeId`, always in that worktree. */
+  runAgentInActive: (command: string, worktreeId?: string) => void;
   /** add a second pane to the active tab (split) */
   splitActiveTab: () => void;
   /** close one pane; if it was the tab's last pane, close the tab */
@@ -278,11 +310,20 @@ interface AppState {
   setDiffDraft: (key: string, text: string) => void;
   removeDiffComment: (worktreeId: string, id: string) => void;
   clearDiffComments: (worktreeId: string) => void;
+  /** a resolved comment is folded away and not sent */
+  setResolved: (worktreeId: string, id: string, resolved: boolean) => void;
+  /** save the `patchHash` that the user marked as viewed; null unmarks the file */
+  setViewed: (worktreeId: string, file: string, hash: string | null) => void;
+  setPublish: (worktreeId: string, change: Partial<Publish>) => void;
   /** open/close the diff review panel */
   toggleDiff: () => void;
   setSelectedDiffFile: (file: string | null) => void;
-  /** insert every review comment for a worktree into its active agent terminal */
-  sendReviewToAgent: (worktreeId: string) => Promise<void>;
+  /** insert a worktree's review comments that are neither sent nor resolved, or only
+   *  `commentId`, into the terminal of one of its `reviewTargets`, and go there. Asks
+   *  first if the agent waits for an answer, or if nothing says that it still runs.
+   *  Gives the lines that the code is on now, and says which code has changed. The
+   *  comments stay, and count as sent once they are pasted. */
+  sendReviewToAgent: (worktreeId: string, paneId: string, commentId?: string) => Promise<void>;
   setUpdate: (status: AppState["updateStatus"], version?: string | null) => void;
   /** replace what is known about the agents (called by the 1s ticker) */
   setAgentStatus: (status: Record<string, AgentState>, unseenFinished: Record<string, true>) => void;
@@ -428,6 +469,8 @@ export const useStore = create<AppState>((set, get) => ({
   notesOpen: readNotesOpen(),
   diffComments: readDiffComments(),
   diffDrafts: readDiffDrafts(),
+  viewedFiles: readViewedFiles(),
+  publish: {},
   diffOpen: false,
   selectedDiffFile: null,
   updateStatus: "idle",
@@ -521,6 +564,8 @@ export const useStore = create<AppState>((set, get) => ({
       const diffComments = { ...s.diffComments };
       for (const wtId of wtIds) delete diffComments[wtId];
       const diffDrafts = withoutDrafts(s.diffDrafts, (d) => wtIds.has(d.worktreeId));
+      const viewedFiles = without(s.viewedFiles, [...wtIds]);
+      const publish = without(s.publish, [...wtIds]);
       const activeTabId =
         s.activeTabId && terminals.some((t) => t.id === s.activeTabId)
           ? s.activeTabId
@@ -533,6 +578,8 @@ export const useStore = create<AppState>((set, get) => ({
         notes,
         diffComments,
         diffDrafts,
+        viewedFiles,
+        publish,
         activeTabId,
       };
     });
@@ -742,7 +789,9 @@ export const useStore = create<AppState>((set, get) => ({
         const diffComments = { ...s.diffComments };
         for (const wtId of removedIds) delete diffComments[wtId];
         const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts };
+        const viewedFiles = without(s.viewedFiles, removedIds);
+        const publish = without(s.publish, removedIds);
+        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles, publish };
       });
     } catch (err) {
       get().pushToast(`Couldn't remove worktree: ${err}`);
@@ -790,8 +839,10 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
-  runAgentInActive: (command) => {
-    const active = get().terminals.find((t) => t.id === get().activeTabId);
+  runAgentInActive: (command, worktreeId) => {
+    const { terminals, activeTabId } = get();
+    const inWorktree = worktreeId === undefined ? terminals : terminals.filter((t) => t.worktreeId === worktreeId);
+    const active = inWorktree.find((t) => t.id === activeTabId) ?? (worktreeId === undefined ? undefined : inWorktree.at(-1));
     if (!active || active.attachment) return;
     const title = `${active.title} · ${command}`;
     const [pane, second] = active.panes;
@@ -996,7 +1047,6 @@ export const useStore = create<AppState>((set, get) => ({
         ...s.diffComments,
         [worktreeId]: [...(s.diffComments[worktreeId] ?? []), { ...draft, id: nextCommentId() }],
       },
-      diffDrafts: without(s.diffDrafts, [draftKey(worktreeId, draft.file, draft.line)]),
     })),
 
   updateDiffComment: (worktreeId, id, body) => {
@@ -1005,7 +1055,9 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => ({
       diffComments: {
         ...s.diffComments,
-        [worktreeId]: (s.diffComments[worktreeId] ?? []).map((c) => (c.id === id ? { ...c, body: text } : c)),
+        // The agent hasn't seen a new text.
+        [worktreeId]: (s.diffComments[worktreeId] ?? []).map((c) =>
+          (c.id === id && c.body !== text ? { ...c, body: text, sentAt: undefined, resolved: undefined } : c)),
       },
       diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId === id),
     }));
@@ -1032,40 +1084,124 @@ export const useStore = create<AppState>((set, get) => ({
       diffDrafts: withoutDrafts(s.diffDrafts, (d) => d.worktreeId === worktreeId && d.commentId !== undefined),
     })),
 
+  setResolved: (worktreeId, id, resolved) =>
+    set((s) => ({
+      diffComments: {
+        ...s.diffComments,
+        [worktreeId]: (s.diffComments[worktreeId] ?? []).map((c) => (c.id === id ? { ...c, resolved } : c)),
+      },
+    })),
+
+  setViewed: (worktreeId, file, hash) =>
+    set((s) => {
+      const files = without(s.viewedFiles[worktreeId] ?? {}, [file]);
+      return { viewedFiles: { ...s.viewedFiles, [worktreeId]: hash === null ? files : { ...files, [file]: hash } } };
+    }),
+
+  setPublish: (worktreeId, change) =>
+    set((s) => ({ publish: { ...s.publish, [worktreeId]: { ...(s.publish[worktreeId] ?? NOT_PUBLISHED), ...change } } })),
+
   // Only one side panel at a time, so the terminal never loses two panels'
   // width (spec D8).
   toggleDiff: () => set((s) => s.terminals.find((t) => t.id === s.activeTabId)?.attachment ? s : ({ diffOpen: !s.diffOpen, notesOpen: false })),
 
   setSelectedDiffFile: (file) => set({ selectedDiffFile: file }),
 
-  sendReviewToAgent: async (worktreeId) => {
-    const s = get();
-    const comments = s.diffComments[worktreeId] ?? [];
-    if (comments.length === 0) {
-      s.pushToast("No review comments to send.", "info");
-      return;
+  sendReviewToAgent: async (worktreeId, paneId, commentId) => {
+    if (sendingReviews.has(worktreeId)) return;
+    sendingReviews.add(worktreeId);
+    const toSend = () => (get().diffComments[worktreeId] ?? []).filter((c) => (commentId ? c.id === commentId : isUnsent(c)));
+    // What the user has said yes to. Each answer takes time, so everything is
+    // checked again after it.
+    let agreed = { unsure: false, waiting: false };
+    try {
+      for (;;) {
+        // Read again after each answer, since the agent may have edited meanwhile.
+        const hunks = await readCommentedHunks(reviewSource(get(), worktreeId), toSend());
+        const busy = await programInFront(paneId);
+        // No waiting from here to the paste, so what is checked still holds then.
+        const { pushToast, requestConfirm, setActiveTab, syncAgentCommands } = get();
+        const comments = toSend();
+        if (comments.length === 0) {
+          pushToast("No review comments to send.", "info");
+          return;
+        }
+        const now = Date.now();
+        const target = reviewTargets(get(), worktreeId).find((t) => t.paneId === paneId);
+        if (isReady(paneId, busy)) noteStarted(paneId);
+        if (target && (busy === false ? !noteShellInFront(paneId, now) : isStarting(paneId, now))) {
+          pushToast(`${target.agent ?? "The agent"} is still starting. Try again in a moment.`, "info");
+          return;
+        }
+        if (!target || busy === false) {
+          syncAgentCommands();
+          pushToast("That agent is no longer running. Your comments are still here.");
+          return;
+        }
+        // Every line break would be an Enter. Where the system can't say what runs, the
+        // mode may be hidden too, so it proves nothing there.
+        if (busy && bracketedPaste(paneId) === false) {
+          pushToast(`${target.agent ?? "The agent"} isn't ready for comments yet. Your comments are still here.`, "info");
+          return;
+        }
+
+        const agent = target.agent ?? "the agent";
+        const reported = stateIsReported(paneId, now) && target.state !== "unknown";
+        const unsure = busy === null && !reported && !agreed.unsure;
+        const waiting = target.state === "awaiting" && !agreed.waiting;
+        if (unsure || waiting) {
+          const toShell = "If only its shell is left, that gets the comments instead.";
+          const confirmed = await requestConfirm(waiting ? {
+            message: `${target.agent ?? "The agent"} is waiting for an answer.`,
+            detail: "The comments could end up in its question."
+              + (unsure ? ` AgentPanel also can't tell whether ${agent} is still running in this terminal. ${toShell}` : ""),
+            confirmLabel: "Paste anyway",
+            danger: true,
+          } : {
+            message: `Is ${agent} still running in this terminal?`,
+            detail: `AgentPanel can't tell. ${toShell}`,
+            confirmLabel: "Paste comments",
+            danger: true,
+          });
+          if (!confirmed) return;
+          agreed = { unsure: agreed.unsure || unsure, waiting: agreed.waiting || waiting };
+          continue;
+        }
+
+        // Inserted, not submitted (spec D6): the user reads it in the agent's own
+        // input box and presses Enter. Auto-submitting could fire a large prompt at
+        // an agent that is mid-task.
+        //
+        // Routed through term.paste() (via the pane-writer registry), NEVER
+        // pty_write directly: composeReviewPrompt is always multi-line, and a bare
+        // `\n` written straight to a PTY is Enter to readline — a raw pty_write
+        // would EXECUTE the review comments as shell commands in a plain shell
+        // pane. term.paste() consults the terminal's actual bracketed-paste mode,
+        // exactly like a real clipboard paste (see paneWriters.ts and
+        // terminalClipboard.ts's "exactly one paste pipeline"). If there's no live
+        // pane to paste into, that's an error to surface, not a fallback to write.
+        const { located, outdated } = locateComments(comments, hunks);
+        if (!pasteToPane(paneId, composeReviewPrompt(located, outdated))) {
+          pushToast("Couldn't reach that terminal. Your comments are still here.");
+          return;
+        }
+        const sent = new Set(comments.map((c) => c.id));
+        set((s) => ({
+          diffComments: {
+            ...s.diffComments,
+            [worktreeId]: s.diffComments[worktreeId].map((c) => (sent.has(c.id) ? { ...c, sentAt: now } : c)),
+          },
+        }));
+        setActiveTab(target.tabId);
+        // Two frames: showing a tab focuses its first pane in the next one.
+        requestAnimationFrame(() => requestAnimationFrame(() => focusPane(paneId)));
+        const one = comments.length === 1;
+        pushToast(`Inserted ${comments.length} comment${one ? "" : "s"}. Press Enter in the terminal to send ${one ? "it" : "them"}.`, "info");
+        return;
+      }
+    } finally {
+      sendingReviews.delete(worktreeId);
     }
-    const paneId = s.terminals.find((t) => t.id === s.activeTabId)?.panes[0]?.id;
-    // Inserted, not submitted (spec D6): the user reads it in the agent's own
-    // input box and presses Enter. Auto-submitting could fire a large prompt at
-    // an agent that is mid-task or waiting on a different question.
-    //
-    // Routed through term.paste() (via the pane-writer registry), NEVER
-    // pty_write directly: composeReviewPrompt is always multi-line, and a bare
-    // `\n` written straight to a PTY is Enter to readline — a raw pty_write
-    // would EXECUTE the review comments as shell commands in a plain shell
-    // pane. term.paste() consults the terminal's actual bracketed-paste mode,
-    // exactly like a real clipboard paste (see paneWriters.ts and
-    // terminalClipboard.ts's "exactly one paste pipeline"). If there's no live
-    // pane to paste into, that's an error to surface, not a fallback to write.
-    if (!paneId || !pasteToPane(paneId, composeReviewPrompt(comments))) {
-      s.pushToast("Open a terminal in this worktree first.", "error");
-      return;
-    }
-    s.pushToast(
-      `Inserted ${comments.length} comment(s) — press Enter in the terminal to send.`,
-      "info",
-    );
   },
 
   setUpdate: (status, version) =>
@@ -1250,20 +1386,78 @@ export const useStore = create<AppState>((set, get) => ({
   },
 }));
 
+/** A worktree's tabs, with the names the tab bar shows. */
+function labelledTabs(s: AppState, worktreeId: string): { tab: TerminalTab; label: string }[] {
+  const tabs = s.terminals.filter((t) => t.worktreeId === worktreeId);
+  const branch = worktreeLabels(s.repositories, s.worktrees)[worktreeId]?.branch;
+  const labels = displayLabels(tabs.map((t) => t.title), branch);
+  return tabs.map((tab, i) => ({ tab, label: labels[i] }));
+}
+
+export interface ReviewTarget {
+  paneId: string;
+  tabId: string;
+  /** the tab's name, and which side if both sides of a split run an agent */
+  label: string;
+  /** what to call the agent, if known */
+  agent?: string;
+  state: AgentState;
+  /** it was only just started and may not be ready (see `isStarting`) */
+  starting: boolean;
+}
+
+/** The panes of a worktree that run an agent now, in the order of their tabs. A
+ *  helper like `worktreeLabels`, not a selector. It also reads what
+ *  `agentRuntime` knows, which can change without the store. */
+export function reviewTargets(s: AppState, worktreeId: string): ReviewTarget[] {
+  const now = Date.now();
+  return labelledTabs(s, worktreeId).flatMap(({ tab, label }) => {
+    const running = tab.panes.flatMap((pane, i) => {
+      const state = runningAgentState(pane.id, now);
+      return state ? [{ paneId: pane.id, state, side: i === 0 ? "left" : "right" }] : [];
+    });
+    return running.map(({ paneId, state, side }) => ({
+      paneId, tabId: tab.id, label: running.length > 1 ? `${label}, ${side}` : label, agent: agentName(paneId), state,
+      starting: isStarting(paneId, now),
+    }));
+  });
+}
+
+/** Whether a program, rather than the shell, is in front in the pane's terminal.
+ *  Null when the system can't say, as for Herdr terminals and on Windows. */
+async function programInFront(paneId: string): Promise<boolean | null> {
+  const { terminals, paneSessions } = useStore.getState();
+  const pane = terminals.flatMap((t) => t.panes).find((p) => p.id === paneId);
+  const id = paneSessions[paneId];
+  if (!pane || pane.runtime || id === undefined) return null;
+  return invoke<boolean | null>("pty_foreground_busy", { id }).catch(() => null);
+}
+
+/** Whether an agent that was only just started is ready: another program than the
+ *  shell is in front, and it has bracketed paste on. Only one of the two could still
+ *  be the shell at its prompt, or a command that it runs while it loads. */
+const isReady = (paneId: string, busy: boolean | null) => busy === true && bracketedPaste(paneId) === true;
+
+/** Look whether the pane's agent, which is starting, is ready now. */
+export async function checkStarted(paneId: string): Promise<void> {
+  if (isReady(paneId, await programInFront(paneId))) noteStarted(paneId);
+}
+
+/** Worktrees with a review being sent. */
+const sendingReviews = new Set<string>();
+
 /** Ask before closing `panes` of `tab` if an agent or another program in
  *  them is busy. Resolves true when closing should go ahead. */
 async function confirmClosingPanes(tab: TerminalTab, panes: Pane[]): Promise<boolean> {
-  const { terminals, paneSessions, repositories, worktrees, requestConfirm } = useStore.getState();
+  const { paneSessions, requestConfirm } = useStore.getState();
   const { busy, agents } = interruptedBy(panes);
   if (onlyDetaches(tab) || !busy) return true;
   // closeTab and closePane ask their own question about a Herdr pane that never
   // connected. Leave it to them, so nobody answers two questions for one close.
   if (panes.some((p) => stopsHerdrProgram(p) && paneSessions[p.id] === undefined)) return true;
 
-  const siblings = terminals.filter((t) => t.worktreeId === tab.worktreeId);
-  const branch = worktreeLabels(repositories, worktrees)[tab.worktreeId]?.branch;
   const state = aggregateAgentState(agents);
-  const label = displayLabels(siblings.map((t) => t.title), branch)[siblings.indexOf(tab)];
+  const label = labelledTabs(useStore.getState(), tab.worktreeId).find((t) => t.tab === tab)?.label;
   return requestConfirm({
     message: panes.length < tab.panes.length ? `Close this pane of "${label}"?` : `Close "${label}"?`,
     detail: state ? `An agent here is ${agentStateLabel(state)} — closing ends its session.` : OTHER_PROGRAM_ENDS,
@@ -1380,7 +1574,21 @@ useStore.subscribe((s) => {
   }, 300);
 });
 
-// Keep the Rust file watcher's path set in sync with the git worktrees.
+// Keep the Rust file watcher's path set in sync with the git worktrees. One call at
+// a time, then only the newest paths: calls at once could take effect in any order.
+let pathsToWatch: string[] | null = null;
+let settingWatcher = false;
+async function watchPaths(paths: string[]) {
+  pathsToWatch = paths;
+  if (settingWatcher) return;
+  settingWatcher = true;
+  while (pathsToWatch) {
+    const next: string[] = pathsToWatch;
+    pathsToWatch = null;
+    await invoke("set_watched_paths", { paths: next }).catch((err) => console.error("set_watched_paths failed", err));
+  }
+  settingWatcher = false;
+}
 let lastWatchedSnapshot = "";
 useStore.subscribe((s) => {
   const gitRepoIds = new Set(s.repositories.filter((r) => r.isGit).map((r) => r.id));
@@ -1391,7 +1599,7 @@ useStore.subscribe((s) => {
   const snapshot = paths.slice().sort().join("|");
   if (snapshot !== lastWatchedSnapshot) {
     lastWatchedSnapshot = snapshot;
-    void invoke("set_watched_paths", { paths }).catch((err) => console.error("set_watched_paths failed", err));
+    void watchPaths(paths);
   }
 });
 
@@ -1445,6 +1653,7 @@ function persistDebounced(key: string, select: (s: AppState) => unknown, label: 
 
 const flushDiffComments = persistDebounced(DIFF_COMMENTS_KEY, (s) => s.diffComments, "diff comments");
 const flushDiffDrafts = persistDebounced(DIFF_DRAFTS_KEY, (s) => s.diffDrafts, "diff drafts");
+const flushViewedFiles = persistDebounced(VIEWED_FILES_KEY, (s) => s.viewedFiles, "viewed files");
 
 // Flush a pending (debounced) notes write synchronously when the window is
 // hidden or closing, so the last keystrokes aren't lost if the app quits
@@ -1487,6 +1696,7 @@ if (typeof window !== "undefined") {
     flushNotes();
     flushDiffComments();
     flushDiffDrafts();
+    flushViewedFiles();
     flushSession();
     flushScrollback();
   });
@@ -1495,6 +1705,7 @@ if (typeof window !== "undefined") {
       flushNotes();
       flushDiffComments();
       flushDiffDrafts();
+      flushViewedFiles();
       flushSession();
       flushScrollback();
     }

@@ -106,6 +106,10 @@ export interface Settings {
   fontSize: number;
   /** sidebar width in px; drag the divider next to the sidebar to change */
   sidebarWidth: number;
+  /** width in px of Review and Notes; drag the divider next to the panel to change */
+  reviewWidth: number;
+  /** wrap long lines in Review */
+  wrapDiff: boolean;
   /** OS + in-app notifications when an agent out of view finishes, needs input or exits */
   notifications: boolean;
   /** agent tabs take their title from the running CLI session (OSC title) */
@@ -170,16 +174,85 @@ export interface DiffFile {
   added: number;
   removed: number;
   binary: boolean;
+  /** has changes that aren't committed; always false for a remote worktree */
+  uncommitted: boolean;
 }
 
-/** A review comment anchored to a line of a worktree's diff. */
-export interface DiffComment {
+/** What a worktree's review is compared with (mirrors Rust `DiffBase`). */
+export interface DiffBase {
+  /** the branch, or `HEAD` when none was found: only uncommitted changes are shown */
+  label: string;
+  commits: number;
+  /** the commit that is compared with, to read the list and the patches against */
+  rev: string;
+}
+
+/** What there is to commit in a worktree (mirrors Rust `Uncommitted`). */
+export interface Uncommitted {
+  files: UncommittedFile[];
+  /** folders that are repositories of their own, which can't be committed here */
+  nested: string[];
+}
+
+export interface UncommittedFile {
+  path: string;
+  /** removed from git, but still in the folder; not ticked at first */
+  kept: boolean;
+  /** different once the content is */
+  stamp: string;
+}
+
+/** Where pushing a worktree's branch would take it (mirrors Rust `PushTarget`). */
+export interface PushTarget {
+  remote: string;
+  /** the local branch, and the name it gets on the remote */
+  branch: string;
+  /** pushing also makes that the branch's upstream */
+  setsUpstream: boolean;
+  /** the id of the last commit to push; empty before the first one */
+  commit: string;
+  /** commits that aren't pushed yet, as far as is known here */
+  ahead: number;
+}
+
+/** A worktree's commit message, and its last commit or push from Review. */
+export interface Publish {
+  message: string;
+  /** the user's own choices, by file */
+  ticks: Record<string, boolean>;
+  busy?: "commit" | "push";
+  /** why the last one failed */
+  error?: string;
+  /** what the last one did: the commit's short hash, or where it pushed */
+  done?: { committed: string } | { pushed: PushTarget };
+  /** what there was to commit and push right after that; the result goes when this
+   *  changes */
+  seen?: string;
+  /** how many have ended, to refresh the review after each */
+  ended?: number;
+}
+
+/** The text a line had, and its neighbours in the new file, to find it again. */
+export interface CodeAnchor {
+  /** the source text at the time of commenting, so a stale anchor still reads */
+  code: string;
+  /** the line above; missing if the diff didn't show it, or an older version saved this */
+  before?: string;
+  /** the line below, likewise */
+  after?: string;
+}
+
+/** A review comment anchored to a line of a worktree's diff. Where that line is
+ *  now is worked out each time by `placeComments`, never saved. */
+export interface DiffComment extends CodeAnchor {
   id: string;
   /** worktree-relative path, as reported by `worktree_diff` */
   file: string;
   /** the new-side line number, or null for a comment about the whole file */
   line: number | null;
-  /** the source text at the time of commenting, so a stale anchor still reads */
-  code: string;
   body: string;
+  /** when it was last put into an agent's terminal; missing if it wasn't since it was
+   *  written or edited, or if an older version saved it */
+  sentAt?: number;
+  resolved?: boolean;
 }

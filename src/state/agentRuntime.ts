@@ -16,6 +16,9 @@ let inView: ReadonlySet<string> = new Set();
 const TAIL_MAX = 2048;
 const LINE_MAX = 200;
 const ECHO_MS = 500;
+/** How long a shell may take to load and an agent to get ready after its command was
+ *  sent, if nothing says earlier that it is. */
+const START_MS = 10_000;
 
 /** The pane's entry, added if it is new. Nothing has been printed yet, so a new
  *  entry must not count as recent output. */
@@ -32,13 +35,15 @@ function entry(paneId: string): PaneRuntime {
  * Record that a pane runs an agent, and the command that started it.
  *
  * An agent that reports its status ends the mark when it quits. Known limit: one
- * that does not, or that is killed, leaves the pane marked until the shell exits.
+ * that does not, or that is killed, leaves the pane marked until the shell exits or
+ * `noteShellInFront` finds out.
  */
 export function markAgentPane(paneId: string, command: string): void {
   const r = entry(paneId);
   r.agent = true;
   r.used = true;
   r.command = command;
+  r.startedAt = Date.now();
 }
 
 /** Record that the pane's local shell is connected. `used` says that the terminal
@@ -97,6 +102,16 @@ export function exitedAgent(paneId: string): Finish | undefined {
 export function stateIsReported(paneId: string, now: number): boolean {
   const r = runtime.get(paneId);
   return !!(r?.externalState || (r?.reported && !reportIsStale(r, now)));
+}
+
+/** What the agent running in the pane is doing now, or null if none is known to run
+ *  there or the connection is lost. Herdr only gives a state to agents, so a pane
+ *  with one has an agent even if nobody saw it start. */
+export function runningAgentState(paneId: string, now: number): AgentState | null {
+  const r = runtime.get(paneId);
+  if (!r || r.exited || r.externalState === "disconnected") return null;
+  const known = r.agent || (r.externalState !== undefined && r.externalState !== "unknown");
+  return known ? detectAgentState(r, now) : null;
 }
 
 /** When Enter was last pressed or a question was last dealt with in the pane. */
@@ -286,6 +301,7 @@ export function noteHerdrState(paneId: string, state: string | null): void {
 function forgetAgent(r: PaneRuntime): void {
   r.agent = false;
   r.command = undefined;
+  r.startedAt = undefined;
   r.reportedName = undefined;
   r.submittedAt = undefined;
   r.answering = undefined;
@@ -356,6 +372,30 @@ export function noteExit(paneId: string, code?: number): void {
   r.code = code;
   r.herdrState = undefined;
   forgetAgent(r);
+}
+
+/** Record that the pane's own shell is in front, so its agent is gone. Returns false,
+ *  and keeps the agent, if it was started so recently that the shell may still be
+ *  loading. */
+export function noteShellInFront(paneId: string, now: number): boolean {
+  const r = entry(paneId);
+  if (r.startedAt !== undefined && now - r.startedAt < START_MS) return false;
+  forgetAgent(r);
+  return true;
+}
+
+/** Whether the pane's agent was started so recently that the shell may still be
+ *  loading, or the agent not be ready, and nothing shows yet that it is. */
+export function isStarting(paneId: string, now: number): boolean {
+  const r = runtime.get(paneId);
+  if (r?.startedAt === undefined || r.reports) return false;
+  if (r.externalState !== undefined && r.externalState !== "unknown") return false;
+  return now - r.startedAt < START_MS;
+}
+
+/** Record that the pane's agent is ready for input. */
+export function noteStarted(paneId: string): void {
+  entry(paneId).startedAt = undefined;
 }
 
 /** Start over for a new connection to the same program, keeping what is known

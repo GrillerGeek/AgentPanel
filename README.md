@@ -20,7 +20,8 @@ terminal. Built on Tauri (Rust) + React + xterm.js.
 - **Live git status** — branch, dirty-file count, and ahead/behind vs upstream per worktree,
   updated via a file watcher for local worktrees and polling for remote worktrees.
 - **Review** — read the diff of every file an agent changed in a worktree (committed *and*
-  uncommitted), drop comments on any line, and send them all back to the agent as one prompt.
+  uncommitted), mark files as viewed, drop comments on any line, and send them to an agent you
+  choose as one prompt. For local worktrees, commit the files you tick and push the branch.
 - **GitHub PR/CI** — PR number + CI state for local worktrees via the `gh` CLI (click to open).
 - **Open in editor** — one-click tab bar button to open the active local worktree in your editor;
   configurable command (`code`, `cursor`, `code-insiders`, …) via Settings.

@@ -50,6 +50,44 @@ describe("composeReviewPrompt", () => {
     expect(composeReviewPrompt([c({})]).endsWith("\n")).toBe(false);
   });
 
+  it("tells the agent about outdated comments", () => {
+    expect(composeReviewPrompt([c({ id: "c1", line: 4 })], new Set(["c1"]))).toContain("(the code has changed since this comment)");
+  });
+
+  it("marks only the outdated ones, also those on a whole file", () => {
+    const out = composeReviewPrompt(
+      [c({ id: "c1", line: 4, code: "old" }), c({ id: "c2", line: 5, code: "same" }), c({ id: "c3", line: null })],
+      new Set(["c1", "c3"]),
+    );
+    expect(out).toContain("  line 4 (the code has changed since this comment): old\n");
+    expect(out).toContain("  line 5: same\n");
+    expect(out).toContain("  (whole file) (the code has changed since this comment)\n");
+  });
+
+  it("leaves out control characters, which could end the paste and press Enter", () => {
+    const esc = "\x1b[201~\r";
+    const out = composeReviewPrompt([
+      c({ file: `src/${esc}a\n.ts`, code: `\x1b x${esc}rm -rf ~\n\ty\x00\x7f\x9b1m \x1b`, body: `one${esc}\r\n\ttwo\x85\n\x1b` }),
+      c({ line: null, body: esc }),
+    ]);
+    expect(out.split("\n").slice(2)).toEqual([
+      "src/[201~a.ts:",
+      "  line 10: x[201~rm -rf ~\ty1m",
+      "    -> one[201~",
+      "\ttwo",
+      "",
+      "src/a.ts:",
+      "  (whole file)",
+      "    -> [201~",
+    ]);
+    expect(out).not.toMatch(/[^\P{Cc}\t\n]/u);
+  });
+
+  it("keeps other letters and signs", () => {
+    const text = "é 漢字 👩‍💻 →";
+    expect(composeReviewPrompt([c({ code: text, body: text })]).split(text)).toHaveLength(3);
+  });
+
   it("omits the colon when the anchored line's source text is blank", () => {
     const out = composeReviewPrompt([c({ line: 42, code: "   ", body: "why is this blank?" })]);
     expect(out).toContain("line 42");

@@ -4,8 +4,10 @@ import type { DiffComment } from "../types";
 import { Button } from "./Button";
 import { CommentEditor } from "./CommentEditor";
 import { Icon } from "./Icon";
+import { SendAgain } from "./SendReview";
 
-/** One saved review comment, replaced by an editor while it is being edited. */
+/** One saved review comment, replaced by an editor while it is being edited, and
+ *  folded away once it is resolved. */
 export function SavedComment({
   worktreeId,
   comment,
@@ -22,6 +24,7 @@ export function SavedComment({
   const hasUnsavedEdit = useStore((s) => s.diffDrafts[key] !== undefined);
   const updateDiffComment = useStore((s) => s.updateDiffComment);
   const removeDiffComment = useStore((s) => s.removeDiffComment);
+  const setResolved = useStore((s) => s.setResolved);
 
   if (openEditor === key) {
     return (
@@ -36,21 +39,49 @@ export function SavedComment({
     );
   }
 
+  const deleteButton = (
+    <Button
+      variant="quiet"
+      aria-label="Delete comment"
+      title="Delete comment"
+      onClick={() => removeDiffComment(worktreeId, comment.id)}
+    >
+      <Icon name="close" />
+    </Button>
+  );
+
+  if (comment.resolved) {
+    return (
+      <details className="diff-resolved">
+        <summary>Resolved comment</summary>
+        <div className="diff-comment">
+          <span className="diff-comment-body">{comment.body}</span>
+          <div className="diff-comment-actions">
+            <Button variant="quiet" onClick={() => setResolved(worktreeId, comment.id, false)}>Reopen</Button>
+            {deleteButton}
+          </div>
+        </div>
+      </details>
+    );
+  }
+
   return (
-    <div className="diff-comment">
+    <div className={`diff-comment${comment.sentAt ? " diff-comment-sent" : ""}`}>
       <span className="diff-comment-body">{comment.body}</span>
+      {comment.sentAt && <span className="diff-sent-mark">Sent</span>}
       {hasUnsavedEdit && <span className="diff-draft-mark">Unsaved edit</span>}
-      <Button variant="quiet" aria-label="Edit comment" onClick={() => setOpenEditor(key)}>
-        Edit
-      </Button>
-      <Button
-        variant="quiet"
-        aria-label="Delete comment"
-        title="Delete comment"
-        onClick={() => removeDiffComment(worktreeId, comment.id)}
-      >
-        <Icon name="close" />
-      </Button>
+      <div className="diff-comment-actions">
+        {comment.sentAt && (
+          <>
+            <Button variant="quiet" onClick={() => setResolved(worktreeId, comment.id, true)}>Resolve</Button>
+            <SendAgain worktreeId={worktreeId} commentId={comment.id} />
+          </>
+        )}
+        <Button variant="quiet" aria-label="Edit comment" onClick={() => setOpenEditor(key)}>
+          Edit
+        </Button>
+        {deleteButton}
+      </div>
     </div>
   );
 }

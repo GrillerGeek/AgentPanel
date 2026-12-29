@@ -103,3 +103,20 @@ it("keeps the last remote worktree inventory on discovery failure without callin
   expect(useStore.getState().worktrees[wt.repoId]).toEqual([wt]);
   expect(useStore.getState().repositoryErrors[wt.repoId]).toContain("identity changed");
 });
+
+it("sets the watcher one call at a time, ends with the newest paths, and logs a failure", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const calls: { paths: string[]; fail: (err: string) => void }[] = [];
+  vi.mocked(invoke).mockImplementation((cmd, args) => (cmd !== "set_watched_paths" ? Promise.resolve(null)
+    : new Promise((_, fail) => { calls.push({ paths: (args as { paths: string[] }).paths, fail }); })) as never);
+  useStore.setState({ repositories: [{ id: "local", path: "/w", name: "w", isGit: true, defaultBranch: null }] });
+  const show = (path: string) => useStore.setState({ worktrees: { local: [{ ...local, path }] } });
+  show("/w/1"); show("/w/2"); show("/w/3");
+  expect(calls.map((c) => c.paths)).toEqual([["/w/1"]]);
+  calls[0].fail("too many open files");
+  await vi.waitFor(() => expect(calls.map((c) => c.paths)).toEqual([["/w/1"], ["/w/3"]]));
+  expect(log).toHaveBeenCalledWith("set_watched_paths failed", "too many open files");
+  calls[1].fail("again");
+  await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2));
+  log.mockRestore();
+});

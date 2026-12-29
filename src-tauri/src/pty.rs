@@ -217,8 +217,16 @@ pub fn pty_spawn(
 
 /// Resolve PATH from a login shell (useful on macOS GUI launches where PATH is
 /// often minimal compared to Terminal.app).
+///
+/// Off the main thread: a login shell can take seconds to start, or wait for something.
 #[tauri::command]
-pub fn detect_login_path(shell: Option<String>) -> Result<String, String> {
+pub async fn detect_login_path(shell: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || login_path(shell))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn login_path(shell: Option<String>) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
         let shell_path = shell
@@ -261,6 +269,26 @@ pub fn pty_write(state: State<'_, PtyManager>, id: u32, data: String) -> Result<
     Ok(())
 }
 
+/// Whether a program, rather than the shell itself, is in front in the terminal.
+#[cfg(unix)]
+fn foreground_busy(session: &PtySession) -> Option<bool> {
+    // The shell is a session leader, so its pid is also its process group.
+    let shell = i32::try_from(session.pid?).ok()?;
+    Some(session.master.process_group_leader()? != shell)
+}
+/// ConPTY has no foreground process group.
+#[cfg(not(unix))]
+fn foreground_busy(_session: &PtySession) -> Option<bool> {
+    None
+}
+
+/// `Some(false)` when only the shell is left in the terminal, `Some(true)` when it
+/// runs a program, and `None` when the system can't say.
+#[tauri::command]
+pub fn pty_foreground_busy(state: State<'_, PtyManager>, id: u32) -> Option<bool> {
+    foreground_busy(state.sessions.lock().ok()?.get(&id)?)
+}
+
 /// Resize the PTY when the xterm viewport changes.
 #[tauri::command]
 pub fn pty_resize(
@@ -300,6 +328,22 @@ pub fn pty_close(state: State<'_, PtyManager>, id: u32) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn looks_up_the_login_path_off_the_calling_thread() {
+        use std::future::Future;
+        use std::os::unix::fs::PermissionsExt;
+        use std::task::{Context, Waker};
+        let shell = std::env::temp_dir().join(format!("agentpanel_slow_shell_{}", std::process::id()));
+        std::fs::write(&shell, "#!/bin/sh\nsleep 1\nprintf /slow/bin\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut lookup = Box::pin(detect_login_path(Some(shell.to_string_lossy().into_owned())));
+        let first = lookup.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(first.is_pending(), "it waited for the shell");
+        assert_eq!(tauri::async_runtime::block_on(lookup), Ok("/slow/bin".to_string()));
+        let _ = std::fs::remove_file(&shell);
+    }
+
     #[test]
     fn seeds_color_env_when_user_env_absent() {
         let env = build_spawn_env(None);
@@ -326,5 +370,50 @@ mod tests {
         assert_eq!(env.get("TERM").map(String::as_str), Some("screen-256color"));
         // An explicit empty value still wins — the user chose to blank it.
         assert_eq!(env.get("COLORTERM").map(String::as_str), Some(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tells_the_shell_from_a_program_in_front() {
+        use std::time::{Duration, Instant};
+
+        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.arg("-i");
+        let child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+        // Read the output, or the shell could block on a full terminal.
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+        let mut session = PtySession {
+            writer: pair.master.take_writer().unwrap(),
+            master: pair.master,
+            pid: child.process_id(),
+            child,
+        };
+        let becomes = |session: &PtySession, busy: bool| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while foreground_busy(session) != Some(busy) {
+                assert!(Instant::now() < deadline, "never became {busy}");
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        becomes(&session, false);
+        // The shell drops what is typed while it is still starting, so type it again
+        // until it runs. Each one ends by itself.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut typed: Option<Instant> = None;
+        while foreground_busy(&session) != Some(true) {
+            assert!(Instant::now() < deadline, "sleep never ran");
+            if typed.map_or(true, |at| at.elapsed() > Duration::from_secs(1)) {
+                session.writer.write_all(b"sleep 0.5\n").unwrap();
+                typed = Some(Instant::now());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        becomes(&session, false);
+        kill_process_tree(session.pid.unwrap());
+        let _ = session.child.wait();
     }
 }

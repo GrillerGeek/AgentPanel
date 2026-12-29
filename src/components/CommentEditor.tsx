@@ -22,7 +22,7 @@ export function CommentEditor({
   savedBody?: string;
   label: string;
   saveLabel: string;
-  /** receives trimmed, non-empty text; the store action it calls deletes the draft */
+  /** receives trimmed, non-empty text; the draft is deleted afterwards */
   onSave: (body: string) => void;
   onClose: () => void;
 }) {
@@ -46,6 +46,7 @@ export function CommentEditor({
     const body = text.trim();
     if (!body) return;
     onSave(body);
+    setDiffDraft(draftKey, "");
     onClose();
   };
 

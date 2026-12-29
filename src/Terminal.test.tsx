@@ -16,7 +16,7 @@ vi.mock("./state/agentRuntime", async (original) => {
 import { TerminalPane } from "./Terminal";
 import { agentCommand, agentName, forgetPane, isAgentPane, isUntouched, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
 import { PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
-import { runInPane } from "./lib/paneWriters";
+import { bracketedPaste, focusPane, pasteToPane, runInPane } from "./lib/paneWriters";
 import { livePaneIds, snapshotAll } from "./lib/scrollbackRegistry";
 const connection = () => ({ id: 10, created: true, write: vi.fn(async () => {}), resize: vi.fn(async () => {}), dispose: vi.fn(async () => {}) });
 beforeEach(() => {
@@ -96,6 +96,20 @@ describe("TerminalPane renderer boundary", () => {
     const reconnect = view.getByRole("button", { name: "Reconnect" }); expect(reconnect).toHaveClass("btn");
     fireEvent.click(reconnect); await settle();
     expect(mocks.open).toHaveBeenCalledTimes(2); expect(view.queryByRole("button", { name: "Reconnect" })).toBeNull();
+  });
+  it("knows whether bracketed paste is on, and turns off what saved text left on", async () => {
+    render(<TerminalPane paneId="pane" />); await settle();
+    mocks.term.isBracketedPaste = vi.fn(() => true); expect(bracketedPaste("pane")).toBe(true);
+    expect(bracketedPaste("other")).toBeUndefined();
+    expect(mocks.term.write.mock.calls.map(([value]: any[]) => value).join("")).toMatch(/saved ANSI[^]*\x1b\[\?2004l/);
+  });
+  it("takes pasted text and the focus from the app, but no text once the connection is lost", async () => {
+    render(<TerminalPane paneId="pane" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    expect(pasteToPane("pane", "review")).toBe(true); expect(mocks.term.paste).toHaveBeenCalledExactlyOnceWith("review");
+    focusPane("pane"); expect(mocks.term.focus).toHaveBeenCalledOnce();
+    mocks.state.confirmState = { message: "Close?" }; expect(pasteToPane("pane", "review")).toBe(false); mocks.state.confirmState = null;
+    act(() => { mocks.open.mock.calls[0][0].disconnected("core went away"); });
+    expect(pasteToPane("pane", "review")).toBe(false); expect(mocks.term.paste).toHaveBeenCalledOnce();
   });
   it("finds text with the keys and the named buttons, and returns the focus to the terminal", async () => {
     const view = render(<TerminalPane paneId="pane" />); await settle();

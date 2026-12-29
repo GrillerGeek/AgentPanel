@@ -75,6 +75,58 @@ pub struct DiffFile {
     pub added: usize,
     pub removed: usize,
     pub binary: bool,
+    /// Has changes that aren't committed, whether or not it has committed ones
+    /// too. Always false for a remote worktree, where this isn't looked up.
+    pub uncommitted: bool,
+}
+
+/// What a worktree's review is compared with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffBase {
+    /// The branch, such as `origin/main`, or `HEAD` when none was found, so that
+    /// only uncommitted changes are shown.
+    pub label: String,
+    /// Commits since the worktree left that branch.
+    pub commits: usize,
+    /// The commit where it left it, or `HEAD`. The list and the patches of one refresh
+    /// are all read against this, so that it is looked up once.
+    pub rev: String,
+}
+
+/// A file with uncommitted changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UncommittedFile {
+    pub path: String,
+    /// It was removed from git, but is still in the folder.
+    pub kept: bool,
+    /// Its size and time on disk, to notice that its content changed; empty if it is gone.
+    pub stamp: String,
+}
+
+/// What there is to commit in a worktree.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Uncommitted {
+    pub files: Vec<UncommittedFile>,
+    /// Folders that are repositories of their own, which can't be committed here.
+    pub nested: Vec<String>,
+}
+
+/// Where pushing a worktree's branch would take it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushTarget {
+    pub remote: String,
+    /// The local branch, and the name it gets on the remote.
+    pub branch: String,
+    /// Pushing also makes that the branch's upstream.
+    pub sets_upstream: bool,
+    /// The id of the last commit to push; empty before the first one.
+    pub commit: String,
+    /// Commits that aren't pushed yet, as far as is known here.
+    pub ahead: usize,
 }
 
 #[cfg(test)]

@@ -51,6 +51,14 @@ it("gives the sidebar's search box a row of its own, above the filter buttons", 
   expect(css).toMatch(/\n\.sidebar-search \{[^}]*flex: 1 1 100%;/);
 });
 
+it("draws Review and Notes at least 280px wide, before the terminal's 360px", () => {
+  for (const panel of ["diff-panel", "notes-panel"]) {
+    expect(css).toMatch(new RegExp(`\\n\\.${panel} \\{[^}]*min-width: 280px;`));
+  }
+  // The panel, its 5px handle and the terminal's 8px of padding come out of its minimum.
+  expect(css).toMatch(/\n\.terminal-stack \{[^}]*min-width: min\(360px, 100% - 293px\);/);
+});
+
 it("keeps 12 characters of the branch in the toolbar", () => {
   expect(css).toMatch(/\n\.ctx-branch \{[^}]*flex:[^;]*, 12ch\);/);
 });
@@ -70,6 +78,13 @@ it("takes every font from a token", () => {
   expect(families.filter((v) => !/^var\(--(ui|mono)\)$/.test(v))).toEqual([]);
 });
 
+it("colours the whole file row, in colours that all text is checked against", () => {
+  // chromeTokens.test.ts checks these against every text colour.
+  expect(css).toMatch(/\n\.diff-file-row:hover \{\s*background: var\(--bg-hover\);\s*\}/);
+  expect(css).toMatch(/\n\.diff-file-row\.selected \{\s*background: var\(--selection\);\s*\}/);
+  expect(css).not.toMatch(/\n\.diff-file(:hover|\.selected)/);
+});
+
 it("defines the tokens", () => {
   for (const name of ["--ui", "--mono", "--shadow-pop"]) expect(tokens).toMatch(new RegExp(`${name}:\\s*\\S`));
   const sizes = { "t-xs": 11, "t-sm": 12, "t-md": 13, "t-lg": 15, "r-sm": 4, "r-md": 6, "r-lg": 10, ctl: 28, "ctl-row": 24 };
@@ -81,7 +96,7 @@ it("has one focus ring, respects reduced motion and supports high contrast", () 
   expect(base).toMatch(/prefers-reduced-motion:\s*reduce[^@]*animation:\s*none/);
   const forced = base.split("forced-colors: active")[1] ?? "";
   expect(forced).toMatch(/:focus-visible\s*\{[^}]*Highlight/);
-  for (const row of [".palette-item.active", ".session-row.active", ".worktree-row.selected", ".tab.active", ".diff-file.selected", ".filter-chip.active", ".gear.active"]) {
+  for (const row of [".palette-item.active", ".session-row.active", ".worktree-row.selected", ".tab.active", ".diff-file-row.selected", ".filter-chip.active", ".gear.active"]) {
     expect(forced).toContain(row);
   }
 });

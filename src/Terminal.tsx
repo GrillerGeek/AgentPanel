@@ -19,6 +19,7 @@ import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
+import { parseInjectedEnv, resolveSpawnEnv } from "./lib/spawnEnv";
 import type { HerdrRuntime } from "./types";
 import { openTerminal, startInitialCommand, type TerminalConnection } from "./lib/terminalRuntime";
 import { schemeBySlug, xtermThemeFor } from "./themes/apply";
@@ -36,34 +37,6 @@ function decodeBase64(b64: string): Uint8Array {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
-}
-
-/** Parse newline-separated KEY=VALUE pairs into an env map. */
-function parseInjectedEnv(raw: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
-    if (!key) continue;
-    out[key] = trimmed.slice(eq + 1);
-  }
-  return out;
-}
-
-async function resolveSpawnEnv(shell: string, terminalEnv: string, syncLoginPath: boolean) {
-  const env = parseInjectedEnv(terminalEnv);
-  if (syncLoginPath && !("PATH" in env)) {
-    try {
-      const path = await invoke<string>("detect_login_path", { shell: shell || null });
-      if (path.trim()) env.PATH = path.trim();
-    } catch {
-      // Non-macOS or login-shell detection failed: keep explicit user env only.
-    }
-  }
-  return Object.keys(env).length ? env : null;
 }
 
 function shouldShowMacPathOnboardingHint(
@@ -290,7 +263,8 @@ export function TerminalPane({
             const restored = await term.restoreStyledHistory(saved);
             if (restored.status !== "supported") throw new Error(restored.reason);
             if (disposed || rendererFailed) return;
-            term.write("\r\n\x1b[2m── restored from your last session ──\x1b[0m\r\n");
+            // Saved text can leave bracketed paste on, which no program asked for yet.
+            term.write("\x1b[?2004l\r\n\x1b[2m── restored from your last session ──\x1b[0m\r\n");
             restoredText = true;
             setHistoryRestored(true);
           } catch (error) {
@@ -315,7 +289,11 @@ export function TerminalPane({
         if (result.status !== "supported") throw new Error(result.reason);
         return result.value;
       });
-      if (paneId) registerPaneWriter(paneId, (text) => term.paste(text));
+      if (paneId) registerPaneWriter(paneId, (text) => {
+        // Anything typed or pasted now is dropped (see onData below).
+        if (!connection || !ready || useStore.getState().confirmState) throw new Error("not taking input");
+        term.paste(text);
+      }, { focus: () => term.focus(), bracketedPaste: () => term.isBracketedPaste() });
 
       const env = runtime?.attachOnly || runtime?.target ? null : await resolveSpawnEnv(shell, terminalEnv, syncLoginPath);
       // Persist retry semantics before sending a possibly creating request.

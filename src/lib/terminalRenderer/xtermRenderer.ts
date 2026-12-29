@@ -52,6 +52,7 @@ export function createXtermRenderer(parent: HTMLElement, options: RendererOption
     onProgramStatus: (listener) => term.parser.registerOscHandler(7501, (data) => { listener(data); return true; }),
     setKeyHandler: (handler) => term.attachCustomKeyEventHandler(handler),
     isMouseTracking: () => term.modes.mouseTrackingMode !== "none",
+    isBracketedPaste: () => term.modes.bracketedPasteMode,
     getSelection: () => ({ status: "supported", value: term.getSelection() }), hasSelection: () => term.hasSelection(), clearSelection: () => term.clearSelection(),
     select(range) { term.select(range.start.x, range.start.y, (range.end.y - range.start.y) * term.cols + range.end.x - range.start.x); return { status: "supported", value: undefined }; },
     search: (query, backwards) => ({ status: "supported", found: backwards ? search.findPrevious(query) : search.findNext(query) }),

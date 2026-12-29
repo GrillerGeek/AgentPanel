@@ -43,6 +43,8 @@ export interface TerminalRenderer {
   onError(listener: (error: Error) => void): Disposable;
   setKeyHandler(handler: (event: KeyboardEvent) => boolean): void;
   isMouseTracking(): boolean;
+  /** Undefined when the renderer can't tell. */
+  isBracketedPaste(): boolean | undefined;
   getSelection(): Result<string>;
   hasSelection(): boolean;
   clearSelection(): void;

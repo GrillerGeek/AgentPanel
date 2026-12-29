@@ -288,14 +288,14 @@ body,
   min-height: 0;
 }
 
-/* Replaces the sidebar's old border-right; same look as .pane-divider. */
-.sidebar-divider {
+/* Sidebar, Review and Notes dividers; same look as .pane-divider. */
+.resize-handle {
   flex: 0 0 5px;
   align-self: stretch;
   cursor: col-resize;
   background: var(--border);
 }
-.sidebar-divider:hover {
+.resize-handle:is(:hover, :focus-visible) {
   background: var(--accent);
 }
 
@@ -1475,8 +1475,10 @@ kbd {
 
 /* ---- Terminal stack (all panes mounted; only active visible) ---- */
 .terminal-stack {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 0;
+  /* Review and Notes give up width first, down to their 280px. The other 13px are
+     the 5px handle and the padding here, which min-width leaves out. */
+  min-width: min(360px, 100% - 293px);
   min-height: 0;
   position: relative;
   padding: 4px;
@@ -1490,11 +1492,10 @@ kbd {
 }
 
 .notes-panel {
-  flex: 0 0 300px;
-  width: 300px;
+  flex: 0 1 var(--review-width, 460px);
+  min-width: 280px;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--border);
 }
 
 .notes-textarea {
@@ -1693,11 +1694,9 @@ kbd {
 .diff-panel {
   display: flex;
   flex-direction: column;
-  flex: 0 0 460px;
-  width: 460px;
-  min-width: 320px;
+  flex: 0 1 var(--review-width, 460px);
+  min-width: 280px;
   overflow: auto;
-  border-left: 1px solid var(--border);
   background: var(--bg);
   font-size: var(--t-sm);
 }
@@ -1724,10 +1723,95 @@ kbd {
   color: var(--fg-muted);
   font-size: var(--t-sm);
 }
+.diff-panel .panel-head {
+  flex-basis: auto;
+  min-height: 44px;
+}
 .diff-panel-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  padding: 7px 0;
+}
+.send-drafts {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+.send-review {
+  position: relative;
+}
+/* Above .ctx-menu-backdrop. */
+.send-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 184px;
+  max-width: 280px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+}
+.send-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ctl);
+  padding: 0 8px;
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  font-size: var(--t-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.send-menu button:is(:hover, :focus) {
+  background: var(--selection);
+  color: var(--selection-fg);
+}
+.send-menu-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.send-menu-state {
+  flex: 0 0 auto;
+  font-size: var(--t-xs);
+}
+/* As high as a file row, whatever is in it. */
+.diff-base-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding-left: 14px;
+}
+.diff-base-row .diff-check {
+  margin-left: auto;
+  padding-left: 0;
+}
+.diff-base {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg-muted);
+  white-space: nowrap;
 }
 .diff-empty,
 .diff-loading {
@@ -1743,7 +1827,8 @@ kbd {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 32px;
   padding: 0 14px;
   background: none;
@@ -1753,10 +1838,34 @@ kbd {
   text-align: left;
   font: inherit;
 }
-.diff-file:hover {
+/* The checkbox is beside the button that opens the file, not in it. */
+.diff-file-row {
+  display: flex;
+  align-items: center;
+}
+.diff-changed {
+  color: var(--yellow);
+  font-size: var(--t-xs);
+}
+.diff-check {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 14px 0 8px;
+  color: var(--fg-muted);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.diff-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.diff-file-row:hover {
   background: var(--bg-hover);
 }
-.diff-file.selected {
+.diff-file-row.selected {
   background: var(--selection);
 }
 .diff-file-path {
@@ -1860,6 +1969,11 @@ kbd {
   flex: 1;
   overflow-x: auto;
 }
+.diff-wrap .diff-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .diff-comment {
   display: flex;
   gap: 8px;
@@ -1876,10 +1990,44 @@ kbd {
   padding: 4px 0;
   white-space: pre-wrap;
 }
+/* The text on lines of its own, above what can be done with it. */
+.diff-comment-sent {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.diff-comment-sent .diff-comment-body {
+  flex-basis: 100%;
+}
+.diff-sent-mark {
+  margin-right: auto;
+  color: var(--fg-muted);
+  font-size: var(--t-xs);
+}
+.diff-resolved {
+  margin: 2px 8px 2px 7em;
+  color: var(--fg-muted);
+  font-family: var(--ui);
+  font-size: var(--t-xs);
+}
+.diff-resolved summary {
+  cursor: pointer;
+}
+.diff-resolved .diff-comment {
+  margin: 2px 0;
+  color: var(--fg);
+  font-size: var(--t-sm);
+}
 .diff-draft-mark {
   flex-shrink: 0;
   color: var(--yellow);
   font-size: var(--t-xs);
+}
+.diff-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-left: auto;
 }
 .btn + .diff-draft-mark {
   margin-left: 8px;
@@ -1913,10 +2061,144 @@ kbd {
 }
 /* No line-number gutter above the hunks, so the file-level editor/comments
  * don't inherit the 7em indent that lines up line comments under it. */
-.diff-file-comment .diff-comment,
+.diff-file-comment :is(.diff-comment, .diff-resolved),
 .diff-file-comment .diff-comment-editor {
   margin-left: 0;
 }
+/* A comment away from its line, below the code it was about. */
+.diff-detached {
+  padding: 4px 14px;
+}
+.diff-detached :is(.diff-comment, .diff-resolved),
+.diff-detached .diff-comment-editor {
+  margin-left: 0;
+  margin-right: 0;
+}
+.diff-view > .diff-detached + .diff-comment-editor {
+  margin: 0 14px 8px;
+}
+.diff-old-place {
+  display: flex;
+  gap: 8px;
+  color: var(--fg-muted);
+  font-family: var(--ui);
+  font-size: var(--t-xs);
+}
+.diff-old-place code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-view > .diff-unplaced-title {
+  margin: 0;
+  padding: 6px 14px 2px;
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+}
+.diff-gone {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.diff-group h3,
+.diff-gone h3,
+.commit-box h3 {
+  margin: 0;
+  padding: 4px 14px;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.diff-gone-file {
+  padding: 4px 14px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+/* ---- Commit and push, at the end of Review ---- */
+.commit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+.commit-box h3 {
+  padding: 0;
+}
+.commit-box p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.commit-box > .btn {
+  align-self: flex-start;
+}
+.commit-files {
+  max-height: 168px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.commit-files label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  cursor: pointer;
+}
+.commit-files input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.commit-path {
+  flex: 1;
+  min-width: 0;
+  line-height: var(--ctl-row);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+.commit-box textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.commit-warning {
+  color: var(--yellow);
+}
+/* What git or a hook printed, which can be long. */
+.commit-error {
+  max-height: 200px;
+  overflow-y: auto;
+  color: var(--red);
+  white-space: pre-wrap;
+}
+.commit-note {
+  color: var(--fg-muted);
+  font-size: var(--t-xs);
+}
+/* On a line of its own, below the path. */
+.commit-files .commit-note {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  padding: 0 0 4px 21px;
+}
+.commit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .runtime-status {
   padding: 4px 8px;
   font-size: var(--t-sm);

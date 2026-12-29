@@ -4,7 +4,7 @@
 //! output of `git worktree list` gives exact semantics that are stable across
 //! git versions — more reliable here than libgit2's partial worktree API.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::model::{Worktree, WorktreeStatus};
@@ -19,21 +19,39 @@ fn configure_no_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn configure_no_window(_cmd: &mut Command) {}
 
-/// Run `git -C <repo> <args...>` to completion, whatever its exit status.
-fn git_output(repo: &str, args: &[&str]) -> Result<Output, String> {
+fn git_command(repo: &str, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(repo).args(args);
     configure_no_window(&mut cmd);
+    cmd
+}
+
+/// Run a command to completion, whatever its exit status.
+fn output_of(mut cmd: Command) -> Result<Output, String> {
     cmd.output().map_err(|e| format!("failed to run git (is it on PATH?): {e}"))
 }
 
-/// Run `git -C <repo> <args...>` and return stdout, or stderr as the error.
-fn run_git(repo: &str, args: &[&str]) -> Result<String, String> {
-    let output = git_output(repo, args)?;
+/// stdout, or stderr as the error.
+fn stdout_of(cmd: Command) -> Result<String, String> {
+    let output = output_of(cmd)?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Run `git -C <repo> <args...>` and return stdout, or stderr as the error.
+fn run_git(repo: &str, args: &[&str]) -> Result<String, String> {
+    stdout_of(git_command(repo, args))
+}
+
+/// `run_git` for what a refresh runs in the background. Git then doesn't save file
+/// times in the index, whose lock could make a git command that an agent runs at
+/// that moment fail.
+fn run_git_unlocked(repo: &str, args: &[&str]) -> Result<String, String> {
+    let mut cmd = git_command(repo, args);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    stdout_of(cmd)
 }
 
 /// Repo-detection heuristic: a working tree has a `.git` entry
@@ -44,6 +62,13 @@ pub fn is_git_repository(path: &Path) -> bool {
         return true;
     }
     path.join("HEAD").exists() && path.join("objects").exists() && path.join("refs").exists()
+}
+
+/// The git directory shared by all worktrees of the repository that `path` is in.
+pub fn common_dir(path: &str) -> Option<PathBuf> {
+    let out = run_git(path, &["rev-parse", "--git-common-dir"]).ok()?;
+    // Relative to `path` in the main worktree.
+    Some(Path::new(path).join(out.trim_end_matches(['\r', '\n'])))
 }
 
 fn make_worktree(repo_id: &str, path: String, branch: Option<String>, is_primary: bool) -> Worktree {
@@ -102,7 +127,7 @@ pub fn list_worktrees(repo_path: &str, repo_id: &str) -> Result<Vec<Worktree>, S
 /// Whether `branch` is a local branch. An error means git couldn't tell.
 fn branch_exists(repo_path: &str, branch: &str) -> Result<bool, String> {
     let reference = format!("refs/heads/{branch}");
-    let output = git_output(repo_path, &["show-ref", "--verify", "--quiet", &reference])?;
+    let output = output_of(git_command(repo_path, &["show-ref", "--verify", "--quiet", &reference]))?;
     match output.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
@@ -177,7 +202,7 @@ pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<(), Strin
 
 /// Commits ahead/behind the branch's upstream. (0, 0) when there is no upstream.
 fn ahead_behind(path: &str) -> (usize, usize) {
-    match run_git(path, &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]) {
+    match run_git_unlocked(path, &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]) {
         Ok(out) => {
             // Output is "<behind>\t<ahead>" (left = upstream-only, right = HEAD-only).
             let mut it = out.split_whitespace();
@@ -191,14 +216,14 @@ fn ahead_behind(path: &str) -> (usize, usize) {
 
 /// Full live status for a worktree: branch, dirty count, ahead/behind, last commit.
 pub fn worktree_status(path: &str) -> Result<WorktreeStatus, String> {
-    let branch = run_git(path, &["rev-parse", "--abbrev-ref", "HEAD"])
+    let branch = run_git_unlocked(path, &["rev-parse", "--abbrev-ref", "HEAD"])
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != "HEAD");
-    let status = run_git(path, &["status", "--porcelain"])?;
+    let status = run_git_unlocked(path, &["status", "--porcelain"])?;
     let dirty = status.lines().filter(|l| !l.trim().is_empty()).count();
     let (ahead, behind) = ahead_behind(path);
-    let last_commit = run_git(path, &["log", "-1", "--pretty=%h %s"])
+    let last_commit = run_git_unlocked(path, &["log", "-1", "--pretty=%h %s"])
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -455,6 +480,20 @@ mod base_branch_tests {
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-m", "other"]);
         (base, repo)
+    }
+
+    #[test]
+    fn reading_the_status_does_not_write_the_index() {
+        let (base, repo) = repo_on_other("nolock");
+        // Same text, other times: git would like to save them in the index.
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+        fs::File::options().write(true).open(repo.join("a.txt")).unwrap().set_modified(old).unwrap();
+        let index = || fs::read(repo.join(".git").join("index")).unwrap();
+        let before = index();
+        assert_eq!(worktree_status(&repo.to_string_lossy()).unwrap().dirty, 0);
+        assert!(index() == before, "a lock on the index can make an agent's git command fail");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

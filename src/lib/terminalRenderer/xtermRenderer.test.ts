@@ -40,7 +40,8 @@ describe("production xterm adapter", () => {
     expect(renderer.serializeStyledHistory()).toEqual({ status: "supported", value: "\x1b[31mstyled" });
     const title = vi.fn(); renderer.onTitleChange(title); expect(term.onTitleChange).toHaveBeenCalledWith(title);
     const input = vi.fn(); renderer.onData(input); expect(term.onData).toHaveBeenCalledWith(input);
-    term.modes.mouseTrackingMode = "sgr"; expect(renderer.isMouseTracking()).toBe(true); renderer.dispose();
+    term.modes.mouseTrackingMode = "sgr"; expect(renderer.isMouseTracking()).toBe(true);
+    term.modes.bracketedPasteMode = true; expect(renderer.isBracketedPaste()).toBe(true); renderer.dispose();
   });
   it("updates appearance and WebGL without recreating the terminal and never fits 0x0", () => {
     const host = { ...parent }; const renderer = createXtermRenderer(host); const term = mocks.terms[0];

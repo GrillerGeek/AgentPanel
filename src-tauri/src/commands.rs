@@ -1,6 +1,7 @@
 //! Tauri command surface for repositories and worktrees (the frontend's API
 //! into the Rust core).
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -9,7 +10,8 @@ use tauri::{AppHandle, State};
 use crate::diff;
 use crate::git;
 use crate::gh;
-use crate::model::{DiffFile, PrInfo, Repository, Worktree, WorktreeStatus};
+use crate::model::{DiffBase, DiffFile, PrInfo, PushTarget, Repository, Uncommitted, Worktree, WorktreeStatus};
+use crate::publish;
 use crate::store::{self, AppStore};
 
 /// On Windows, prevent a console window from flashing for the editor subprocess.
@@ -338,8 +340,18 @@ pub async fn delete_worktree(
 /// `git` several times and reads every untracked file, and the review panel
 /// refreshes on every file-watcher event, precisely while an agent is writing.
 #[tauri::command]
-pub async fn worktree_diff(path: String) -> Result<Vec<DiffFile>, String> {
-    tauri::async_runtime::spawn_blocking(move || diff::diff_files(&path))
+pub async fn worktree_diff(path: String, base: Option<String>) -> Result<Vec<DiffFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || diff::diff_files(&path, base.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// What a worktree's review is compared with.
+///
+/// Off the main thread for the same reason as `worktree_diff`.
+#[tauri::command]
+pub async fn worktree_diff_base(path: String) -> Result<DiffBase, String> {
+    tauri::async_runtime::spawn_blocking(move || diff::diff_base(&path))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -348,8 +360,52 @@ pub async fn worktree_diff(path: String) -> Result<Vec<DiffFile>, String> {
 ///
 /// Off the main thread for the same reason as `worktree_diff`.
 #[tauri::command]
-pub async fn worktree_file_patch(path: String, file: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || diff::diff_file_patch(&path, &file))
+pub async fn worktree_file_patch(path: String, file: String, base: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || diff::diff_file_patch(&path, &file, base.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The files that can be committed in a worktree.
+///
+/// Off the main thread for the same reason as `worktree_diff`.
+#[tauri::command]
+pub async fn worktree_uncommitted(path: String) -> Result<Uncommitted, String> {
+    tauri::async_runtime::spawn_blocking(move || publish::uncommitted(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Commit some files of a worktree and return the short hash. `env` is what a terminal
+/// gets, for the hooks.
+///
+/// Off the main thread, like `worktree_diff`: hooks can take minutes.
+#[tauri::command]
+pub async fn commit_files(
+    path: String,
+    files: Vec<String>,
+    message: String,
+    env: Option<HashMap<String, String>>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || publish::commit_files(&path, &files, &message, &env.unwrap_or_default()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Where `push_branch` would push a worktree's branch.
+#[tauri::command]
+pub async fn push_target(path: String) -> Result<PushTarget, String> {
+    tauri::async_runtime::spawn_blocking(move || publish::push_target(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Push a worktree's branch to the target that the user confirmed.
+///
+/// Off the main thread, like `worktree_pr`, since it waits for the network.
+#[tauri::command]
+pub async fn push_branch(path: String, target: PushTarget, env: Option<HashMap<String, String>>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || publish::push_branch(&path, &target, &env.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }

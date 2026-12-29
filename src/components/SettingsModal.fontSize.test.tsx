@@ -22,3 +22,13 @@ describe("SettingsModal font size", () => {
     expect(useStore.getState().settings.fontSize).toBe(20);
   });
 });
+
+describe("SettingsModal wrap long lines", () => {
+  it("applies at once, without Save", async () => {
+    render(<SettingsModal onClose={vi.fn()} />);
+    const box = screen.getByRole("checkbox", { name: "Wrap long lines in Review" });
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    expect(useStore.getState().settings.wrapDiff).toBe(false);
+  });
+});

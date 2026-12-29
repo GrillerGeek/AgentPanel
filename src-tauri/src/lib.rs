@@ -10,6 +10,7 @@ mod remote_projects;
 mod remote_worktrees;
 mod model;
 mod pty;
+mod publish;
 mod scrollback;
 mod shells;
 mod store;
@@ -284,7 +285,7 @@ pub fn run() {
         .manage(pty::PtyManager::default())
         .manage(herdr_commands::HerdrManager::default())
         .manage(AppStore::default())
-        .manage(WatcherState::default())
+        .manage(<WatcherState>::default())
         .setup(|app| {
             // Load persisted repositories into the in-memory store.
             let handle = app.handle().clone();
@@ -296,6 +297,7 @@ pub fn run() {
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
+            pty::pty_foreground_busy,
             pty::pty_close,
             pty::detect_login_path,
             herdr_commands::herdr_open,
@@ -326,8 +328,13 @@ pub fn run() {
             commands::worktree_status,
             commands::worktree_pr,
             commands::worktree_diff,
+            commands::worktree_diff_base,
             commands::worktree_file_patch,
             commands::worktree_files,
+            commands::worktree_uncommitted,
+            commands::commit_files,
+            commands::push_target,
+            commands::push_branch,
             commands::open_in_editor,
             commands::updater_supported,
             watcher::set_watched_paths,
