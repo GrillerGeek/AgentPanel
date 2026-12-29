@@ -25,7 +25,7 @@ vi.mock("./Terminal", async () => {
   return {
     TerminalPane: ({ paneId }: { paneId: string }) => {
       const field = useRef<HTMLTextAreaElement>(null);
-      useEffect(() => registerPaneFocus(paneId, () => { mocks.paneFocus(paneId); field.current?.focus(); }), [paneId]);
+      useEffect(() => registerPaneFocus(paneId, () => { mocks.paneFocus(paneId); field.current?.focus(); return true; }), [paneId]);
       return <div data-pane={paneId}><textarea ref={field} aria-label={paneId} /></div>;
     },
   };
@@ -124,6 +124,72 @@ describe("back to the terminal", () => {
     focus(button("Notes"));
     fireEvent.click(button("Notes"));
     expect(button("Notes")).toHaveFocus();
+  });
+});
+
+describe("a held key that closed something", () => {
+  /** Press `key` on what has the focus, then hold it, then press it again. What pane p1 hears. */
+  async function hold(key: string, more = {}) {
+    const heard: string[] = [];
+    pane("p1").addEventListener("keydown", (e) => heard.push(e.repeat ? "repeat" : "press"));
+    fireEvent.keyDown(document.activeElement!, { key, ...more });
+    await waitFor(() => expect(pane("p1")).toHaveFocus());
+    expect(fireEvent.keyDown(pane("p1"), { key, repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(pane("p1"), { key, repeat: true })).toBe(false);
+    expect(heard).toEqual([]);
+    fireEvent.keyUp(pane("p1"), { key });
+    fireEvent.keyDown(pane("p1"), { key });
+    fireEvent.keyDown(pane("p1"), { key, repeat: true });
+    expect(heard).toEqual(["press", "repeat"]);
+  }
+
+  it.each(["Enter", "Escape"])("does not reach the terminal after a rename: %s", async (key) => {
+    openTabMenu();
+    await hold(key);
+  });
+
+  it.each(["Enter", "Escape"])("does not reach the terminal after the palette: %s", async (key) => {
+    focus(pane("p1"));
+    await openPalette();
+    await userEvent.keyboard("toggle notes");
+    await hold(key);
+  });
+
+  it("does not reach the terminal after a button in a dialog", async () => {
+    focus(pane("p1"));
+    act(() => void s().requestConfirm({ message: "Close?" }));
+    const confirm = button("Confirm");
+    confirm.addEventListener("keydown", () => confirm.click()); // as the browser does for Enter
+    await hold("Enter");
+  });
+});
+
+describe("closing what has the focus", () => {
+  it("goes to the other pane of the split", () => {
+    focus(pane("p2"));
+    act(() => s().closePane("t1", "p2"));
+    expect(pane("p1")).toHaveFocus();
+  });
+
+  it("goes to the other pane from the close button too", () => {
+    focus(button("Close right pane"));
+    act(() => s().closePane("t1", "p2"));
+    expect(pane("p1")).toHaveFocus();
+  });
+
+  it("goes to the terminal of the tab that becomes active", () => {
+    act(() => useStore.setState((st) => ({
+      terminals: [{ ...st.terminals[0], id: "t0", panes: [{ id: "p0" }] }, ...st.terminals],
+    })));
+    focus(pane("p1"));
+    act(() => s().closeTab("t1"));
+    expect(pane("p0")).toHaveFocus();
+  });
+
+  it("leaves the focus alone when it is elsewhere", () => {
+    focus(button("Machines & terminals"));
+    act(() => s().closePane("t1", "p2"));
+    expect(button("Machines & terminals")).toHaveFocus();
   });
 });
 

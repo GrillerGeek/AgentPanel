@@ -38,21 +38,37 @@ const onKey = (e: KeyboardEvent) => {
   if (e.key !== "Escape") return;
   e.preventDefault(); // or macOS also leaves full screen
   if (e.repeat) return; // one press closes one modal
-  window.addEventListener("keydown", swallowRepeats, { capture: true });
+  swallowHeldKey();
   topOf([...openModals])?.onClose.current();
 };
 
-/** Outlives the modals: a key still held after closing the last one must not
- *  leave full screen or reach the terminal. The next press ends it. */
-const swallowRepeats = (e: KeyboardEvent) => {
-  if (e.key !== "Escape") return;
-  if (e.repeat) {
+/** The key that is down, and the one whose repeats go nowhere. */
+let held: string | null = null;
+let swallowed: string | null = null;
+
+/** Call this when something closes or gives the focus away: if a key did that and
+ *  is still held, its repeats must not reach what has the focus next, such as the
+ *  terminal, or leave full screen. Ends when the key is released or pressed again. */
+export function swallowHeldKey() {
+  swallowed = held;
+}
+
+// Lower case, since releasing Shift first changes it.
+window.addEventListener("keydown", (e) => {
+  const key = e.key.toLowerCase();
+  if (!e.repeat) {
+    held = key;
+    if (swallowed === key) swallowed = null;
+  } else if (swallowed === key) {
     e.preventDefault();
     e.stopPropagation();
-  } else {
-    window.removeEventListener("keydown", swallowRepeats, { capture: true });
   }
-};
+}, { capture: true });
+window.addEventListener("keyup", (e) => {
+  const key = e.key.toLowerCase();
+  if (held === key) held = null;
+  if (swallowed === key) swallowed = null;
+}, { capture: true });
 
 /**
  * Close a modal on Escape, only the top one if several are open. Every modal,

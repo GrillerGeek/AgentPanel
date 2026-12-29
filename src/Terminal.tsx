@@ -16,7 +16,8 @@ import {
 import { useStore } from "./state/store";
 import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteCommandRun, noteProgramReport, noteShellConnected, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
 import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
-import { registerPaneFocus } from "./lib/focusRegions";
+import { focusActiveTerminal, registerPaneFocus } from "./lib/focusRegions";
+import { swallowHeldKey } from "./lib/useEscapeToClose";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
 import { IS_MAC } from "./lib/platform";
@@ -99,6 +100,8 @@ export function TerminalPane({
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<TerminalRenderer | null>(null);
   const sessionRef = useRef<TerminalConnection | null>(null);
+  /** Retry or Reconnect, there while the terminal is not usable. */
+  const retryRef = useRef<HTMLButtonElement>(null);
   const [connectionError, setConnectionError] = useState("");
   const [reconnect, setReconnect] = useState(0);
   /** A local shell is there to run a command (see `runInPane`). */
@@ -120,6 +123,14 @@ export function TerminalPane({
   const updateSettings = useStore((s) => s.updateSettings);
   // WebGL is attached only when the pane is both enabled and visible.
   const webglWanted = webglEnabled && active;
+
+  /** Focus the terminal, or if it failed the button that tries again. */
+  const focusTerminal = () => {
+    swallowHeldKey();
+    const target = retryRef.current ?? termRef.current;
+    target?.focus();
+    return !!target;
+  };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -176,6 +187,10 @@ export function TerminalPane({
     let connection: TerminalConnection | null = null;
     let ready = false;
     let lost = false;
+    if (retryRef.current === document.activeElement) {
+      swallowHeldKey();
+      term.focus(); // the button goes now
+    }
     setConnectionError("");
     setHistoryRestored(false);
     const shellGone = () => {
@@ -294,7 +309,7 @@ export function TerminalPane({
         // Anything typed or pasted now is dropped (see onData below).
         if (!connection || !ready || useStore.getState().confirmState) throw new Error("not taking input");
         term.paste(text);
-      }, { focus: () => term.focus(), bracketedPaste: () => term.isBracketedPaste() });
+      }, { focus: focusTerminal, bracketedPaste: () => term.isBracketedPaste() });
 
       const env = runtime?.attachOnly || runtime?.target ? null : await resolveSpawnEnv(shell, terminalEnv, syncLoginPath);
       // Persist retry semantics before sending a possibly creating request.
@@ -321,7 +336,7 @@ export function TerminalPane({
         registerPaneShell(paneId, (command) => {
           noteCommandRun(paneId);
           void opened.write(command + "\r").catch(failedInput);
-          term.focus();
+          focusTerminal();
         });
         setShellConnected(true);
       }
@@ -452,17 +467,17 @@ export function TerminalPane({
     termRef.current?.setAppearance({ theme: xtermThemeFor(schemeBySlug(themeSlug)) });
   }, [themeSlug]);
 
-  // Focus this terminal when its tab becomes active, so keystrokes go straight
-  // to it without a click. (A short rAF lets the host become visible first.)
+  // Focus the tab when it becomes active, on the pane that last had the focus, so
+  // keystrokes go straight to it without a click. (A short rAF lets the host become visible first.)
   useEffect(() => {
     if (!autoFocus) return;
-    const id = requestAnimationFrame(() => termRef.current?.focus());
+    const id = requestAnimationFrame(focusActiveTerminal);
     return () => cancelAnimationFrame(id);
   }, [autoFocus]);
 
   // After the effect that makes the terminal, and kept through a reconnect.
   useEffect(() => {
-    if (paneId) return registerPaneFocus(paneId, () => termRef.current?.focus());
+    if (paneId) return registerPaneFocus(paneId, focusTerminal);
   }, [paneId]);
 
   const runSearch = (q: string, prev = false) => {
@@ -472,18 +487,18 @@ export function TerminalPane({
   const closeSearch = () => {
     setSearchOpen(false);
     termRef.current?.clearSearch();
-    termRef.current?.focus();
+    focusTerminal();
   };
 
   return (
     <div className="terminal-pane-wrap" data-pane={paneId}>
       {!runtime && connectionError && <div className="runtime-status" role="alert">
-        {connectionError} <Button onClick={() => setReconnect((n) => n + 1)}>Retry</Button>
+        {connectionError} <Button ref={retryRef} onClick={() => setReconnect((n) => n + 1)}>Retry</Button>
       </div>}
       {runtime && <div className="runtime-status" role="status">
         Herdr core · {runtime.session}
         {(runtime.attachOnly || runtime.target) && <> · {locationLabel} · closing detaches</>}
-        {connectionError && <> — {connectionError} <Button onClick={() => setReconnect((n) => n + 1)}>Reconnect</Button></>}
+        {connectionError && <> — {connectionError} <Button ref={retryRef} onClick={() => setReconnect((n) => n + 1)}>Reconnect</Button></>}
       </div>}
       {searchOpen && (
         <div className="term-search" onPointerDown={(e) => e.stopPropagation()}>
@@ -519,7 +534,7 @@ export function TerminalPane({
           paneId={paneId}
           connected={shellConnected}
           historyRestored={historyRestored}
-          onDismiss={() => termRef.current?.focus()}
+          onDismiss={focusTerminal}
         />
       )}
     </div>

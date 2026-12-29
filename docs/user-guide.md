@@ -209,7 +209,9 @@ In every dialog, including Settings and the command palette, **Tab** and **Shift
 it until you close it, and **Escape** closes it. The keyboard then goes back to where it was
 before. If that is gone, as after removing a repository, it goes to the terminal, or without one to
 the first control in the sidebar. Renaming or coloring a tab, and hiding Review or Notes while you
-are in it, also put you back in the terminal.
+are in it, also put you back in the terminal. Closing a pane puts you in the other one, and going to
+a split tab puts you in the pane you last used there. If a terminal failed, you land on its **Retry**
+or **Reconnect** button. Holding the key that closed something does not type into the terminal.
 
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
 **Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { focusActiveTerminal } from "./focusRegions";
 import { tabStops } from "./tabStops";
-import { setTrap, topTrap } from "./useEscapeToClose";
+import { setTrap, swallowHeldKey, topTrap } from "./useEscapeToClose";
 
 /** Where the focus goes when what should get it back is gone: the terminal, or
  *  without one the first control in the sidebar. */
@@ -60,6 +60,7 @@ function whenRemoved(el: Element, then: () => void) {
  *  dialog. Not if the focus has already left `closing`: a command from the
  *  palette can put it somewhere before the palette closes. */
 function returnFocus(targets: HTMLElement[], fallback: () => void, closing: HTMLElement) {
+  swallowHeldKey();
   const top = topTrap()?.dialog;
   const before = document.activeElement;
   if (top ? top.contains(before) : before && before !== document.body && !closing.contains(before)) return;
@@ -112,7 +113,7 @@ export function useFocusTrap(
   }, []);
 }
 
-/** For a panel beside the terminal: when it goes with the focus in it, or with
+/** For a pane, or a panel beside the terminal: when it goes with the focus in it, or with
  *  the focus nowhere, as after a click on a button in WebKit, use focusFallback. */
 export function useFocusAfterClose(ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {

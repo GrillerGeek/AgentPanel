@@ -138,6 +138,35 @@ describe("TerminalPane renderer boundary", () => {
     expect(focusActiveTerminal()).toBe(true); expect(mocks.term.focus).toHaveBeenCalledOnce();
     view.unmount(); expect(focusActiveTerminal()).toBe(false);
   });
+  it("focuses Retry instead of a terminal that failed, and the terminal again once retried", async () => {
+    mocks.state.terminals = [{ id: "t1", panes: [{ id: "pane" }] }]; mocks.state.activeTabId = "t1";
+    mocks.term.restoreStyledHistory.mockResolvedValueOnce({ status: "unsupported", reason: "bad saved grid" });
+    const view = render(<TerminalPane paneId="pane" />); await settle();
+    expect(focusActiveTerminal()).toBe(true); expect(mocks.term.focus).not.toHaveBeenCalled();
+    const retry = view.getByRole("button", { name: "Retry" }); expect(retry).toHaveFocus();
+    fireEvent.click(retry); await settle();
+    expect(view.queryByRole("alert")).toBeNull(); expect(mocks.term.focus).toHaveBeenCalledOnce();
+  });
+  it("focuses the pane of a split that last had the focus when its tab is shown again", async () => {
+    const frames: (() => void)[] = []; vi.stubGlobal("requestAnimationFrame", vi.fn((run: () => void) => frames.push(run)));
+    mocks.state.terminals = [{ id: "t1", panes: [{ id: "left" }, { id: "right" }] }]; mocks.state.activeTabId = "t1";
+    const [left, right] = [vi.fn(), vi.fn()];
+    mocks.factory.mockReturnValueOnce({ ...mocks.term, focus: left }).mockReturnValueOnce({ ...mocks.term, focus: right });
+    const split = (active: boolean) => <><TerminalPane paneId="left" active={active} autoFocus={active} /><TerminalPane paneId="right" active={active} /></>;
+    const view = render(split(true)); await settle();
+    frames.splice(0).forEach((run) => run()); expect(left).toHaveBeenCalledOnce(); expect(right).not.toHaveBeenCalled();
+    fireEvent.focusIn(view.container.querySelector("[data-pane=right]")!);
+    view.rerender(split(false)); view.rerender(split(true));
+    frames.splice(0).forEach((run) => run()); expect(right).toHaveBeenCalledOnce(); expect(left).toHaveBeenCalledOnce();
+  });
+  it("keeps a held Escape that closed find from the program", async () => {
+    const view = render(<TerminalPane paneId="pane" />); await settle();
+    act(() => { mocks.term.setKeyHandler.mock.calls[0][0](new KeyboardEvent("keydown", { key: "f", ctrlKey: true })); });
+    fireEvent.keyDown(view.getByPlaceholderText("Find in terminal"), { key: "Escape" });
+    const terminal = view.container.querySelector(".terminal-pane")!;
+    expect(fireEvent.keyDown(terminal, { key: "Escape", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(terminal, { key: "Escape" })).toBe(true);
+  });
   it("marks the pane as an agent only when its command was started", async () => {
     const view = render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
     expect(markAgentPane).toHaveBeenCalledExactlyOnceWith("pane", "claude");

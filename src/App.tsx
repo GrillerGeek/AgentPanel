@@ -1,5 +1,5 @@
-import { Fragment, lazy, Suspense, useEffect, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Sidebar } from "./components/Sidebar";
@@ -23,6 +23,7 @@ import { applyVersionWindowTitle } from "./lib/appInfo";
 import { IS_MAC } from "./lib/platform";
 import { cycleRegion } from "./lib/focusRegions";
 import { defaultShortcuts, matchAction } from "./lib/shortcuts";
+import { useFocusAfterClose } from "./lib/useFocusTrap";
 import "./App.css";
 
 // Lazy-loaded so the heavy xterm engine and on-demand modals are split out of
@@ -60,6 +61,13 @@ function PaneDivider({ onResize }: { onResize: (ratio: number) => void }) {
     window.addEventListener("pointerup", up);
   };
   return <div className="pane-divider" onPointerDown={onPointerDown} title="Drag to resize" />;
+}
+
+/** A pane with its close button. When it closes with the focus in it, that goes to the terminal left. */
+function PaneWrap({ style, children }: { style?: CSSProperties; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusAfterClose(ref);
+  return <div ref={ref} className="pane-wrap" style={style}>{children}</div>;
 }
 
 const SIDEBAR_MIN = 180;
@@ -433,8 +441,7 @@ function App() {
                             {paneIndex === 1 && (
                               <PaneDivider onResize={(r) => setSplitRatio(t.id, r)} />
                             )}
-                            <div
-                              className="pane-wrap"
+                            <PaneWrap
                               style={split ? { flexGrow: paneIndex === 0 ? ratio : 1 - ratio } : undefined}
                             >
                               {t.panes.length > 1 && (
@@ -459,7 +466,7 @@ function App() {
                                   autoFocus={t.id === activeTabId && paneIndex === 0}
                                 />
                               </PaneErrorBoundary>
-                            </div>
+                            </PaneWrap>
                           </Fragment>
                         );
                       })}

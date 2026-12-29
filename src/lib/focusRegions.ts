@@ -1,11 +1,12 @@
 import { useStore } from "../state/store";
 import { tabStops } from "./tabStops";
+import { swallowHeldKey } from "./useEscapeToClose";
 
 /** The areas of the window that F6 visits, in order: the values of `data-region`. */
 const REGIONS = ["sidebar", "tabs", "terminal", "panel"];
 
-/** How to focus the terminal of each pane that has loaded. */
-const paneFocus = new Map<string, () => void>();
+/** How to focus each pane that has loaded. */
+const paneFocus = new Map<string, () => boolean>();
 /** Those that had the focus, the last one first. */
 let recentPanes: string[] = [];
 /** What last had the focus in each region. */
@@ -13,6 +14,8 @@ const lastFocused = new Map<string, HTMLElement>();
 
 document.addEventListener("focusin", ({ target }) => {
   if (!(target instanceof HTMLElement)) return;
+  // Don't keep what was removed in memory.
+  for (const [name, el] of lastFocused) if (!el.isConnected) lastFocused.delete(name);
   const region = regionOf(target);
   if (region) lastFocused.set(region, target);
   const pane = target.closest<HTMLElement>("[data-pane]")?.dataset.pane;
@@ -21,8 +24,9 @@ document.addEventListener("focusin", ({ target }) => {
 
 const regionOf = (el: Element | null) => el?.closest<HTMLElement>("[data-region]")?.dataset.region;
 
-/** The pane's element needs `data-pane`. Returns the function that undoes this. */
-export function registerPaneFocus(paneId: string, focus: () => void): () => void {
+/** `focus` says whether it could. The pane's element needs `data-pane`. Returns
+ *  the function that undoes this. */
+export function registerPaneFocus(paneId: string, focus: () => boolean): () => void {
   paneFocus.set(paneId, focus);
   return () => {
     if (paneFocus.get(paneId) !== focus) return;
@@ -32,13 +36,13 @@ export function registerPaneFocus(paneId: string, focus: () => void): () => void
 }
 
 /** Focus the pane of the active tab that last had the focus, else its first.
- *  False if there is none, or it has not loaded yet. */
+ *  False if there is none, or it can't take the focus, as before it has loaded. */
 export function focusActiveTerminal(): boolean {
   const { terminals, activeTabId } = useStore.getState();
   const panes = terminals.find((t) => t.id === activeTabId)?.panes.map((p) => p.id) ?? [];
   const focus = paneFocus.get(recentPanes.find((id) => panes.includes(id)) ?? panes[0]);
-  focus?.();
-  return !!focus;
+  swallowHeldKey();
+  return focus?.() ?? false;
 }
 
 function focusRegion(name: string): boolean {

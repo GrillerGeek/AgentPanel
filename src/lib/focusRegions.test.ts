@@ -9,7 +9,7 @@ const activeId = () => document.activeElement!.id;
 const activeRegion = () => document.activeElement!.closest<HTMLElement>("[data-region]")?.dataset.region;
 
 /** A pane whose focus function focuses the field that stands for its terminal. */
-const loadPane = (id: string) => { unregister.push(registerPaneFocus(id, () => el(id).focus())); };
+const loadPane = (id: string) => { unregister.push(registerPaneFocus(id, () => { el(id).focus(); return true; })); };
 
 /** The named regions with two buttons each, except the terminal, which has panes p1 and p2. */
 function mountRegions(names: string[]) {
@@ -44,12 +44,18 @@ describe("focusActiveTerminal", () => {
 
   it("only looks at the active tab", () => {
     mountRegions(ALL);
-    const other = vi.fn();
+    const other = vi.fn(() => true);
     unregister.push(registerPaneFocus("p3", other));
     el("p2").focus();
     useStore.setState((s) => ({ terminals: [...s.terminals, { ...s.terminals[0], id: "t2", panes: [{ id: "p3" }] }], activeTabId: "t2" }));
     expect(focusActiveTerminal()).toBe(true);
     expect(other).toHaveBeenCalledOnce();
+  });
+
+  it("is false when the pane can't take the focus", () => {
+    mountRegions(ALL);
+    unregister.push(registerPaneFocus("p1", () => false));
+    expect(focusActiveTerminal()).toBe(false);
   });
 
   it("is false without a terminal, or before it has loaded", () => {
