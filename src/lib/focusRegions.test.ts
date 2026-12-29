@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "../state/store";
-import { cycleRegion, focusActiveTerminal, registerPaneFocus } from "./focusRegions";
+import { cycleRegion, focusActiveTerminal, focusShownTab, keepFocusOnTabs, registerPaneFocus } from "./focusRegions";
 
 const unregister: (() => void)[] = [];
 const el = (id: string) => document.getElementById(id)!;
@@ -65,7 +65,42 @@ describe("focusActiveTerminal", () => {
   });
 });
 
+describe("focusShownTab", () => {
+  it("focuses the terminal, but leaves the focus in the tab bar once when asked", () => {
+    mountRegions(ALL);
+    el("tabs1").focus();
+    keepFocusOnTabs("t1");
+    focusShownTab();
+    expect(activeId()).toBe("tabs1");
+    focusShownTab();
+    expect(activeId()).toBe("p1");
+  });
+
+  it("focuses the terminal if another tab became active, or the focus has left the tab bar", () => {
+    mountRegions(ALL);
+    el("tabs1").focus();
+    keepFocusOnTabs("t2");
+    focusShownTab();
+    expect(activeId()).toBe("p1");
+    el("sidebar1").focus();
+    keepFocusOnTabs("t1");
+    focusShownTab();
+    expect(activeId()).toBe("p1");
+  });
+});
+
 describe("cycleRegion", () => {
+  it("visits messages while there are any", () => {
+    mountRegions(["sidebar", "tabs", "terminal", "toasts"]);
+    el("p1").focus();
+    cycleRegion(1);
+    expect(activeRegion()).toBe("toasts");
+    document.querySelector("[data-region=toasts]")!.innerHTML = "";
+    el("p1").focus();
+    cycleRegion(1);
+    expect(activeRegion()).toBe("sidebar");
+  });
+
   it("visits the areas in order, both ways, and wraps round", () => {
     mountRegions(ALL);
     el("sidebar1").focus();

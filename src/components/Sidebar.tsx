@@ -5,12 +5,12 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { needsAttention, panesNeedAttention, sortWorktrees } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
+import { PrLink } from "./PrLink";
 import { normalizeBranchName } from "../lib/branchName";
 import { prStateLabel } from "../lib/prState";
 import { IS_WINDOWS } from "../lib/platform";
@@ -254,7 +254,7 @@ function RepoRow({
   const repoLabel = repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
 
   return (
-    <div className={`repo ${drag.draggingId === repo.id ? "dragging" : ""}`} data-repoid={repo.id}>
+    <li className={`repo ${drag.draggingId === repo.id ? "dragging" : ""}`} data-repoid={repo.id}>
       <div
         className="repo-header"
         onPointerDown={(e) => drag.onPointerDown(e, repo.id)}
@@ -263,7 +263,12 @@ function RepoRow({
         onPointerCancel={drag.onPointerUp}
         onClickCapture={drag.onClickCapture}
       >
-        <button className="disclosure" onClick={() => toggleExpand(repo.id)} title={repo.remote ? `${repo.remote.machine} · ${repo.path}` : repo.path}>
+        <button
+          className="disclosure"
+          aria-expanded={showWorktrees}
+          onClick={() => toggleExpand(repo.id)}
+          title={repo.remote ? `${repo.remote.machine} · ${repo.path}` : repo.path}
+        >
           <span className={`chevron ${expanded ? "open" : ""}`}><Icon name="chevron" /></span>
           <span className="repo-name">{repoLabel}</span>
           {!repo.isGit && <span className="badge">folder</span>}
@@ -288,12 +293,14 @@ function RepoRow({
           {repositoryError && <div className="muted" role="status">Worktrees unavailable: {repositoryError}. Existing entries may be stale.</div>}
           {worktrees === undefined && !repositoryError && <div className="muted">Loading…</div>}
           {worktrees?.length === 0 && <div className="muted">No worktrees</div>}
-          {rows.map((wt) => {
+          {rows.length > 0 && <ul className="row-list" role="list" aria-label={`Worktrees of ${repoLabel}`}>{rows.map((wt) => {
             const { ahead = 0, behind = 0, dirty = 0, lastCommit } = statuses[wt.id] ?? {};
             const sync = [ahead > 0 && `${ahead} ahead of upstream`, behind > 0 && `${behind} behind upstream`]
               .filter(Boolean).join(", ");
+            const changed = `${dirty} changed file${dirty === 1 ? "" : "s"}`;
+            const pr = prs[wt.id];
             return (
-              <div key={wt.id} className={`worktree-row ${activeWorktreeId === wt.id ? "selected" : ""}`}>
+              <li key={wt.id} className={`worktree-row ${activeWorktreeId === wt.id ? "selected" : ""}`}>
                 <button
                   className="worktree"
                   onClick={() => openWorktreeTerminal(wt)}
@@ -307,27 +314,24 @@ function RepoRow({
                     {wt.isPrimary && <span className="badge subtle">primary</span>}
                   </span>{" "}
                   {sync && (
-                    <span className="wt-sync" title={sync}>
+                    <span className="wt-sync" role="img" aria-label={sync} title={sync}>
                       {ahead > 0 && <span>↑{ahead}</span>}{" "}
                       {behind > 0 && <span>↓{behind}</span>}
                     </span>
                   )}{" "}
                   {dirty > 0 && (
-                    <span className="dirty" title={`${dirty} changed file${dirty === 1 ? "" : "s"}`}>●{dirty}</span>
+                    <span className="dirty" role="img" aria-label={changed} title={changed}>●{dirty}</span>
                   )}{" "}
                   {worktreeErrors[wt.id] && <span className="wt-unavailable" title={`Status unavailable: ${worktreeErrors[wt.id]}`}>Unavailable</span>}
                 </button>
-                {prs[wt.id] && (
-                  <span
-                    className={`pr pr-${prs[wt.id]!.checks}`}
-                    title={`PR #${prs[wt.id]!.number} · ${prStateLabel(prs[wt.id]!.state)} · checks: ${prs[wt.id]!.checks}\n${prs[wt.id]!.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void openUrl(prs[wt.id]!.url).catch(() => {});
-                    }}
+                {pr && (
+                  <PrLink
+                    pr={pr}
+                    className={`pr pr-${pr.checks}`}
+                    title={`PR #${pr.number} · ${prStateLabel(pr.state)} · checks: ${pr.checks}\n${pr.title}`}
                   >
-                    #{prs[wt.id]!.number}
-                  </span>
+                    #{pr.number}
+                  </PrLink>
                 )}
                 {!wt.isPrimary && (
                   <button
@@ -339,13 +343,13 @@ function RepoRow({
                     <Icon name="close" />
                   </button>
                 )}
-              </div>
+              </li>
             );
-          })}
+          })}</ul>}
           {repo.isGit && !filtering && <NewWorktreeForm repo={repo} />}
         </div>
       )}
-    </div>
+    </li>
   );
 }
 
@@ -544,8 +548,12 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
             </Button>
           </div>
         )}
-        {results.map(({ repo, rows, hidden }) =>
-          hidden ? null : <RepoRow key={repo.id} repo={repo} rows={rows} filtering={filtering} drag={repoDrag} />)}
+        {results.some((r) => !r.hidden) && (
+          <ul className="row-list" role="list" aria-label="Repositories">
+            {results.map(({ repo, rows, hidden }) =>
+              hidden ? null : <RepoRow key={repo.id} repo={repo} rows={rows} filtering={filtering} drag={repoDrag} />)}
+          </ul>
+        )}
         {filtering && repositories.length > 0 && results.every((r) => r.hidden) && (
           <div className="muted" role="status">{emptyText()}</div>
         )}

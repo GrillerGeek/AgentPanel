@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Sidebar } from "./components/Sidebar";
@@ -22,6 +22,7 @@ import { initTelemetry } from "./lib/telemetry";
 import { applyVersionWindowTitle } from "./lib/appInfo";
 import { IS_MAC } from "./lib/platform";
 import { cycleRegion } from "./lib/focusRegions";
+import { tabElementId, tabPanelId } from "./lib/tabLabels";
 import { defaultShortcuts, matchAction } from "./lib/shortcuts";
 import { useFocusAfterClose } from "./lib/useFocusTrap";
 import "./App.css";
@@ -43,15 +44,20 @@ const DiffPanel = lazy(() =>
   import("./components/DiffPanel").then((m) => ({ default: m.DiffPanel })),
 );
 
-/** Draggable divider between the two panes of a split tab. */
-function PaneDivider({ onResize }: { onResize: (ratio: number) => void }) {
+const SPLIT_MIN = 0.15;
+const SPLIT_MAX = 0.85;
+
+/** Divider between the two panes of a split tab, to drag or to move with the arrow
+ *  keys, Home and End. The terminals fit themselves to their new width. */
+function PaneDivider({ ratio, onResize }: { ratio: number; onResize: (ratio: number) => void }) {
+  const percent = Math.round(ratio * 100);
+  const resize = (to: number) => onResize(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, to)));
   const onPointerDown = (e: ReactPointerEvent) => {
     e.preventDefault();
     const host = e.currentTarget.parentElement as HTMLElement;
     const rect = host.getBoundingClientRect();
     const move = (ev: PointerEvent) => {
-      const r = (ev.clientX - rect.left) / rect.width;
-      onResize(Math.min(0.85, Math.max(0.15, r)));
+      resize((ev.clientX - rect.left) / rect.width);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -60,7 +66,32 @@ function PaneDivider({ onResize }: { onResize: (ratio: number) => void }) {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  return <div className="pane-divider" onPointerDown={onPointerDown} title="Drag to resize" />;
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const next = e.key === "ArrowLeft" ? (percent - 5) / 100
+      : e.key === "ArrowRight" ? (percent + 5) / 100
+      : e.key === "Home" ? SPLIT_MIN
+      : e.key === "End" ? SPLIT_MAX
+      : null;
+    if (next === null) return;
+    e.preventDefault();
+    resize(next);
+  };
+  return (
+    <div
+      className="pane-divider"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize panes"
+      aria-valuenow={percent}
+      aria-valuemin={SPLIT_MIN * 100}
+      aria-valuemax={SPLIT_MAX * 100}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      title="Drag to resize"
+    />
+  );
 }
 
 /** A pane with its close button. When it closes with the focus in it, that goes to the terminal left. */
@@ -428,7 +459,10 @@ function App() {
                   {terminals.map((t) => (
                     <div
                       key={t.id}
+                      id={tabPanelId(t.id)}
                       className="terminal-host"
+                      role="tabpanel"
+                      aria-labelledby={tabElementId(t.id)}
                       style={{ display: t.id === activeTabId ? "flex" : "none" }}
                     >
                       {t.panes.map((pane, paneIndex) => {
@@ -439,7 +473,7 @@ function App() {
                         return (
                           <Fragment key={pane.id}>
                             {paneIndex === 1 && (
-                              <PaneDivider onResize={(r) => setSplitRatio(t.id, r)} />
+                              <PaneDivider ratio={ratio} onResize={(r) => setSplitRatio(t.id, r)} />
                             )}
                             <PaneWrap
                               style={split ? { flexGrow: paneIndex === 0 ? ratio : 1 - ratio } : undefined}

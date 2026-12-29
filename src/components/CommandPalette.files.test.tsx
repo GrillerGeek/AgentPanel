@@ -45,7 +45,7 @@ describe("CommandPalette file mode", () => {
     activate();
     render(<CommandPalette mode="files" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
     await screen.findByText("src/state/store.ts");
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "tabbar" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "tabbar" } });
     expect(screen.getByText("src/components/TabBar.tsx")).toBeTruthy();
     expect(screen.queryByText("README.md")).toBeNull();
   });
@@ -55,8 +55,8 @@ describe("CommandPalette file mode", () => {
     const onClose = vi.fn();
     render(<CommandPalette mode="files" onClose={onClose} onOpenSettings={noop} onOpenPrDashboard={noop} />);
     await screen.findByText("src/state/store.ts");
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "tabbar" } });
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "tabbar" } });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
 
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("open_in_editor", {
@@ -99,7 +99,7 @@ describe("CommandPalette command mode", () => {
   it.each(["review", "diff"])("finds the Review panel by %s", (query) => {
     activate();
     render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: query } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: query } });
     expect(screen.getByText("Toggle Review panel (diff)")).toBeTruthy();
   });
 
@@ -107,7 +107,7 @@ describe("CommandPalette command mode", () => {
     activate();
     useStore.getState().updateSettings({ agentCommands: ["claude"] });
     render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "claude" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "claude" } });
     expect(screen.getByText("Run claude")).toBeInTheDocument();
     expect(screen.getByText("in a new terminal, or in this one if it can be reused")).toBeInTheDocument();
   });

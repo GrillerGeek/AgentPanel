@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
 import { fuzzyScore } from "../lib/fuzzy";
@@ -48,6 +48,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
 
   const [files, setFiles] = useState<string[]>([]);
   const editorCommand = useStore((s) => s.settings.editorCommand);
@@ -72,7 +73,8 @@ export function CommandPalette({
         cmds.push({ id: `agent:${cmd}`, title: `Run ${cmd}`, subtitle: "in a new terminal, or in this one if it can be reused", run: () => runAgentInActive(cmd) });
       }
       }
-      cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", run: () => requestCloseTab(activeTabId) });
+      cmds.push({ id: "rename-term", title: "Rename terminal…", run: () => useStore.getState().requestTabMenu(activeTabId) });
+      cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", run: () => void requestCloseTab(activeTabId) });
       if (activeWorktreeId) {
         cmds.push({
           id: "close-session",
@@ -193,6 +195,17 @@ export function CommandPalette({
     onClose();
   };
 
+  const options = mode === "files"
+    ? shownFiles.map((file) => ({ key: file, title: file, subtitle: undefined }))
+    : filtered.map((cmd) => ({ key: cmd.id, title: cmd.title, subtitle: cmd.subtitle }));
+  // Shown when it says more than the list does. Always there, for screen readers,
+  // which read it out whenever it changes.
+  const status = mode === "files" && (activeWorktree?.remote || remoteActive)
+    ? "Remote file opening is unavailable. Use Review or the remote terminal."
+    : options.length === 0 ? "No matches"
+    : truncated > 0 ? `Showing ${shownFiles.length} of ${filteredFiles.length} — keep typing to narrow`
+    : `${options.length} ${options.length === 1 ? "match" : "matches"}`;
+
   return (
     <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
       <div
@@ -207,14 +220,18 @@ export function CommandPalette({
         <input
           autoFocus
           className="palette-input"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={options.length > 0}
+          aria-controls={listId}
+          aria-activedescendant={options[selected] && `${listId}-${selected}`}
           placeholder={mode === "files" ? "Find a file in this worktree…" : "Jump to a worktree or run a command…"}
           value={query}
           onChange={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={(e) => {
-            const listLength = mode === "files" ? shownFiles.length : filtered.length;
             if (e.key === "ArrowDown") {
               e.preventDefault();
-              setSelected((i) => Math.min(i + 1, listLength - 1));
+              setSelected((i) => Math.max(0, Math.min(i + 1, options.length - 1)));
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setSelected((i) => Math.max(i - 1, 0));
@@ -225,44 +242,24 @@ export function CommandPalette({
           }}
         />
         <div className="palette-list" ref={listRef}>
-          {mode === "files" ? (
-            <>
-              {shownFiles.length === 0 && <div className="palette-empty">{activeWorktree?.remote || remoteActive
-                ? "Remote file opening is unavailable. Use Review or the remote terminal." : "No matches"}</div>}
-              {shownFiles.map((file, i) => (
-                <div
-                  key={file}
-                  data-idx={i}
-                  className={`palette-item ${i === selected ? "active" : ""}`}
-                  onMouseEnter={() => setSelected(i)}
-                  onClick={runSelected}
-                >
-                  <span className="palette-title">{file}</span>
-                </div>
-              ))}
-              {truncated > 0 && (
-                <div className="palette-empty">
-                  Showing {shownFiles.length} of {filteredFiles.length} — keep typing to narrow
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {filtered.length === 0 && <div className="palette-empty">No matches</div>}
-              {filtered.map((cmd, i) => (
-                <div
-                  key={cmd.id}
-                  data-idx={i}
-                  className={`palette-item ${i === selected ? "active" : ""}`}
-                  onMouseEnter={() => setSelected(i)}
-                  onClick={runSelected}
-                >
-                  <span className="palette-title">{cmd.title}</span>
-                  {cmd.subtitle && <span className="palette-subtitle">{cmd.subtitle}</span>}
-                </div>
-              ))}
-            </>
-          )}
+          <div role="listbox" id={listId} aria-label={mode === "files" ? "Files" : "Commands"}>
+            {options.map(({ key, title, subtitle }, i) => (
+              <div
+                key={key}
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === selected}
+                data-idx={i}
+                className={`palette-item ${i === selected ? "active" : ""}`}
+                onMouseEnter={() => setSelected(i)}
+                onClick={runSelected}
+              >
+                <span className="palette-title">{title}</span>{" "}
+                {subtitle && <span className="palette-subtitle">{subtitle}</span>}
+              </div>
+            ))}
+          </div>
+          <div role="status" className={options.length === 0 || truncated > 0 ? "palette-empty" : "visually-hidden"}>{status}</div>
         </div>
       </div>
     </div>

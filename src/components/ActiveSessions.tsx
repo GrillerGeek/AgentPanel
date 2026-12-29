@@ -61,7 +61,7 @@ export function ActiveSessions() {
           </button>
         )}
       </div>
-      <div className="session-list">
+      <ul className="session-list" role="list" aria-label="Sessions">
         {order.map((worktreeId) => {
           const remoteTab = terminals.find((t) => t.worktreeId === worktreeId && t.remote);
           const imported = terminals.find((t) => t.worktreeId === worktreeId && t.attachment);
@@ -74,9 +74,10 @@ export function ActiveSessions() {
           const state = stateByWorktree[worktreeId] ?? null;
           const active = worktreeId === activeWorktreeId;
           return (
-            <div key={worktreeId} className={`session-row ${active ? "active" : ""}`}>
+            <li key={worktreeId} className={`session-row ${active ? "active" : ""}`}>
               <button
                 className="session"
+                aria-current={active || undefined}
                 onClick={() => setActiveWorktree(worktreeId)}
                 title={
                   (imported ? `${imported.title}\n${imported.attachment!.machine} / ${imported.attachment!.session} / ${imported.cwd}` : repo ? `${repo} / ${branch}` : worktreeId) +
@@ -102,10 +103,10 @@ export function ActiveSessions() {
               >
                 <Icon name="close" />
               </button>
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </div>
   );
 }

@@ -1,27 +1,86 @@
+import { useEffect, useRef, useState } from "react";
+import { focusFallback } from "../lib/useFocusTrap";
+import { topTrap } from "../lib/useEscapeToClose";
 import { useStore } from "../state/store";
+import type { Toast } from "../types";
+import { Icon } from "./Icon";
 
+const SHOWN_MS = 6000;
+
+/** The messages in the corner. They vanish by themselves, but not while the focus or
+ *  the pointer is on them, and never take the focus. */
 export function Toasts() {
   const toasts = useStore((s) => s.toasts);
-  const dismiss = useStore((s) => s.dismissToast);
-  const setActiveTab = useStore((s) => s.setActiveTab);
-  if (toasts.length === 0) return null;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+
+  const close = (toast: Toast, go: boolean) => {
+    const { dismissToast, setActiveTab } = useStore.getState();
+    const hadFocus = !!boxRef.current?.contains(document.activeElement);
+    if (go && toast.focusTabId) setActiveTab(toast.focusTabId);
+    dismissToast(toast.id);
+    // What is removed under the pointer or with the focus doesn't report that they left.
+    setHovered(false);
+    setFocused(false);
+    if (!hadFocus) return;
+    const dialog = topTrap()?.dialog;
+    if (dialog) dialog.focus();
+    else focusFallback();
+  };
+
+  // Screen readers only notice new text in a region that was there before.
+  const announced = (kind: Toast["kind"]) => toasts.filter((t) => t.kind === kind).map((t) => <div key={t.id}>{t.message}</div>);
+
   return (
-    <div className="toasts">
+    <div
+      ref={boxRef}
+      className="toasts"
+      data-region="toasts"
+      role="group"
+      aria-label="Messages"
+      onPointerOver={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => setFocused(e.currentTarget.contains(e.relatedTarget))}
+    >
+      <div className="visually-hidden" role="status" aria-atomic={false}>{announced("info")}</div>
+      <div className="visually-hidden" role="alert" aria-atomic={false}>{announced("error")}</div>
       {toasts.map((t) => (
-        <div
-          key={t.id}
-          className={`toast toast-${t.kind} ${t.focusTabId ? "toast-action" : ""}`}
-          title={t.focusTabId ? "Go to this terminal" : "Dismiss"}
-          onClick={() => {
-            // A jump-to-session toast (e.g. "agent needs input") activates that
-            // tab; otherwise the click just dismisses.
-            if (t.focusTabId) setActiveTab(t.focusTabId);
-            dismiss(t.id);
-          }}
-        >
-          {t.message}
-        </div>
+        <ToastItem key={t.id} toast={t} held={hovered || focused} onClose={(go) => close(t, go)} />
       ))}
+    </div>
+  );
+}
+
+function ToastItem({ toast, held, onClose }: { toast: Toast; held: boolean; onClose: (go: boolean) => void }) {
+  const { id, message, kind, focusTabId } = toast;
+  useEffect(() => {
+    if (held) return;
+    const timer = setTimeout(() => useStore.getState().dismissToast(id), SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [id, held]);
+
+  return (
+    // A click anywhere on it goes to the terminal or dismisses it, also one on the
+    // first button, which is there for the keyboard.
+    <div
+      className={`toast toast-${kind} ${focusTabId ? "toast-action" : ""}`}
+      title={focusTabId ? "Go to this terminal" : "Dismiss"}
+      onClick={() => onClose(true)}
+    >
+      {focusTabId ? <button className="toast-go">{message}</button> : <span aria-hidden>{message}</span>}
+      <button
+        className="toast-close"
+        aria-label={`Dismiss: ${message}`}
+        title="Dismiss"
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose(false);
+        }}
+      >
+        <Icon name="close" />
+      </button>
     </div>
   );
 }

@@ -75,7 +75,7 @@ describe("window layout", () => {
   it("puts banners below the terminals and toasts above the banners", () => {
     act(() => useStore.setState({ updateStatus: "ready", updateVersion: "9.9.9", toasts: [{ id: 1, kind: "info", message: "Saved" }] }));
     const body = document.querySelector(".body")!;
-    expect(body).toContainElement(screen.getByText("Saved"));
+    expect(body).toContainElement(screen.getByText("Saved", { ignore: "[role=status] *" })); // the visible one
     expect(body.nextElementSibling).toContainElement(screen.getByRole("button", { name: "Restart now" }));
     act(() => useStore.setState({ updateStatus: "idle", updateVersion: null, toasts: [] }));
   });

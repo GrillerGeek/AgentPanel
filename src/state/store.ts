@@ -233,8 +233,10 @@ interface AppState {
   /** the staged update's version, for the banner */
   updateVersion: string | null;
   settings: Settings;
-  /** transient error/info notifications */
+  /** transient error/info notifications; Toasts.tsx dismisses each after a while */
   toasts: Toast[];
+  /** the tab whose name and color menu the tab bar should open, until it has */
+  tabMenuRequest: string | null;
   /** the pending confirmation prompt, if any (rendered by ConfirmDialog) */
   confirmState: ConfirmRequest | null;
 
@@ -280,10 +282,11 @@ interface AppState {
   /** close one pane; if it was the tab's last pane, close the tab */
   closePane: (tabId: string, paneId: string) => void;
   closeTab: (id: string) => void;
-  /** close a tab, asking first if an agent in it is working. This and the two
-   *  below are what every button, shortcut and command should call. They do
-   *  nothing while another question is open. */
-  requestCloseTab: (id: string) => Promise<void>;
+  /** close a tab, asking first if an agent in it is working. False if the user
+   *  or an open question stopped that. This and the two below are what every
+   *  button, shortcut and command should call. They do nothing while another
+   *  question is open. */
+  requestCloseTab: (id: string) => Promise<boolean>;
   /** close one pane, asking first if its agent is working */
   requestClosePane: (tabId: string, paneId: string) => Promise<void>;
   /** close all of a worktree's terminals, asking first unless it only detaches */
@@ -343,6 +346,8 @@ interface AppState {
   markRemoteAttempt: (paneId: string) => void;
   /** set the split ratio for a 2-pane tab (drag-resize) */
   setSplitRatio: (tabId: string, ratio: number) => void;
+  /** ask for the menu of a tab in the active worktree; null once it is open */
+  requestTabMenu: (tabId: string | null) => void;
   /** rename a tab (right-click → rename); pins the title against auto-updates */
   renameTab: (tabId: string, title: string) => void;
   /** adopt the title an agent CLI reported via OSC (xterm onTitleChange) for the
@@ -477,6 +482,7 @@ export const useStore = create<AppState>((set, get) => ({
   updateVersion: null,
   settings: readSettings(),
   toasts: [],
+  tabMenuRequest: null,
   confirmState: null,
 
   loadRepositories: async () => {
@@ -935,8 +941,10 @@ export const useStore = create<AppState>((set, get) => ({
 
   requestCloseTab: async (id) => {
     const tab = get().terminals.find((t) => t.id === id);
-    if (!tab || get().confirmState) return;
-    if (await confirmClosingPanes(tab, tab.panes)) get().closeTab(id);
+    if (!tab || get().confirmState) return false;
+    if (!(await confirmClosingPanes(tab, tab.panes))) return false;
+    get().closeTab(id);
+    return true;
   },
 
   requestClosePane: async (tabId, paneId) => {
@@ -1228,6 +1236,8 @@ export const useStore = create<AppState>((set, get) => ({
       terminals: s.terminals.map((t) => (t.id === tabId ? { ...t, splitRatio: ratio } : t)),
     })),
 
+  requestTabMenu: (tabMenuRequest) => set({ tabMenuRequest }),
+
   renameTab: (tabId, title) =>
     set((s) => ({
       terminals: s.terminals.map((t) => (t.id === tabId ? { ...t, title, titlePinned: true } : t)),
@@ -1354,7 +1364,6 @@ export const useStore = create<AppState>((set, get) => ({
   pushToast: (message, kind = "error", focusTabId) => {
     const id = ++toastSeq;
     set((s) => ({ toasts: [...s.toasts, { id, message, kind, focusTabId }] }));
-    setTimeout(() => get().dismissToast(id), 6000);
   },
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

@@ -13,7 +13,7 @@ export function focusFallback() {
 
 /** Every step is taken here, not only the one that would leave the dialog: on
  *  macOS the browser's own Tab skips buttons unless a system setting is on. */
-function moveFocus(e: KeyboardEvent, dialog: HTMLElement) {
+export function moveFocus(e: KeyboardEvent, dialog: HTMLElement) {
   if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
   e.preventDefault();
   const from = document.activeElement ?? document.body;

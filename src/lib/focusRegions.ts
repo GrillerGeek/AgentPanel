@@ -3,7 +3,7 @@ import { tabStops } from "./tabStops";
 import { swallowHeldKey } from "./useEscapeToClose";
 
 /** The areas of the window that F6 visits, in order: the values of `data-region`. */
-const REGIONS = ["sidebar", "tabs", "terminal", "panel"];
+const REGIONS = ["sidebar", "tabs", "terminal", "panel", "toasts"];
 
 /** How to focus each pane that has loaded. */
 const paneFocus = new Map<string, () => boolean>();
@@ -43,6 +43,22 @@ export function focusActiveTerminal(): boolean {
   const focus = paneFocus.get(recentPanes.find((id) => panes.includes(id)) ?? panes[0]);
   swallowHeldKey();
   return focus?.() ?? false;
+}
+
+/** The tab that became active from the tab bar by keyboard, until it is shown. */
+let keptOnTabs: string | null = null;
+
+/** Call this when `tabId` is about to become active and the focus should stay in the tab bar. */
+export function keepFocusOnTabs(tabId: string) {
+  keptOnTabs = tabId;
+}
+
+/** When a tab has become active: focus its terminal, unless the focus should stay in the tab bar. */
+export function focusShownTab(): void {
+  const stay = keptOnTabs !== null && keptOnTabs === useStore.getState().activeTabId
+    && regionOf(document.activeElement) === "tabs";
+  keptOnTabs = null;
+  if (!stay) focusActiveTerminal();
 }
 
 function focusRegion(name: string): boolean {

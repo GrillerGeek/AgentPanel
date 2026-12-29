@@ -16,7 +16,7 @@ import {
 import { useStore } from "./state/store";
 import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteCommandRun, noteProgramReport, noteShellConnected, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
 import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
-import { focusActiveTerminal, registerPaneFocus } from "./lib/focusRegions";
+import { focusShownTab, registerPaneFocus } from "./lib/focusRegions";
 import { swallowHeldKey } from "./lib/useEscapeToClose";
 import { registerPane, unregisterPane } from "./lib/scrollbackRegistry";
 import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterPaneWriter } from "./lib/paneWriters";
@@ -468,10 +468,11 @@ export function TerminalPane({
   }, [themeSlug]);
 
   // Focus the tab when it becomes active, on the pane that last had the focus, so
-  // keystrokes go straight to it without a click. (A short rAF lets the host become visible first.)
+  // keystrokes go straight to it without a click. Not if the tab was selected in the tab
+  // bar by keyboard. (A short rAF lets the host become visible first.)
   useEffect(() => {
     if (!autoFocus) return;
-    const id = requestAnimationFrame(focusActiveTerminal);
+    const id = requestAnimationFrame(focusShownTab);
     return () => cancelAnimationFrame(id);
   }, [autoFocus]);
 

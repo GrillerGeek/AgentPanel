@@ -128,9 +128,30 @@ which. **Machines & terminals** is always at the bottom of the sidebar.
 ### Move around with the keyboard
 
 Press **F6** for the next area of the window and **Shift+F6** for the previous one: the sidebar, the
-tab bar, the terminal, and Review or Notes if one is open. Each area takes you back to where you last
-were in it. The keys work inside a terminal too, so programs there don't get them. They do nothing
-while a dialog or menu is open.
+tab bar, the terminal, Review or Notes if one is open, and messages in the corner while there are any.
+Each area takes you back to where you last were in it. The keys work inside a terminal too, so programs
+there don't get them. They do nothing while a dialog or menu is open.
+
+In the tab bar, **Tab** takes you to the selected tab. From there:
+
+| Key | What it does |
+| --- | --- |
+| **Left** and **Right** arrow, **Home**, **End** | Move between the tabs without selecting one |
+| **Enter** or **Space** | Selects the tab. You stay in the tab bar; press **F6** for the terminal |
+| **Delete** (**Fn+Delete** on a Mac laptop) | Closes the tab, with the usual question, and moves to the one next to it |
+| **F2**, **Shift+F10** or the menu key | Opens the menu to rename or color the tab |
+
+A right-click on a tab opens the same menu, and so does **Rename terminal…** in the command palette for
+the tab you are in.
+
+The divider of a split terminal is moved like the edges of the sidebar and Review: go to it with **Tab**,
+then use the arrow keys, **Home** and **End**.
+
+Messages in the corner go away by themselves after 6 seconds, but not while you point at one or are in
+one with the keyboard. Each has a button to dismiss it, which shows when you do either.
+
+AgentPanel tells screen readers what an agent is doing in the name of its tab, such as **claude, needs
+your input**, and in its row under **Sessions**. Changes are not read out each time; the alerts are.
 
 ### Branch names and existing branches
 
@@ -209,7 +230,8 @@ In every dialog, including Settings and the command palette, **Tab** and **Shift
 it until you close it, and **Escape** closes it. The keyboard then goes back to where it was
 before. If that is gone, as after removing a repository, it goes to the terminal, or without one to
 the first control in the sidebar. Renaming or coloring a tab, and hiding Review or Notes while you
-are in it, also put you back in the terminal. Closing a pane puts you in the other one, and going to
+are in it, also put you back in the terminal, unless you opened the tab's menu from the tab with the
+keyboard: then you are back on the tab. Closing a pane puts you in the other one, and going to
 a split tab puts you in the pane you last used there. If a terminal failed, you land on its **Retry**
 or **Reconnect** button. Holding the key that closed something does not type into the terminal.
 
