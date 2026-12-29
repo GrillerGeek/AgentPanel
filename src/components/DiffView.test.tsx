@@ -716,6 +716,28 @@ describe("commenting without a mouse", () => {
     rect.mockRestore();
   });
 
+  it("opens and closes the editor while text is selected", async () => {
+    await show();
+    const line = button("Comment on line 18");
+    act(() => line.focus());
+    window.getSelection()!.selectAllChildren(screen.getByText("const kept = 3;"));
+    fireEvent.click(line, { detail: 0 }); // as the browser does for Enter, and screen readers
+    expect(box()).toHaveFocus();
+    window.getSelection()!.selectAllChildren(screen.getByText("const kept = 3;"));
+    fireEvent.click(line, { detail: 0 });
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("stays on the first and the last line", async () => {
+    await show();
+    act(() => button("Comment on line 18").focus());
+    for (const [end, key, line] of [["Home", "ArrowUp", 17], ["End", "ArrowDown", 20]] as const) {
+      await userEvent.keyboard(`{${end}}{${key}}`);
+      expect(button(`Comment on line ${line}`)).toHaveFocus();
+      expect(stops()).toEqual([String(line)]);
+    }
+  });
+
   it("leaves the arrow and page keys to the text", async () => {
     await show();
     await userEvent.click(button("Comment on line 18"));
@@ -862,8 +884,8 @@ describe("commenting with a mouse", () => {
     renderDiffView();
     const line = await row(11);
     window.getSelection()!.selectAllChildren(screen.getByText("const a = 1;"));
-    fireEvent.mouseDown(line);
-    fireEvent.click(line);
+    fireEvent.mouseDown(line, { detail: 1 });
+    fireEvent.click(line, { detail: 1 });
     expect(box()).toHaveFocus();
   });
 });

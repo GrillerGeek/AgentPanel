@@ -1,13 +1,13 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../state/store";
-import { hunkTitle, parseUnifiedDiff, type DiffHunk } from "../lib/diffParse";
+import { hunkTitle, parseUnifiedDiff } from "../lib/diffParse";
 import { draftKey, newCommentDrafts, placeDrafts } from "../lib/diffDrafts";
 import { anchorAt, newSideLines, placeComments } from "../lib/placeComments";
 import { readFilePatch } from "../lib/reviewDiff";
 import { TOO_LARGE } from "../lib/reviewProgress";
 import { editButton, useCommentEditor } from "../lib/useCommentEditor";
-import { useRovingFocus } from "../lib/useRovingFocus";
+import { useLineNavigation } from "../lib/useLineNavigation";
 import type { DiffComment } from "../types";
 import { Button } from "./Button";
 import { OldPlace } from "./DetachedComments";
@@ -18,16 +18,6 @@ import { SavedComment } from "./SavedComment";
 // would make zustand's useSyncExternalStore see a "changed" value on every
 // render and re-render forever (no shallow-equal in zustand v5 by default).
 const EMPTY_COMMENTS: DiffComment[] = [];
-
-/** How many lines can be commented on, and which of them is at the first change. */
-function lineStops(hunks: DiffHunk[]): { count: number; first: number } {
-  const all = hunks.flatMap((h) => h.lines);
-  const numbered = (lines: typeof all) => lines.filter((l) => l.newNo !== null).length;
-  const count = numbered(all);
-  const change = all.findIndex((l) => l.kind === "add" || l.kind === "del");
-  // A deleted line has no stop of its own: the next one, or at the end the last.
-  return { count, first: Math.max(0, Math.min(numbered(all.slice(0, change)), count - 1)) };
-}
 
 /** What is selected, to compare. */
 const selectionEnds = () => {
@@ -144,18 +134,7 @@ export function DiffView({
   const viewRef = useRef<HTMLDivElement>(null);
   const fileButtonRef = useRef<HTMLButtonElement>(null);
   const textId = useId();
-  /** The buttons of the lines, in order. Kept, since looking for them takes long in a large diff. */
-  const lineButtons = useRef<HTMLButtonElement[]>([]);
-  useLayoutEffect(() => {
-    lineButtons.current = [...(viewRef.current?.querySelectorAll<HTMLButtonElement>("button.diff-lineno") ?? [])];
-  }, [hunks]);
-  const { count: stopCount, first: firstStop } = useMemo(() => lineStops(hunks), [hunks]);
-  const roving = useRovingFocus(stopCount, "vertical", (i) => lineButtons.current[i]);
-  // Only when lines appear: later the stop stays where the user left it.
-  const hasLines = stopCount > 0;
-  useLayoutEffect(() => {
-    if (hasLines) roving.stopAt(firstStop);
-  }, [source, hasLines]);
+  const lineNav = useLineNavigation(viewRef, hunks, source);
   /** what was selected when the mouse button went down */
   const selectedBefore = useRef<ReturnType<typeof selectionEnds>>(null);
   /** the editor that the last click on a line opened */
@@ -166,12 +145,12 @@ export function DiffView({
   const editing = { worktreeId, openEditor, setOpenEditor };
   const fileKey = draftKey(worktreeId, file, null);
   const toggleEditor = (key: string) => setOpenEditor(openEditor === key ? null : key);
-  const focusLine = (line: number | null) => () =>
-    lineButtons.current.find((b) => b.textContent === String(line)) ?? fileButtonRef.current;
+  const focusLine = (line: number | null) => () => lineNav.buttonOf(line) ?? fileButtonRef.current;
   const focusEdit = (key: string) => () => editButton(viewRef.current, key) ?? fileButtonRef.current;
 
   const onLineClick = (e: MouseEvent, key: string) => {
-    const now = selectionEnds();
+    // A click from the keyboard or a screen reader (detail 0) selects nothing.
+    const now = e.detail === 0 ? null : selectionEnds();
     const selects = now?.some((end, i) => end !== selectedBefore.current?.[i]);
     if (!selects) {
       openedByClick.current = openEditor === key ? null : key;
@@ -181,24 +160,6 @@ export function DiffView({
       // this one may be on another.
       setOpenEditor(null);
     }
-  };
-
-  /** The line a screen further, or the next one if that is taller. */
-  const pageFrom = (from: number, step: 1 | -1) => {
-    const top = (i: number) => lineButtons.current[i].getBoundingClientRect().top;
-    const [start, height] = [top(from), viewRef.current?.closest(".diff-panel")?.clientHeight ?? 0];
-    const inReach = (i: number) => i >= 0 && i < stopCount;
-    let to = from + step;
-    while (inReach(to + step) && Math.abs(top(to + step) - start) < height) to += step;
-    return inReach(to) ? to : from;
-  };
-  const onKeyDown = (e: KeyboardEvent) => {
-    const step = e.key === "PageDown" ? 1 : e.key === "PageUp" ? -1 : 0;
-    if (!step) return roving.onKeyDown(e);
-    const from = lineButtons.current.indexOf(e.target as HTMLButtonElement);
-    if (from < 0 || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-    e.preventDefault();
-    lineButtons.current[pageFrom(from, step)].focus();
   };
 
   // Every comment and draft on a line, with the line its code is on now.
@@ -264,11 +225,8 @@ export function DiffView({
     <div
       ref={viewRef}
       className={wrap ? "diff-view diff-wrap" : "diff-view"}
-      onKeyDown={onKeyDown}
-      onFocus={(e) => {
-        const i = lineButtons.current.indexOf(e.target as Element as HTMLButtonElement);
-        if (i >= 0) roving.stopAt(i);
-      }}
+      onKeyDown={lineNav.onKeyDown}
+      onFocus={lineNav.onFocus}
       onMouseDown={() => { selectedBefore.current = selectionEnds(); }}
     >
       <span id={`${textId}-added`} hidden>Added</span>
@@ -340,7 +298,7 @@ export function DiffView({
                     <button
                       type="button"
                       className="diff-lineno"
-                      tabIndex={roving.tabIndex(stop++)}
+                      tabIndex={lineNav.tabIndex(stop++)}
                       aria-label={`Comment on line ${no}${hasDraft ? ", draft" : ""}${saved ? `, ${saved} comment${saved === 1 ? "" : "s"}` : ""}`}
                       aria-describedby={`${added ? `${textId}-added ` : ""}${textId}-${no}`}
                     >

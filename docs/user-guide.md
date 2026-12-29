@@ -356,7 +356,8 @@ is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or
 lines were removed.
 
 Long lines wrap. To scroll them sideways instead, untick **Wrap lines** below the top of
-**Review**, or turn off **Wrap long lines in Review** in **Settings**.
+**Review**, or turn off **Wrap long lines in Review** in **Settings**. The keyboard can't scroll
+them sideways, so turn wrapping on to read long lines without a mouse.
 
 The line at the top says what a local worktree is compared with, such as **Compared with
 origin/main, 3 commits**: the list has everything that changed since the worktree left that branch.

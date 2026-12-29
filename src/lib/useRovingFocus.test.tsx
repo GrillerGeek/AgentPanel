@@ -13,9 +13,9 @@ const Item = memo(({ name, tabIndex }: { name: string; tabIndex: number }) => {
   return <div role="option" aria-selected={false} aria-label={name} tabIndex={tabIndex}><input aria-label={`in ${name}`} tabIndex={-1} /></div>;
 });
 
-function List({ names, orientation = "vertical" }: { names: string[]; orientation?: "horizontal" | "vertical" }) {
+function List({ names, orientation = "vertical", wrap }: { names: string[]; orientation?: "horizontal" | "vertical"; wrap?: boolean }) {
   const list = useRef<HTMLDivElement>(null);
-  const roving = useRovingFocus(names.length, orientation, (i) => list.current?.children[i] as HTMLElement);
+  const roving = useRovingFocus(names.length, orientation, (i) => list.current?.children[i] as HTMLElement, { wrap });
   return (
     <div ref={list} role="listbox" onKeyDown={roving.onKeyDown}>
       {names.map((name, i) => <Item key={name} name={name} tabIndex={roving.tabIndex(i)} />)}
@@ -33,6 +33,16 @@ describe("useRovingFocus", () => {
     await userEvent.tab();
     for (const [key, name] of [["ArrowDown", "b"], ["ArrowUp", "a"], ["ArrowUp", "c"], ["ArrowDown", "a"], ["End", "c"], ["Home", "a"]]) {
       await userEvent.keyboard(`{${key}}`);
+      expect(item(name)).toHaveFocus();
+      expect(stops()).toEqual([name]);
+    }
+  });
+
+  it("can stay at the ends instead of wrapping", () => {
+    render(<List names={["a", "b"]} wrap={false} />);
+    item("a").focus();
+    for (const [key, name] of [["ArrowUp", "a"], ["ArrowDown", "b"], ["ArrowDown", "b"], ["ArrowUp", "a"]]) {
+      expect(fireEvent.keyDown(document.activeElement!, { key })).toBe(false);
       expect(item(name)).toHaveFocus();
       expect(stops()).toEqual([name]);
     }

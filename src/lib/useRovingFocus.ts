@@ -7,9 +7,10 @@ const KEYS = {
 
 /**
  * Makes `count` items one tab stop: the arrow keys of `orientation` move the focus
- * between them and wrap, Home and End go to the ends. Give each item
- * `tabIndex(i)`, and put `onKeyDown` on what contains them. `elementAt` finds the
- * element of an item. `stopAt` makes an item the tab stop without focusing it.
+ * between them and wrap, or stay at the ends if `wrap` is false; Home and End go to
+ * the ends. Give each item `tabIndex(i)`, and put `onKeyDown` on what contains them.
+ * `elementAt` finds the element of an item. `stopAt` makes an item the tab stop
+ * without focusing it.
  *
  * Moving changes the tab stop in the page itself and renders nothing, so it
  * costs the same however many items there are. The stop stays with its element when
@@ -19,6 +20,7 @@ export function useRovingFocus(
   count: number,
   orientation: "horizontal" | "vertical",
   elementAt: (i: number) => HTMLElement | null | undefined,
+  { wrap = true }: { wrap?: boolean } = {},
 ): { tabIndex(i: number): 0 | -1; onKeyDown(e: KeyboardEvent): void; stopAt(i: number): void } {
   const stop = useRef<{ index: number; el: HTMLElement | null }>({ index: 0, el: null });
 
@@ -57,7 +59,8 @@ export function useRovingFocus(
       const from = indexOf(e.target);
       if (from < 0) return; // in a field or button inside an item
       e.preventDefault();
-      stopAt(e.key === next ? (from + 1) % count : e.key === previous ? (from - 1 + count) % count : e.key === "Home" ? 0 : last);
+      const step = (to: number) => (wrap ? (to + count) % count : Math.min(Math.max(to, 0), last));
+      stopAt(e.key === next ? step(from + 1) : e.key === previous ? step(from - 1) : e.key === "Home" ? 0 : last);
       stop.current.el?.focus();
     },
   };
