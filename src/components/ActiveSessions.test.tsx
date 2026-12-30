@@ -18,6 +18,32 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe("closing a session that doesn't ask", () => {
+  const close = (name: string) => screen.getByRole("button", { name });
+  beforeEach(() => {
+    renderSessions({ branch: "a", repo: "api" }, { branch: "b", repo: "api" }, { branch: "c", repo: "api" });
+    requestCloseSession.mockImplementation((id: string) =>
+      useStore.setState((s) => ({ terminals: s.terminals.filter((t) => t.worktreeId !== id) })));
+  });
+
+  it("gives the focus to the session next to it", async () => {
+    act(() => close("Close b in api").focus());
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: /^c api/ })).toHaveFocus();
+    act(() => close("Close c in api").focus());
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: /^a api/ })).toHaveFocus();
+  });
+
+  it("leaves the focus where it is if that is elsewhere", async () => {
+    const at = screen.getByRole("button", { name: /^a api/ });
+    act(() => at.focus());
+    act(() => close("Close b in api").click());
+    await act(async () => {});
+    expect(at).toHaveFocus();
+  });
+});
+
 /** One session per entry; `tabs` lists how many panes each of its tabs has. */
 function renderSessions(...sessions: { branch: string; repo: string; state?: AgentState; tabs?: number[]; tab?: Partial<TerminalTab> }[]) {
   const terminals: TerminalTab[] = [];

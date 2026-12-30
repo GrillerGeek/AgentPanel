@@ -32,6 +32,7 @@ import { isUnsent } from "../lib/reviewProgress";
 import { locateComments, readCommentedHunks, reviewSource } from "../lib/reviewDiff";
 import { displayLabels } from "../lib/tabLabels";
 import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
+import { nearestZoom, nextZoom } from "../lib/uiZoom";
 import { deletedText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
@@ -94,18 +95,23 @@ const DEFAULT_SETTINGS: Settings = {
   webgl: true,
   fontFamily: "Cascadia Code",
   fontSize: 14,
+  screenReaderMode: false,
+  uiZoom: 100,
   sidebarWidth: 260,
   reviewWidth: 460,
   wrapDiff: true,
   notifications: true,
   autoTabTitles: true,
+  shortcuts: {},
   confirmsDisabled: [],
   persistScrollback: true,
 };
 function readSettings(): Settings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+    if (!raw) return DEFAULT_SETTINGS;
+    const settings: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    return { ...settings, uiZoom: nearestZoom(settings.uiZoom) };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -233,8 +239,10 @@ interface AppState {
   /** the staged update's version, for the banner */
   updateVersion: string | null;
   settings: Settings;
-  /** transient error/info notifications */
+  /** transient error/info notifications; Toasts.tsx dismisses each after a while */
   toasts: Toast[];
+  /** the tab whose name and color menu the tab bar should open, until it has */
+  tabMenuRequest: string | null;
   /** the pending confirmation prompt, if any (rendered by ConfirmDialog) */
   confirmState: ConfirmRequest | null;
 
@@ -280,10 +288,11 @@ interface AppState {
   /** close one pane; if it was the tab's last pane, close the tab */
   closePane: (tabId: string, paneId: string) => void;
   closeTab: (id: string) => void;
-  /** close a tab, asking first if an agent in it is working. This and the two
-   *  below are what every button, shortcut and command should call. They do
-   *  nothing while another question is open. */
-  requestCloseTab: (id: string) => Promise<void>;
+  /** close a tab, asking first if an agent in it is working. Resolves once the tab is
+   *  gone, or to false when it stays: cancelled, or its program could not be stopped. This and the two below are what every
+   *  button, shortcut and command should call. They do nothing while another
+   *  question is open. */
+  requestCloseTab: (id: string) => Promise<boolean>;
   /** close one pane, asking first if its agent is working */
   requestClosePane: (tabId: string, paneId: string) => Promise<void>;
   /** close all of a worktree's terminals, asking first unless it only detaches */
@@ -291,6 +300,8 @@ interface AppState {
   /** open a fresh shell where the most recently closed tab was */
   reopenLastTab: () => void;
   updateSettings: (partial: Partial<Settings>) => void;
+  /** Make the interface a step larger (1) or smaller (-1), or 100% again (0). */
+  zoom: (direction: 1 | -1 | 0) => void;
   setActiveTab: (id: string) => void;
   /** make a worktree the active one (its tabs fill the tab bar), returning to the
    *  tab last used in it */
@@ -300,6 +311,9 @@ interface AppState {
   goToNextWaiting: () => void;
   /** set (replace) the note text for a worktree */
   setNote: (worktreeId: string, text: string) => void;
+  /** Review or Notes, if one is open, is behind the terminal: a narrow window shows only one
+   *  of them. The toggles then bring it to the front (kept by App.tsx) */
+  panelBehind: boolean;
   /** open/close the notes side panel */
   toggleNotes: () => void;
   /** attach a review comment to a line (or to a whole file when line is null) */
@@ -343,6 +357,8 @@ interface AppState {
   markRemoteAttempt: (paneId: string) => void;
   /** set the split ratio for a 2-pane tab (drag-resize) */
   setSplitRatio: (tabId: string, ratio: number) => void;
+  /** ask for the menu of a tab in the active worktree; null once it is open */
+  requestTabMenu: (tabId: string | null) => void;
   /** rename a tab (right-click → rename); pins the title against auto-updates */
   renameTab: (tabId: string, title: string) => void;
   /** adopt the title an agent CLI reported via OSC (xterm onTitleChange) for the
@@ -472,11 +488,13 @@ export const useStore = create<AppState>((set, get) => ({
   viewedFiles: readViewedFiles(),
   publish: {},
   diffOpen: false,
+  panelBehind: false,
   selectedDiffFile: null,
   updateStatus: "idle",
   updateVersion: null,
   settings: readSettings(),
   toasts: [],
+  tabMenuRequest: null,
   confirmState: null,
 
   loadRepositories: async () => {
@@ -897,46 +915,13 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   closeTab: (id) => {
-    const persistent = get().terminals.find((t) => t.id === id)?.panes.filter(stopsHerdrProgram) ?? [];
-    const complete = () => set((s) => {
-      const tab = s.terminals.find((t) => t.id === id);
-      const terminals = s.terminals.filter((t) => t.id !== id);
-      let activeTabId = s.activeTabId;
-      if (s.activeTabId === id) {
-        // Prefer another tab in the same worktree so closing a tab keeps you in
-        // the same session; otherwise fall back to any remaining tab.
-        const sameWt = tab ? terminals.filter((t) => t.worktreeId === tab.worktreeId) : [];
-        activeTabId = (sameWt.at(-1) ?? terminals.at(-1))?.id ?? null;
-      }
-      const paneSessions = { ...s.paneSessions };
-      if (tab) for (const p of tab.panes) delete paneSessions[p.id];
-      return { terminals, activeTabId, paneSessions, closedTabs: recordClosed(s.closedTabs, tab ? [tab] : []) };
-    });
-    if (persistent.length) {
-      if (persistent.some((p) => get().paneSessions[p.id] === undefined)) {
-        void get().requestConfirm({ message: "Forget unconnected panes in this tab?",
-          detail: "Their terminals may keep running in Herdr core. Connected terminals will be stopped. Reconnect first to confirm every terminal stops.",
-          confirmLabel: "Stop connected terminals and forget tab", danger: true }).then(async (ok) => {
-            if (!ok) return;
-            try {
-              await Promise.all(persistent.flatMap((p) => {
-                const sid = get().paneSessions[p.id];
-                return sid === undefined ? [] : [invoke("herdr_terminate", { id: sid })];
-              }));
-              complete();
-            } catch (err) { get().pushToast(`Could not stop terminal: ${err}`); }
-          });
-        return;
-      }
-      void Promise.all(persistent.map((p) => invoke("herdr_terminate", { id: get().paneSessions[p.id] })))
-        .then(complete).catch((err) => get().pushToast(`Could not stop terminal: ${err}`));
-    } else complete();
+    void endTab(id);
   },
 
   requestCloseTab: async (id) => {
     const tab = get().terminals.find((t) => t.id === id);
-    if (!tab || get().confirmState) return;
-    if (await confirmClosingPanes(tab, tab.panes)) get().closeTab(id);
+    if (!tab || get().confirmState) return false;
+    return (await confirmClosingPanes(tab, tab.panes)) && endTab(id);
   },
 
   requestClosePane: async (tabId, paneId) => {
@@ -1039,7 +1024,7 @@ export const useStore = create<AppState>((set, get) => ({
   setNote: (worktreeId, text) =>
     set((s) => ({ notes: { ...s.notes, [worktreeId]: text } })),
 
-  toggleNotes: () => set((s) => ({ notesOpen: !s.notesOpen, diffOpen: false })),
+  toggleNotes: () => set((s) => ({ notesOpen: !s.notesOpen || s.panelBehind, diffOpen: false, panelBehind: false })),
 
   addDiffComment: (worktreeId, draft) =>
     set((s) => ({
@@ -1103,7 +1088,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   // Only one side panel at a time, so the terminal never loses two panels'
   // width (spec D8).
-  toggleDiff: () => set((s) => s.terminals.find((t) => t.id === s.activeTabId)?.attachment ? s : ({ diffOpen: !s.diffOpen, notesOpen: false })),
+  toggleDiff: () => set((s) => s.terminals.find((t) => t.id === s.activeTabId)?.attachment ? s : ({ diffOpen: !s.diffOpen || s.panelBehind, notesOpen: false, panelBehind: false })),
 
   setSelectedDiffFile: (file) => set({ selectedDiffFile: file }),
 
@@ -1193,7 +1178,7 @@ export const useStore = create<AppState>((set, get) => ({
           },
         }));
         setActiveTab(target.tabId);
-        // Two frames: showing a tab focuses its first pane in the next one.
+        // Two frames: showing a tab focuses its last used pane in the next one.
         requestAnimationFrame(() => requestAnimationFrame(() => focusPane(paneId)));
         const one = comments.length === 1;
         pushToast(`Inserted ${comments.length} comment${one ? "" : "s"}. Press Enter in the terminal to send ${one ? "it" : "them"}.`, "info");
@@ -1227,6 +1212,8 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => ({
       terminals: s.terminals.map((t) => (t.id === tabId ? { ...t, splitRatio: ratio } : t)),
     })),
+
+  requestTabMenu: (tabMenuRequest) => set({ tabMenuRequest }),
 
   renameTab: (tabId, title) =>
     set((s) => ({
@@ -1263,6 +1250,9 @@ export const useStore = create<AppState>((set, get) => ({
       arr.splice(to, 0, moved);
       return { terminals: arr };
     }),
+
+  zoom: (direction) =>
+    get().updateSettings({ uiZoom: direction ? nextZoom(get().settings.uiZoom, direction) : 100 }),
 
   updateSettings: (partial) => {
     // Turning the feature off must also delete what is already on disk —
@@ -1354,7 +1344,6 @@ export const useStore = create<AppState>((set, get) => ({
   pushToast: (message, kind = "error", focusTabId) => {
     const id = ++toastSeq;
     set((s) => ({ toasts: [...s.toasts, { id, message, kind, focusTabId }] }));
-    setTimeout(() => get().dismissToast(id), 6000);
   },
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
@@ -1445,6 +1434,45 @@ export async function checkStarted(paneId: string): Promise<void> {
 
 /** Worktrees with a review being sent. */
 const sendingReviews = new Set<string>();
+
+/** Close a tab, at once unless programs in Herdr must be stopped first. Resolves to
+ *  whether it is gone. */
+async function endTab(id: string): Promise<boolean> {
+  const { terminals, paneSessions, requestConfirm, pushToast } = useStore.getState();
+  const persistent = terminals.find((t) => t.id === id)?.panes.filter(stopsHerdrProgram) ?? [];
+  if (persistent.some((p) => paneSessions[p.id] === undefined) && !(await requestConfirm({
+    message: "Forget unconnected panes in this tab?",
+    detail: "Their terminals may keep running in Herdr core. Connected terminals will be stopped. Reconnect first to confirm every terminal stops.",
+    confirmLabel: "Stop connected terminals and forget tab",
+    danger: true,
+  }))) return false;
+  if (persistent.length) {
+    try {
+      await Promise.all(persistent.flatMap((p) => {
+        const sid = useStore.getState().paneSessions[p.id];
+        return sid === undefined ? [] : [invoke("herdr_terminate", { id: sid })];
+      }));
+    } catch (err) {
+      pushToast(`Could not stop terminal: ${err}`);
+      return false;
+    }
+  }
+  useStore.setState((s) => {
+    const tab = s.terminals.find((t) => t.id === id);
+    const terminals = s.terminals.filter((t) => t.id !== id);
+    let activeTabId = s.activeTabId;
+    if (s.activeTabId === id) {
+      // Prefer another tab in the same worktree so closing a tab keeps you in
+      // the same session; otherwise fall back to any remaining tab.
+      const sameWt = tab ? terminals.filter((t) => t.worktreeId === tab.worktreeId) : [];
+      activeTabId = (sameWt.at(-1) ?? terminals.at(-1))?.id ?? null;
+    }
+    const paneSessions = { ...s.paneSessions };
+    if (tab) for (const p of tab.panes) delete paneSessions[p.id];
+    return { terminals, activeTabId, paneSessions, closedTabs: recordClosed(s.closedTabs, tab ? [tab] : []) };
+  });
+  return true;
+}
 
 /** Ask before closing `panes` of `tab` if an agent or another program in
  *  them is busy. Resolves true when closing should go ahead. */

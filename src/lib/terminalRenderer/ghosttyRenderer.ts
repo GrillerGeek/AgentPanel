@@ -26,7 +26,7 @@ const canvasRedraws = new WeakMap<TerminalRenderer, () => void>();
 export const repaintGhosttyCanvas = (renderer: TerminalRenderer): void => canvasRedraws.get(renderer)?.();
 export const getGhosttySelectionDiagnostics = (renderer: TerminalRenderer): SelectionDiagnostics | undefined => selections.get(renderer)?.diagnostics();
 export async function createGhosttyRenderer(parent: HTMLElement, options: RendererOptions = {}, scheduler?: QueueScheduler): Promise<TerminalRenderer> {
-  const { webgl: _webgl, ...terminalOptions } = options;
+  const { webgl: _webgl, screenReaderMode: _screenReaderMode, ...terminalOptions } = options;
   const term = new Terminal({ scrollback: 2000, ...terminalOptions, smoothScrollDuration: 0, ghostty: await loadGhostty() });
   const fit = new FitAddon(); term.loadAddon(fit); term.open(parent);
   const titles = events<string>(); const errors = events<Error>();
@@ -101,7 +101,7 @@ export async function createGhosttyRenderer(parent: HTMLElement, options: Render
       }
     },
     extractText() { const text = mapped(); return text.status === "supported" ? { status: "supported", value: text.value.text } : text; },
-    setAppearance(appearance) { const { cols, rows } = term; Object.assign(term.options, appearance); afterGridChange(cols, rows); },
+    setAppearance({ screenReaderMode: _screenReaderMode, ...appearance }) { const { cols, rows } = term; Object.assign(term.options, appearance); afterGridChange(cols, rows); },
     // Parsing remains task-budgeted while hidden. The wrapper has no public render-pause API.
     setVisibility(visible) { selection.setVisibility(visible); },
     reset() { invalidate(); term.reset(); parser.reset(); selection.refresh(); },

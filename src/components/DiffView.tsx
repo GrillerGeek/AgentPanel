@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../state/store";
 import { hunkTitle, parseUnifiedDiff } from "../lib/diffParse";
@@ -6,6 +6,8 @@ import { draftKey, newCommentDrafts, placeDrafts } from "../lib/diffDrafts";
 import { anchorAt, newSideLines, placeComments } from "../lib/placeComments";
 import { readFilePatch } from "../lib/reviewDiff";
 import { TOO_LARGE } from "../lib/reviewProgress";
+import { editButton, useCommentEditor } from "../lib/useCommentEditor";
+import { useLineNavigation } from "../lib/useLineNavigation";
 import type { DiffComment } from "../types";
 import { Button } from "./Button";
 import { OldPlace } from "./DetachedComments";
@@ -17,6 +19,12 @@ import { SavedComment } from "./SavedComment";
 // render and re-render forever (no shallow-equal in zustand v5 by default).
 const EMPTY_COMMENTS: DiffComment[] = [];
 
+/** What is selected, to compare. */
+const selectionEnds = () => {
+  const s = window.getSelection();
+  return s && !s.isCollapsed ? [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset] : null;
+};
+
 /**
  * One file's unified diff, with a comment affordance on every numbered line.
  *
@@ -24,6 +32,9 @@ const EMPTY_COMMENTS: DiffComment[] = [];
  * in the agent's current file, so it is the one the agent can act on. Deleted
  * lines have no new-side number and are therefore not commentable — comment on
  * the surrounding context instead, or use the file-level comment.
+ *
+ * The number of a line is a button that opens its editor. All of them are one tab
+ * stop, and the arrow keys move between them without rendering anything.
  *
  * Each comment and draft is shown where its code is now (see `placeComments`).
  * Those whose code has changed are above the diff, with the code they were about. If
@@ -72,12 +83,12 @@ export function DiffView({
   }, [patch]);
   // The draft key of the one open editor. A key names a line, the whole file or
   // a saved comment being edited, so no two editors can both read as open.
-  const [openEditor, setOpenEditor] = useState<string | null>(null);
+  const { openEditor, setOpenEditor, closeEditor, forgetEditor } = useCommentEditor();
   // An editor takes the focus when it appears, so don't bring one back later.
   const [editorSource, setEditorSource] = useState(source);
   if (editorSource !== source) {
     setEditorSource(source);
-    setOpenEditor(null);
+    forgetEditor();
   }
   const comments = useStore((s) => s.diffComments[worktreeId] ?? EMPTY_COMMENTS);
   const wrap = useStore((s) => s.settings.wrapDiff);
@@ -120,11 +131,36 @@ export function DiffView({
     [draftKeys, worktreeId, openEditor, file, hunks],
   );
 
+  const viewRef = useRef<HTMLDivElement>(null);
+  const fileButtonRef = useRef<HTMLButtonElement>(null);
+  const textId = useId();
+  const lineNav = useLineNavigation(viewRef, hunks, source);
+  /** what was selected when the mouse button went down */
+  const selectedBefore = useRef<ReturnType<typeof selectionEnds>>(null);
+  /** the editor that the last click on a line opened */
+  const openedByClick = useRef<string | null>(null);
+
   if (unread && error === null) return <p className="diff-loading">Loading diff…</p>;
 
   const editing = { worktreeId, openEditor, setOpenEditor };
   const fileKey = draftKey(worktreeId, file, null);
   const toggleEditor = (key: string) => setOpenEditor(openEditor === key ? null : key);
+  const focusLine = (line: number | null) => () => lineNav.buttonOf(line) ?? fileButtonRef.current;
+  const focusEdit = (key: string) => () => editButton(viewRef.current, key) ?? fileButtonRef.current;
+
+  const onLineClick = (e: MouseEvent, key: string) => {
+    // A click from the keyboard or a screen reader (detail 0) selects nothing.
+    const now = e.detail === 0 ? null : selectionEnds();
+    const selects = now?.some((end, i) => end !== selectedBefore.current?.[i]);
+    if (!selects) {
+      openedByClick.current = openEditor === key ? null : key;
+      toggleEditor(key);
+    } else if (e.detail > 1 && openEditor === openedByClick.current) {
+      // A double-click, whose first click opened it. That can have moved the lines, so
+      // this one may be on another.
+      setOpenEditor(null);
+    }
+  };
 
   // Every comment and draft on a line, with the line its code is on now.
   const items = [
@@ -135,7 +171,15 @@ export function DiffView({
       code: comment.code,
       line,
       outdated: status === "outdated",
-      node: <SavedComment key={comment.id} comment={comment} {...editing} />,
+      node: (
+        <SavedComment
+          key={comment.id}
+          comment={comment}
+          {...editing}
+          onClose={() => closeEditor(focusEdit(draftKey(worktreeId, file, comment.line, comment.id)))}
+          afterDelete={focusLine(line)}
+        />
+      ),
     })),
     ...placedDrafts.map(({ key, line: savedLine, anchor, placed, outdated }) => ({
       key,
@@ -152,6 +196,8 @@ export function DiffView({
             ? { file, line: savedLine, code: "", ...anchor }
             : { file, line: placed, ...anchorAt(lines, placed) }}
           {...editing}
+          onClose={() => closeEditor(focusLine(placed))}
+          afterDelete={focusLine(placed)}
         />
       ),
     })),
@@ -175,8 +221,17 @@ export function DiffView({
   const titled = (title: string, list: typeof items) =>
     list.length === 0 ? [] : [<p key={title} className="diff-unplaced-title">{title}</p>, ...withOldPlace(list)];
 
+  let stop = 0; // counts the lines that can be commented on
+
   return (
-    <div className={wrap ? "diff-view diff-wrap" : "diff-view"}>
+    <div
+      ref={viewRef}
+      className={wrap ? "diff-view diff-wrap" : "diff-view"}
+      onKeyDown={lineNav.onKeyDown}
+      onFocus={lineNav.onFocus}
+      onMouseDown={() => { selectedBefore.current = selectionEnds(); }}
+    >
+      <span id={`${textId}-added`} hidden>Added</span>
       {error !== null && (
         <p role="alert">
           {!unread ? "Couldn't refresh this diff, so it may be out of date"
@@ -184,13 +239,28 @@ export function DiffView({
         </p>
       )}
       <div className="diff-file-comment">
-        <Button onClick={() => toggleEditor(fileKey)}>Comment on this file</Button>
+        <Button ref={fileButtonRef} onClick={() => toggleEditor(fileKey)}>Comment on this file</Button>
         {draftKeys.includes(fileKey) && <span className="diff-draft-mark">Draft</span>}
 
-        {fileComments.filter((c) => c.line === null).map((c) => <SavedComment key={c.id} comment={c} {...editing} />)}
+        {fileComments.filter((c) => c.line === null).map((c) => (
+          <SavedComment
+            key={c.id}
+            comment={c}
+            {...editing}
+            onClose={() => closeEditor(focusEdit(draftKey(worktreeId, file, null, c.id)))}
+            afterDelete={focusLine(null)}
+          />
+        ))}
 
         {openEditor === fileKey && (
-          <DraftComment key={fileKey} draftKey={fileKey} place={{ file, line: null, code: "" }} {...editing} />
+          <DraftComment
+            key={fileKey}
+            draftKey={fileKey}
+            place={{ file, line: null, code: "" }}
+            {...editing}
+            onClose={() => closeEditor(focusLine(null))}
+            afterDelete={focusLine(null)}
+          />
         )}
       </div>
 
@@ -212,19 +282,40 @@ export function DiffView({
             const no = line.newNo;
             const here = no === null ? [] : items.filter((i) => i.line === no);
             const draft = here.find((i) => i.isDraft);
+            const hasDraft = draft !== undefined && draftKeys.includes(draft.key);
+            const saved = here.filter((i) => !i.isDraft).length;
+            const added = line.kind === "add";
             return [
               <div key={no === null ? `${current?.version}-${hi}-${li}` : `line-${no}`}>
                 <div
                   className={`diff-row diff-row-${line.kind}`}
                   data-testid={no === null ? undefined : `diff-line-${no}`}
-                  onClick={() => {
-                    if (no !== null) toggleEditor(draft?.key ?? draftKey(worktreeId, file, no, anchorAt(lines, no)));
+                  onClick={(e) => {
+                    if (no !== null) onLineClick(e, draft?.key ?? draftKey(worktreeId, file, no, anchorAt(lines, no)));
                   }}
                 >
-                  <span className="diff-lineno diff-lineno-old">{line.oldNo ?? ""}</span>
-                  <span className="diff-lineno diff-lineno-new">{line.newNo ?? ""}</span>
-                  {draft && draftKeys.includes(draft.key) && <span className="diff-draft-mark">Draft</span>}
-                  <code className="diff-text">{line.text}</code>
+                  {/* The empty number of an added or deleted line says in words which it is. */}
+                  {added
+                    ? <span className="diff-lineno" role="img" aria-label="Added" />
+                    : <span className="diff-lineno">{line.oldNo ?? ""}</span>}
+                  {no !== null ? (
+                    <button
+                      type="button"
+                      className="diff-lineno"
+                      tabIndex={lineNav.tabIndex(stop++)}
+                      aria-label={`Comment on line ${no}${hasDraft ? ", draft" : ""}${saved ? `, ${saved} comment${saved === 1 ? "" : "s"}` : ""}`}
+                      aria-describedby={`${added ? `${textId}-added ` : ""}${textId}-${no}`}
+                    >
+                      {no}
+                    </button>
+                  ) : line.kind === "del"
+                    ? <span className="diff-lineno" role="img" aria-label="Deleted" />
+                    : <span className="diff-lineno" />}
+                  {hasDraft && <span className="diff-draft-mark">Draft</span>}
+                  {/* CSS shows the sign, so that copied code leaves it out. */}
+                  <span className="diff-sign" data-sign={added ? "+" : line.kind === "del" ? "−" : undefined} aria-hidden="true" />
+                  {/* Chromium makes a line that scrolls a tab stop of its own. */}
+                  <code id={no === null ? undefined : `${textId}-${no}`} className="diff-text" tabIndex={wrap ? undefined : -1}>{line.text}</code>
                 </div>
 
                 {here.filter((i) => !i.isDraft && i !== open).map((i) => i.node)}

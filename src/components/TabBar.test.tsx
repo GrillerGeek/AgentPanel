@@ -177,7 +177,7 @@ describe("TabBar button names", () => {
     act(() => useStore.setState((s) => ({
       terminals: s.terminals.map((x) => ({ ...x, title: "agent", attachment: { machine: "box", session: "dev" } as typeof x.attachment })),
     })));
-    expect(button("Detach agent").title).toBe("Detach terminal (leave program running)");
+    expect(button("Detach agent").title).toMatch(/^Detach terminal, leave program running/);
     expect(button("Review")).toBeDisabled();
   });
 });

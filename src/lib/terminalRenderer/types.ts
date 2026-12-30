@@ -15,7 +15,11 @@ export interface TerminalTheme {
   brightBlack?: string; brightRed?: string; brightGreen?: string; brightYellow?: string; brightBlue?: string;
   brightMagenta?: string; brightCyan?: string; brightWhite?: string;
 }
-export interface Appearance { fontFamily?: string; fontSize?: number; theme?: TerminalTheme }
+export interface Appearance {
+  fontFamily?: string; fontSize?: number; theme?: TerminalTheme;
+  /** Keep the text where screen readers find it, and have them read new output. Ghostty can't. */
+  screenReaderMode?: boolean;
+}
 export interface RendererOptions extends Appearance { cols?: number; rows?: number; scrollback?: number; cursorBlink?: boolean; webgl?: boolean }
 export interface CellPosition { x: number; y: number }
 export interface SelectionRange { start: CellPosition; end: CellPosition } // exclusive end

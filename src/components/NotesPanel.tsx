@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
+import { SidePanel } from "./SidePanel";
 
 /**
  * Right-side notes pane (issue #13). Shows a single freeform textarea bound to
@@ -26,7 +27,7 @@ function OpenNotes({ worktreeId }: { worktreeId: string }) {
   const name = sessionName(worktreeId, terminals, labels);
 
   return (
-    <aside className="notes-panel">
+    <SidePanel name="Notes" className="notes-panel">
       <header className="panel-head">
         <span className="panel-title">Notes</span>
         <span className="panel-context" title={name}>{name}</span>
@@ -39,6 +40,6 @@ function OpenNotes({ worktreeId }: { worktreeId: string }) {
         spellCheck={false}
         onChange={(e) => setNote(worktreeId, e.target.value)}
       />
-    </aside>
+    </SidePanel>
   );
 }

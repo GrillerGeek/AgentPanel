@@ -159,10 +159,11 @@ describe("requestCloseTab", () => {
       paneSessions: { p1: 7 },
     });
     agent("p1", "running");
-    await s().requestCloseTab("t1");
-    expect(s().confirmState?.message).toBe("Forget unconnected panes in this tab?");
+    const done = s().requestCloseTab("t1");
+    await vi.waitFor(() => expect(s().confirmState?.message).toBe("Forget unconnected panes in this tab?"));
     s().resolveConfirm(true);
-    await vi.waitFor(() => expect(s().terminals).toHaveLength(0));
+    expect(await done).toBe(true);
+    expect(s().terminals).toHaveLength(0);
     expect(s().confirmState).toBeNull();
   });
 });

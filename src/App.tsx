@@ -1,5 +1,5 @@
-import { Fragment, lazy, Suspense, useEffect, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Sidebar } from "./components/Sidebar";
@@ -21,7 +21,14 @@ import { runUpdateCheck } from "./lib/updater";
 import { initTelemetry } from "./lib/telemetry";
 import { applyVersionWindowTitle } from "./lib/appInfo";
 import { IS_MAC } from "./lib/platform";
-import { defaultShortcuts, matchAction } from "./lib/shortcuts";
+import { cycleRegion } from "./lib/focusRegions";
+import { tabElementId, tabPanelId } from "./lib/tabLabels";
+import "./lib/keyRecorder"; // listens before the shortcuts below
+import { isBenchmarkKey, matchAction, matchTab, settingsTitle } from "./lib/shortcuts";
+import { currentShortcuts, useShortcuts } from "./lib/useShortcuts";
+import { applyUiZoom } from "./lib/uiZoom";
+import { isModalOpen } from "./lib/useEscapeToClose";
+import { useFocusAfterClose } from "./lib/useFocusTrap";
 import "./App.css";
 
 // Lazy-loaded so the heavy xterm engine and on-demand modals are split out of
@@ -34,6 +41,7 @@ const SettingsModal = lazy(() =>
   import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })),
 );
 const MachineBrowser = lazy(() => import("./components/MachineBrowser").then((m) => ({ default: m.MachineBrowser })));
+const SymbolsHelp = lazy(() => import("./components/SymbolsHelp").then((m) => ({ default: m.SymbolsHelp })));
 const PrDashboard = lazy(() =>
   import("./components/PrDashboard").then((m) => ({ default: m.PrDashboard })),
 );
@@ -41,15 +49,20 @@ const DiffPanel = lazy(() =>
   import("./components/DiffPanel").then((m) => ({ default: m.DiffPanel })),
 );
 
-/** Draggable divider between the two panes of a split tab. */
-function PaneDivider({ onResize }: { onResize: (ratio: number) => void }) {
+const SPLIT_MIN = 0.15;
+const SPLIT_MAX = 0.85;
+
+/** Divider between the two panes of a split tab, to drag or to move with the arrow
+ *  keys, Home and End. The terminals fit themselves to their new width. */
+function PaneDivider({ ratio, onResize }: { ratio: number; onResize: (ratio: number) => void }) {
+  const percent = Math.round(ratio * 100);
+  const resize = (to: number) => onResize(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, to)));
   const onPointerDown = (e: ReactPointerEvent) => {
     e.preventDefault();
     const host = e.currentTarget.parentElement as HTMLElement;
     const rect = host.getBoundingClientRect();
     const move = (ev: PointerEvent) => {
-      const r = (ev.clientX - rect.left) / rect.width;
-      onResize(Math.min(0.85, Math.max(0.15, r)));
+      resize((ev.clientX - rect.left) / rect.width);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -58,23 +71,54 @@ function PaneDivider({ onResize }: { onResize: (ratio: number) => void }) {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  return <div className="pane-divider" onPointerDown={onPointerDown} title="Drag to resize" />;
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const next = e.key === "ArrowLeft" ? (percent - 5) / 100
+      : e.key === "ArrowRight" ? (percent + 5) / 100
+      : e.key === "Home" ? SPLIT_MIN
+      : e.key === "End" ? SPLIT_MAX
+      : null;
+    if (next === null) return;
+    e.preventDefault();
+    resize(next);
+  };
+  return (
+    <div
+      className="pane-divider"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize panes"
+      aria-valuenow={percent}
+      aria-valuemin={SPLIT_MIN * 100}
+      aria-valuemax={SPLIT_MAX * 100}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      title="Drag to resize"
+    />
+  );
+}
+
+/** A pane with its close button. When it closes with the focus in it, that goes to the terminal left. */
+function PaneWrap({ style, children }: { style?: CSSProperties; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusAfterClose(ref);
+  return <div ref={ref} className="pane-wrap" style={style}>{children}</div>;
 }
 
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 500;
+/** Where Review and Notes cover the terminal; App.css has the same. */
+const NARROW = "(max-width: 759.98px)";
 // Review and Notes share one width.
 const REVIEW_MIN = 320;
 const REVIEW_MAX = 900;
 
-const SHORTCUTS = defaultShortcuts(IS_MAC);
-
 /** Which palette a keystroke opens, or null if it isn't a palette hotkey.
  *
- *  Ctrl+P / Ctrl+Shift+P follow VS Code, which is where this app's users live.
- *  Alt is excluded so we never shadow an OS or terminal binding. */
+ *  The defaults follow VS Code, which is where this app's users live. */
 export function paletteModeForKey(e: KeyboardEvent): "files" | "commands" | null {
-  const action = matchAction(e, SHORTCUTS);
+  const action = matchAction(e, currentShortcuts());
   if (action === "palette") return "commands";
   return action === "quickOpen" ? "files" : null;
 }
@@ -89,6 +133,8 @@ function App() {
   const setSplitRatio = useStore((s) => s.setSplitRatio);
   const pushToast = useStore((s) => s.pushToast);
   const theme = useStore((s) => s.settings.theme);
+  const panelBehind = useStore((s) => s.panelBehind);
+  const uiZoom = useStore((s) => s.settings.uiZoom);
   const sidebarWidth = useStore((s) => s.settings.sidebarWidth);
   const reviewWidth = useStore((s) => s.settings.reviewWidth);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
@@ -97,10 +143,37 @@ function App() {
   const toggleNotes = useStore((s) => s.toggleNotes);
   const diffOpen = useStore((s) => s.diffOpen);
   const toggleDiff = useStore((s) => s.toggleDiff);
+  const shortcuts = useShortcuts();
   const [paletteMode, setPaletteMode] = useState<"files" | "commands" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [machinesOpen, setMachinesOpen] = useState(false);
+  const [symbolsOpen, setSymbolsOpen] = useState(false);
   const [prDashOpen, setPrDashOpen] = useState(false);
+
+  // Before the effect that loads the repositories and with them the terminals, so that
+  // they start at the right size.
+  useEffect(() => applyUiZoom(uiZoom), [uiZoom]);
+
+  // In a narrow window the terminal, or the panel over it, is in front: whichever had the focus
+  // last, so that nobody types into what they can't see. A click on a button changes nothing.
+  useEffect(() => {
+    const narrow = window.matchMedia?.(NARROW);
+    if (!narrow) return; // jsdom
+    let inTerminal = false;
+    const update = () => useStore.setState({ panelBehind: narrow.matches && inTerminal });
+    const onFocusIn = ({ target }: FocusEvent) => {
+      const region = (target as Element).closest<HTMLElement>("[data-region]")?.dataset.region;
+      if (region !== "terminal" && region !== "panel") return;
+      inTerminal = region === "terminal";
+      update();
+    };
+    document.addEventListener("focusin", onFocusIn);
+    narrow.addEventListener("change", update);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      narrow.removeEventListener("change", update);
+    };
+  }, []);
 
   // Apply the selected theme to the app chrome (CSS variables on :root).
   useEffect(() => {
@@ -125,7 +198,7 @@ function App() {
       if (req) void run();
     });
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && (e.key === "B" || e.key === "b")) {
+      if (isBenchmarkKey(e)) {
         e.preventDefault();
         e.stopPropagation();
         void run();
@@ -242,7 +315,7 @@ function App() {
     };
   }, [refreshStatuses, refreshPrs]);
 
-  // Global command-palette hotkeys (Ctrl+P files, Ctrl+Shift+P commands).
+  // Global hotkeys of the command palette and quick open.
   // Capture phase so it fires before xterm.js consumes the keystroke when a
   // terminal is focused.
   useEffect(() => {
@@ -263,28 +336,42 @@ function App() {
   // fresh from the store so the listener can register once.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const action = matchAction(e, SHORTCUTS);
-      const digit = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9";
-      if (!action && !digit) return;
-      // Holding the key closes one tab, or moves on once. Repeats are still taken, even
+      const action = matchAction(e, currentShortcuts());
+      const tabNumber = matchTab(e, IS_MAC);
+      if (!action && !tabNumber) return;
+      const isRegion = action === "nextRegion" || action === "prevRegion";
+      const zoom = action === "zoomIn" ? 1 : action === "zoomOut" ? -1 : action === "zoomReset" ? 0 : null;
+      // Holding the key closes one tab, or moves on or zooms once. Repeats are still taken, even
       // with a question open or no tab left, so they never reach the shell or window.
-      if ((action === "closeTerminal" || action === "nextWaiting") && e.repeat) {
+      if ((action === "closeTerminal" || action === "nextWaiting" || isRegion || zoom !== null) && e.repeat) {
         e.preventDefault();
         e.stopPropagation();
         return;
       }
-      if (document.querySelector(".palette-backdrop")) return; // a modal is open
       const st = useStore.getState();
-      const { terminals, activeTabId } = st;
-      // Tab navigation is scoped to the active worktree (the tabs actually shown).
-      const activeWt = terminals.find((t) => t.id === activeTabId)?.worktreeId ?? null;
-      const wtTabs = terminals.filter((t) => t.worktreeId === activeWt);
-      const idx = wtTabs.findIndex((t) => t.id === activeTabId);
+      if (zoom !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        st.zoom(zoom);
+        return;
+      }
 
       const take = () => {
         e.preventDefault();
         e.stopPropagation();
       };
+
+      if (isRegion) {
+        take();
+        if (!isModalOpen()) cycleRegion(action === "nextRegion" ? 1 : -1);
+        return;
+      }
+      if (isModalOpen()) return;
+      const { terminals, activeTabId } = st;
+      // Tab navigation is scoped to the active worktree (the tabs actually shown).
+      const activeWt = terminals.find((t) => t.id === activeTabId)?.worktreeId ?? null;
+      const wtTabs = terminals.filter((t) => t.worktreeId === activeWt);
+      const idx = wtTabs.findIndex((t) => t.id === activeTabId);
 
       // Jump across worktrees (sessions), not just tabs.
       if (action === "nextSession" || action === "prevSession") {
@@ -322,12 +409,9 @@ function App() {
           ? (idx - 1 + wtTabs.length) % wtTabs.length
           : (idx + 1) % wtTabs.length;
         st.setActiveTab(wtTabs[next].id);
-      } else if (digit) {
-        const n = Number(e.key) - 1;
-        if (n < wtTabs.length) {
-          take();
-          st.setActiveTab(wtTabs[n].id);
-        }
+      } else if (tabNumber && tabNumber <= wtTabs.length) {
+        take();
+        st.setActiveTab(wtTabs[tabNumber - 1].id);
       }
     };
     window.addEventListener("keydown", onKey, { capture: true });
@@ -337,6 +421,7 @@ function App() {
   return (
     <div className="app">
       {machinesOpen && <Suspense fallback={null}><MachineBrowser onClose={() => setMachinesOpen(false)} /></Suspense>}
+      {symbolsOpen && <Suspense fallback={null}><SymbolsHelp onClose={() => setSymbolsOpen(false)} /></Suspense>}
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsModal onClose={() => setSettingsOpen(false)} />
@@ -368,7 +453,7 @@ function App() {
       )}
       <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
-        <Sidebar onBrowseMachines={() => setMachinesOpen(true)} />
+        <Sidebar onBrowseMachines={() => setMachinesOpen(true)} onShowSymbols={() => setSymbolsOpen(true)} />
         <ResizeHandle
           side="left"
           value={sidebarWidth}
@@ -380,13 +465,13 @@ function App() {
         />
         <main className="content">
           {terminals.length === 0 ? (
-            <div className="placeholder">
+            <div className="placeholder" data-region="terminal" role="region" aria-label="Terminal">
               <span>Select a worktree to open a terminal.</span>
               {/* The tab bar (and its Settings button) isn't rendered without terminals, so
                   settings needs a home on the empty screen too. */}
               <button
                 className="placeholder-settings"
-                title="Settings — command palette: Ctrl+Shift+P"
+                title={settingsTitle(shortcuts.palette, IS_MAC)}
                 onClick={() => setSettingsOpen(true)}
               >
                 <Icon name="settings" />
@@ -398,12 +483,12 @@ function App() {
               <TabBar
                 onOpenSettings={() => setSettingsOpen(true)}
                 onToggleNotes={toggleNotes}
-                notesOpen={notesOpen}
+                notesOpen={notesOpen && !panelBehind}
                 onToggleDiff={toggleDiff}
-                diffOpen={diffOpen}
+                diffOpen={diffOpen && !panelBehind}
               />
-              <div className="content-row" style={{ "--review-width": `${reviewWidth}px` } as CSSProperties}>
-                <div className="terminal-stack">
+              <div className="content-row" data-panel-behind={panelBehind || undefined} style={{ "--review-width": `${reviewWidth}px` } as CSSProperties}>
+                <div className="terminal-stack" data-region="terminal" role="region" aria-label="Terminal">
                   {/* All tabs (and their panes) stay mounted so PTYs keep running
                       in parallel; only the active tab is visible. The xterm chunk
                       loads on first terminal (Suspense). */}
@@ -411,7 +496,10 @@ function App() {
                   {terminals.map((t) => (
                     <div
                       key={t.id}
+                      id={tabPanelId(t.id)}
                       className="terminal-host"
+                      role="tabpanel"
+                      aria-labelledby={tabElementId(t.id)}
                       style={{ display: t.id === activeTabId ? "flex" : "none" }}
                     >
                       {t.panes.map((pane, paneIndex) => {
@@ -422,10 +510,9 @@ function App() {
                         return (
                           <Fragment key={pane.id}>
                             {paneIndex === 1 && (
-                              <PaneDivider onResize={(r) => setSplitRatio(t.id, r)} />
+                              <PaneDivider ratio={ratio} onResize={(r) => setSplitRatio(t.id, r)} />
                             )}
-                            <div
-                              className="pane-wrap"
+                            <PaneWrap
                               style={split ? { flexGrow: paneIndex === 0 ? ratio : 1 - ratio } : undefined}
                             >
                               {t.panes.length > 1 && (
@@ -450,7 +537,7 @@ function App() {
                                   autoFocus={t.id === activeTabId && paneIndex === 0}
                                 />
                               </PaneErrorBoundary>
-                            </div>
+                            </PaneWrap>
                           </Fragment>
                         );
                       })}
@@ -480,8 +567,10 @@ function App() {
         <Toasts />
       </div>
       {/* In the page flow: the terminals above give up the height. */}
-      <UpdateBanner />
-      <TelemetryBanner />
+      <div data-region="banners" role="group" aria-label="Notices">
+        <UpdateBanner />
+        <TelemetryBanner />
+      </div>
     </div>
   );
 }

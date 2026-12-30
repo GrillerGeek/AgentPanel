@@ -130,6 +130,18 @@ describe("ResizeHandle beside a panel drawn narrower than the saved width", () =
   });
 });
 
+it("fits the sidebar to its content on a double-click, also where the window draws it narrower", () => {
+  const onCommit = vi.fn();
+  render(<div><aside /><ResizeHandle side="left" value={260} min={180} max={500} label="Resize sidebar" onCommit={onCommit} fitOnDoubleClick /></div>);
+  const sep = screen.getByRole("separator");
+  const panel = sep.previousElementSibling as HTMLElement;
+  panel.getBoundingClientRect = () =>
+    ({ width: panel.style.maxWidth !== "none" ? 180 : panel.style.flexBasis === "max-content" ? 300 : 260 }) as DOMRect;
+  fireEvent.doubleClick(sep);
+  expect(onCommit).toHaveBeenCalledExactlyOnceWith(300);
+  expect(panel).not.toHaveAttribute("style", expect.stringMatching(/max/));
+});
+
 describe("panel width in the app", () => {
   beforeEach(async () => {
     localStorage.clear();
@@ -171,6 +183,16 @@ describe("panel width in the app", () => {
 });
 
 describe("settings saved by an older version", () => {
+  it("get an interface size that is offered, and no screen reader mode", async () => {
+    for (const [saved, size] of [[{}, 100], [{ uiZoom: 120 }, 125], [{ uiZoom: "big" }, 100]] as const) {
+      localStorage.setItem("agentpanel.settings", JSON.stringify(saved));
+      vi.resetModules();
+      const { useStore: fresh } = await import("./state/store");
+      expect(fresh.getState().settings).toMatchObject({ uiZoom: size, screenReaderMode: false });
+    }
+    localStorage.clear();
+  });
+
   it("get the default width and wrapping", async () => {
     localStorage.setItem("agentpanel.settings", JSON.stringify({ sidebarWidth: 300 }));
     vi.resetModules();

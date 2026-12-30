@@ -1,3 +1,5 @@
+import type { Shortcuts } from "./lib/shortcuts";
+
 // Mirrors the Rust `model.rs` structs (serialized camelCase).
 
 export interface Repository {
@@ -104,6 +106,10 @@ export interface Settings {
   fontFamily: string;
   /** terminal font size in px */
   fontSize: number;
+  /** let screen readers read the terminals; slows down very busy ones */
+  screenReaderMode: boolean;
+  /** size of the whole interface in percent, one of `ZOOM_STEPS` */
+  uiZoom: number;
   /** sidebar width in px; drag the divider next to the sidebar to change */
   sidebarWidth: number;
   /** width in px of Review and Notes; drag the divider next to the panel to change */
@@ -114,6 +120,9 @@ export interface Settings {
   notifications: boolean;
   /** agent tabs take their title from the running CLI session (OSC title) */
   autoTabTitles: boolean;
+  /** the shortcuts the user changed, "" for one that was removed; read them with
+   *  `useShortcuts` or `currentShortcuts`, which add the defaults and skip what can't be used */
+  shortcuts: Partial<Shortcuts>;
   /** dontAskKeys the user dismissed via "don't ask again" on a confirm dialog */
   confirmsDisabled: string[];
   /** keep each terminal's scrollback on disk so restored tabs come back with

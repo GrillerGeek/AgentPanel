@@ -7,7 +7,7 @@ import { useStore } from "./state/store";
 import { forgetPane, noteProgramReport, noteRuntimeState } from "./state/agentRuntime";
 
 // Pin the platform so the shortcuts are the same on every machine that runs this.
-vi.mock("./lib/platform", () => ({ IS_MAC: false }));
+vi.mock("./lib/platform", () => ({ IS_MAC: false, IS_WINDOWS: false }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string) =>
     Promise.resolve(["list_repositories", "list_shells", "list_fonts"].includes(cmd) ? [] : undefined)),
@@ -18,6 +18,8 @@ vi.mock("./lib/telemetry", () => ({
   initTelemetry: vi.fn().mockResolvedValue(undefined),
   getTelemetryConsent: vi.fn().mockResolvedValue({ consent: "denied" }),
 }));
+const zoom = vi.hoisted(() => ({ set: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setZoom: zoom.set }) }));
 vi.mock("./Terminal", () => ({ TerminalPane: () => null }));
 vi.mock("./components/TelemetryBanner", () => ({ TelemetryBanner: () => null }));
 
@@ -75,7 +77,7 @@ describe("window layout", () => {
   it("puts banners below the terminals and toasts above the banners", () => {
     act(() => useStore.setState({ updateStatus: "ready", updateVersion: "9.9.9", toasts: [{ id: 1, kind: "info", message: "Saved" }] }));
     const body = document.querySelector(".body")!;
-    expect(body).toContainElement(screen.getByText("Saved"));
+    expect(body).toContainElement(screen.getByText("Saved", { ignore: "[role=status] *" })); // the visible one
     expect(body.nextElementSibling).toContainElement(screen.getByRole("button", { name: "Restart now" }));
     act(() => useStore.setState({ updateStatus: "idle", updateVersion: null, toasts: [] }));
   });
@@ -113,6 +115,21 @@ describe("the palette over Settings", () => {
 });
 
 describe("Settings from the palette", () => {
+  it("gives the focus back to what had it before the palette", async () => {
+    const opener = screen.getByRole("button", { name: "Machines & terminals" });
+    act(() => opener.focus());
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByPlaceholderText(/run a command/)).toHaveFocus();
+    await userEvent.keyboard("open settings{Enter}");
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    expect(settings).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(settings).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
   it("closes the pull request list, so Settings is not underneath it", async () => {
     const openFromPalette = async (command: string) => {
       fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
@@ -163,6 +180,222 @@ describe("Ctrl+Shift+A", () => {
     act(() => void s().requestConfirm({ message: "Remove?" }));
     press();
     expect(s().activeTabId).toBe("t1");
+  });
+});
+
+describe("changed shortcuts", () => {
+  afterEach(() => act(() => s().updateSettings({ shortcuts: {} })));
+  const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey: true, ...more });
+
+  it("work at once, and the old key goes to the terminal", () => {
+    act(() => s().updateSettings({ shortcuts: { newTerminal: "Ctrl+K" } }));
+    expect(press("t")).toBe(true);
+    expect(s().terminals).toHaveLength(1);
+    expect(press("k")).toBe(false);
+    expect(s().terminals).toHaveLength(2);
+  });
+
+  it("show in tooltips, on buttons and in the palette, unless removed", async () => {
+    const newTab = () => screen.getByRole("button", { name: "New terminal" });
+    expect(newTab()).toHaveAttribute("title", "New terminal in this worktree (Ctrl+T)");
+    expect(newTab()).toHaveAttribute("aria-keyshortcuts", "Control+T");
+    act(() => s().updateSettings({ shortcuts: { newTerminal: "", palette: "Ctrl+K" } }));
+    expect(newTab()).toHaveAttribute("title", "New terminal in this worktree");
+    expect(newTab()).not.toHaveAttribute("aria-keyshortcuts");
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("title", "Settings — command palette: Ctrl+K");
+    press("k");
+    expect(await screen.findByRole("option", { name: "Close active terminal Ctrl+W" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "New terminal (current worktree)" })).toBeInTheDocument();
+  });
+
+  it("do nothing while a new one is recorded in Settings, which stays open", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    const before = s().settings.uiZoom;
+    for (const key of ["=", "w", "t", "p", "1"]) press(key);
+    press("B", { shiftKey: true });
+    press("F6", { ctrlKey: false });
+    press("Escape", { ctrlKey: false });
+    expect(s().settings.uiZoom).toBe(before);
+    expect(s().terminals).toHaveLength(1);
+    expect(s().confirmState).toBeNull();
+    expect(screen.queryByRole("dialog", { name: /palette|Quick open/ })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change Command palette" })).toHaveFocus();
+  });
+
+  it("don't act on the key that recorded them while it is held", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    press("k");
+    press("k", { repeat: true });
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    press("k");
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+  });
+
+  it("move on with Tab from the field, inside Settings", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    press("Tab", { ctrlKey: false });
+    expect(screen.getByRole("button", { name: "Change Quick open" })).toHaveFocus();
+    expect(screen.queryByRole("textbox", { name: /^New shortcut/ })).toBeNull();
+  });
+});
+
+describe("zoom", () => {
+  beforeEach(() => act(() => s().updateSettings({ uiZoom: 100 })));
+  afterEach(() => act(() => s().updateSettings({ uiZoom: 100 })));
+  // fireEvent returns false when the key was consumed
+  const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey: true, ...more });
+
+  it("sets the saved size before anything can open a terminal", () => {
+    cleanup();
+    act(() => s().updateSettings({ uiZoom: 125 }));
+    zoom.set.mockClear();
+    const order: string[] = [];
+    zoom.set.mockImplementationOnce(async () => void order.push("zoom"));
+    const { loadRepositories } = s();
+    useStore.setState({ loadRepositories: async () => void order.push("terminals") });
+    render(<App />);
+    useStore.setState({ loadRepositories });
+    expect(order).toEqual(["zoom", "terminals"]);
+    expect(zoom.set).toHaveBeenCalledExactlyOnceWith(1.25);
+  });
+
+  it("steps once per press, however long the key is held, and keeps the key from the terminal", () => {
+    expect(press("=")).toBe(false);
+    expect(press("=", { repeat: true })).toBe(false);
+    expect(s().settings.uiZoom).toBe(110);
+    expect(zoom.set).toHaveBeenLastCalledWith(1.1);
+    press("+", { shiftKey: true });
+    expect(s().settings.uiZoom).toBe(125);
+    press("-");
+    expect(s().settings.uiZoom).toBe(110);
+    press("0");
+    expect(s().settings.uiZoom).toBe(100);
+  });
+
+  it("works in Settings, in the palette and over a question", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("dialog", { name: "Settings" });
+    press("=");
+    expect(screen.getByRole("combobox", { name: /^Interface size/ })).toHaveValue("110");
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await screen.findByRole("dialog", { name: "Command palette" });
+    press("=");
+    act(() => void s().requestConfirm({ message: "Remove?" }));
+    press("=");
+    expect(s().settings.uiZoom).toBe(150);
+  });
+
+  it("is in the palette", async () => {
+    for (const [command, size] of [["Zoom in", 110], ["Zoom in", 125], ["Zoom out", 110], ["Reset zoom", 100]] as const) {
+      fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+      await userEvent.click(await screen.findByText(command));
+      expect(s().settings.uiZoom).toBe(size);
+    }
+  });
+});
+
+describe("Review and Notes in a window too narrow for them and the terminal", () => {
+  const css = document.createElement("style");
+  css.textContent = ".notes-panel { position: absolute }";
+  let narrow: EventTarget & { matches: boolean };
+  const pane = () => screen.getByRole("button", { name: "Close left pane" });
+  const button = () => screen.getByRole("button", { name: "Notes" });
+  const row = () => document.querySelector(".content-row")!;
+  const note = () => screen.queryByRole("textbox", { name: "Session notes" });
+
+  beforeEach(() => {
+    cleanup();
+    act(() => useStore.setState({ notesOpen: false, diffOpen: false }));
+    narrow = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => narrow);
+    document.head.append(css);
+    render(<App />);
+  });
+  afterEach(() => {
+    act(() => useStore.setState({ notesOpen: false }));
+    css.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("brings a panel behind the terminal to the front first, and then closes it", async () => {
+    await userEvent.click(button());
+    expect(note()).toHaveFocus();
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    act(() => pane().focus());
+    expect(row()).toHaveAttribute("data-panel-behind");
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(button());
+    expect(note()).toHaveFocus();
+    expect(row()).not.toHaveAttribute("data-panel-behind");
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(button());
+    expect(note()).toBeNull();
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("does the same from the palette", async () => {
+    await userEvent.click(button());
+    act(() => pane().focus());
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await userEvent.click(await screen.findByText("Toggle notes panel"));
+    expect(note()).toHaveFocus();
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it.each([["opened", false], ["brought to the front", true]])("waits for Settings to close when it is %s from the palette over that", async (_, isOpen) => {
+    if (isOpen) await userEvent.click(button());
+    act(() => pane().focus());
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await userEvent.keyboard("toggle notes{Enter}");
+    expect(note()).toBeInTheDocument();
+    expect(settings).toContainElement(document.activeElement as HTMLElement);
+    await userEvent.keyboard("{Escape}");
+    expect(settings).not.toBeInTheDocument();
+    expect(note()).toHaveFocus();
+    expect(row()).not.toHaveAttribute("data-panel-behind");
+  });
+
+  it("comes to the front when Tab reaches it behind the terminal", async () => {
+    await userEvent.click(button());
+    act(() => pane().focus());
+    expect(row()).toHaveAttribute("data-panel-behind");
+    for (let i = 0; i < 10 && document.activeElement !== note(); i++) await userEvent.tab();
+    expect(note()).toHaveFocus();
+    expect(row()).not.toHaveAttribute("data-panel-behind");
+  });
+
+  it("shows both again when there is room", async () => {
+    await userEvent.click(button());
+    act(() => pane().focus());
+    css.remove(); // the media rule ends at the same width
+    act(() => { narrow.matches = false; narrow.dispatchEvent(new Event("change")); });
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    expect(pane()).toHaveFocus();
+    await userEvent.click(button());
+    expect(note()).toBeNull();
+  });
+});
+
+describe("the symbols help", () => {
+  it("opens by keyboard and gives the focus back", async () => {
+    const help = screen.getByRole("button", { name: "What the symbols mean" });
+    act(() => help.focus());
+    await userEvent.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "What the symbols mean" });
+    for (const word of ["Working", "Idle", "Needs your input", "Finished", "Failed", "Checks passed", "Checks failed", "Checks running", "Unavailable"]) {
+      expect(dialog).toHaveTextContent(word);
+    }
+    expect(dialog).not.toHaveTextContent(/green|yellow|red\b|gray/i);
+    await userEvent.keyboard("{Escape}");
+    expect(dialog).not.toBeInTheDocument();
+    expect(help).toHaveFocus();
   });
 });
 

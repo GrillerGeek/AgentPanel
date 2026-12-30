@@ -25,11 +25,28 @@ terminal. Built on Tauri (Rust) + React + xterm.js.
 - **GitHub PR/CI** — PR number + CI state for local worktrees via the `gh` CLI (click to open).
 - **Open in editor** — one-click tab bar button to open the active local worktree in your editor;
   configurable command (`code`, `cursor`, `code-insiders`, …) via Settings.
-- **Quick open** (`Ctrl+P`, active local worktree), **command palette** (`Ctrl+Shift+P`), keyboard
-  shortcuts (`Ctrl+T/W/Tab/1–9`; on macOS `Cmd+W` closes), going to the next agent that needs you
-  (`Ctrl+Shift+A`; `Cmd+Shift+A` on macOS), reopening a closed terminal with a
-  fresh shell (`Ctrl+Shift+T`; `Cmd+Shift+T` on macOS), session restore, and **12 themes**
-  (Tokyo Night, Catppuccin, Dracula, Nord, Solarized, …).
+- **Quick open** for files of the active local worktree, a **command palette**, and
+  [keyboard shortcuts](#keyboard-shortcuts) for both and more, which you can change.
+- **Session restore**, and **12 themes** (Tokyo Night, Catppuccin, Dracula, Nord, Solarized, …).
+
+## Keyboard shortcuts
+
+| Action | Windows and Linux | macOS |
+| --- | --- | --- |
+| Command palette | `Ctrl+Shift+P` | `⇧⌘P` |
+| Quick open | `Ctrl+P` | `⌘P` |
+| Find in terminal | `Ctrl+F` | `⌘F` |
+| New, close, reopen terminal | `Ctrl+T`, `Ctrl+W`, `Ctrl+Shift+T` | `⌘T`, `⌘W`, `⇧⌘T` |
+| Next, previous tab | `Ctrl+Tab`, `Ctrl+Shift+Tab` | `⌃Tab`, `⌃⇧Tab` |
+| Select tab 1 to 9 | `Ctrl+1–9` | `⌘1–9` |
+| Next, previous session | `Ctrl+Shift+↓`, `Ctrl+Shift+↑` | `⌃⇧↓`, `⌃⇧↑` |
+| Next agent that needs you | `Ctrl+Shift+A` | `⇧⌘A` |
+| Next, previous area of the window | `F6`, `Shift+F6` | `F6`, `⇧F6` |
+| Zoom in, out, reset | `Ctrl++`, `Ctrl+-`, `Ctrl+0` | `⌘+`, `⌘-`, `⌘0` |
+
+macOS now uses Cmd (⌘) for most of these, so `Ctrl+T`, `Ctrl+P`, `Ctrl+F` and `Ctrl+1–9` go to the shell there.
+Change or remove any but the tab numbers in **Settings → Keyboard shortcuts**; see the
+[user guide](docs/user-guide.md#keyboard-shortcuts).
 
 ## User guide
 

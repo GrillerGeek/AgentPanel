@@ -53,6 +53,12 @@ describe("production xterm adapter", () => {
     renderer.fit(); Object.assign(host, { clientWidth: 0 }); renderer.fit(); expect(mocks.fits[0].fit).toHaveBeenCalledOnce();
     renderer.dispose(); renderer.dispose(); expect(term.dispose).toHaveBeenCalledOnce(); expect(mocks.terms).toHaveLength(1);
   });
+  it("passes screen reader mode to xterm and can change it live", () => {
+    const renderer = createXtermRenderer(parent, { screenReaderMode: true }); const term = mocks.terms[0];
+    expect(term.options.screenReaderMode).toBe(true);
+    renderer.setAppearance({ screenReaderMode: false }); expect(term.options.screenReaderMode).toBe(false);
+    expect(mocks.terms).toHaveLength(1); renderer.dispose();
+  });
   it("raw program marker bytes are forwarded without invoking dimension restore", async () => {
     const renderer = createXtermRenderer(parent); const term = mocks.terms[0]; const marker = historyHeader(8, 4) + "program output";
     renderer.write(marker); term.callbacks.shift()(); await renderer.whenIdle();

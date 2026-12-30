@@ -1,6 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import { IS_MAC } from "../lib/platform";
+import { ariaShortcut, withShortcut } from "../lib/shortcuts";
+import { focusWhenGone } from "../lib/useFocusTrap";
+import { useShortcuts } from "../lib/useShortcuts";
 import {
   agentStateLabel,
   panesNeedAttention,
@@ -10,6 +13,7 @@ import {
   type SessionState,
 } from "../state/activity";
 import { Icon } from "./Icon";
+import { StatusIcon } from "./StatusIcon";
 
 /**
  * The "Sessions" section pinned to the top of the sidebar: every worktree that has
@@ -28,6 +32,8 @@ export function ActiveSessions() {
   const setActiveWorktree = useStore((s) => s.setActiveWorktree);
   const goToNextWaiting = useStore((s) => s.goToNextWaiting);
   const requestCloseSession = useStore((s) => s.requestCloseSession);
+  const { nextWaiting } = useShortcuts();
+  const listRef = useRef<HTMLUListElement>(null);
 
   // Distinct worktrees with terminals, with terminal counts (a split tab has two)
   // and an aggregated agent state (most attention-worthy pane wins).
@@ -54,15 +60,16 @@ export function ActiveSessions() {
           <button
             className="needs-you"
             aria-label={`${needYouText}: go to the next one`}
-            title={`Go to the next one (${IS_MAC ? "Cmd" : "Ctrl"}+Shift+A)`}
+            aria-keyshortcuts={ariaShortcut(nextWaiting)}
+            title={withShortcut("Go to the next one", nextWaiting, IS_MAC)}
             onClick={goToNextWaiting}
           >
             {needYouText}
           </button>
         )}
       </div>
-      <div className="session-list">
-        {order.map((worktreeId) => {
+      <ul ref={listRef} className="session-list" role="list" aria-label="Sessions">
+        {order.map((worktreeId, index) => {
           const remoteTab = terminals.find((t) => t.worktreeId === worktreeId && t.remote);
           const imported = terminals.find((t) => t.worktreeId === worktreeId && t.attachment);
           const detaches = !!(imported || remoteTab);
@@ -74,9 +81,10 @@ export function ActiveSessions() {
           const state = stateByWorktree[worktreeId] ?? null;
           const active = worktreeId === activeWorktreeId;
           return (
-            <div key={worktreeId} className={`session-row ${active ? "active" : ""}`}>
+            <li key={worktreeId} className={`session-row ${active ? "active" : ""}`}>
               <button
                 className="session"
+                aria-current={active || undefined}
                 onClick={() => setActiveWorktree(worktreeId)}
                 title={
                   (imported ? `${imported.title}\n${imported.attachment!.machine} / ${imported.attachment!.session} / ${imported.cwd}` : repo ? `${repo} / ${branch}` : worktreeId) +
@@ -84,7 +92,7 @@ export function ActiveSessions() {
                   (state ? ` — ${agentStateLabel(state)}` : "")
                 }
               >
-                <span className={`agent-dot agent-${state ?? "unknown"}`} aria-hidden />
+                <StatusIcon state={state} />
                 <span className="session-text">
                   {/* The {" "}s take no room; they keep the words apart in the button's name. */}
                   <span className="session-branch">{branch}</span>{" "}
@@ -98,14 +106,20 @@ export function ActiveSessions() {
                 className="icon-btn row-action"
                 aria-label={`${detaches ? "Detach" : "Close"} ${branch}${repo ? ` ${detaches ? "from" : "in"} ${repo}` : ""}`}
                 title={detaches ? "Detach terminals (leave programs running)" : "Close all terminals in this worktree"}
-                onClick={() => void requestCloseSession(worktreeId)}
+                onClick={(e) => {
+                  focusWhenGone(e.currentTarget, () => {
+                    const left = [...(listRef.current?.querySelectorAll<HTMLElement>(".session") ?? [])];
+                    return left[index] ?? left.at(-1);
+                  });
+                  void requestCloseSession(worktreeId);
+                }}
               >
                 <Icon name="close" />
               </button>
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </div>
   );
 }

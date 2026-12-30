@@ -59,8 +59,53 @@ it("draws Review and Notes at least 280px wide, before the terminal's 360px", ()
   expect(css).toMatch(/\n\.terminal-stack \{[^}]*min-width: min\(360px, 100% - 293px\);/);
 });
 
+it("leaves room for Review and the toolbar beside a wide sidebar, in a window of any width", () => {
+  // The first rule is outside the @media rules. 5px of the 327px are the handle.
+  expect(css.match(/\n\.sidebar \{[^}]*\}/)?.[0]).toMatch(/max-width: max\(180px, 100% - 327px\);/);
+  expect(css.match(/max-width: max\(180px/g)).toHaveLength(1);
+});
+
+it("covers the terminal from the width that App.tsx watches", () => {
+  const app = readFileSync("src/App.tsx", "utf8");
+  expect(css).toContain(`@media ${app.match(/const NARROW = "([^"]*)"/)?.[1]} {`);
+});
+
+it("keeps the tab menu in the window without knowing its size", () => {
+  const place = css.match(/\n\.tab-menu-place \{[^}]*\}/)?.[0];
+  expect(place).toMatch(/grid-template: minmax\(0, var\(--y\)\) max-content \/ minmax\(0, var\(--x\)\) max-content;/);
+});
+
+it("draws no focus ring round a whole dialog or panel", () => {
+  expect(css).toMatch(/\n:is\(\[role="dialog"\], \[data-region="panel"\]\):focus-visible \{\s*outline-color: transparent;/);
+});
+
+it("wraps the sidebar's headings above their buttons rather than cutting them", () => {
+  const header = css.match(/\n\.sidebar-header \{[^}]*\}/)?.[0];
+  expect(header).toMatch(/flex-wrap: wrap;/);
+  expect(css).not.toMatch(/\n\.sidebar-header > :first-child \{[^}]*overflow: hidden/);
+});
+
 it("keeps 12 characters of the branch in the toolbar", () => {
   expect(css).toMatch(/\n\.ctx-branch \{[^}]*flex:[^;]*, 12ch\);/);
+});
+
+it("sets container widths in rem, which WebKit compares rightly when the interface is zoomed", () => {
+  // WebKit compares px there with the width before zoom, so at 150% the toolbar would keep its labels.
+  const conditions = [...css.matchAll(/@container \(([^)]*)\)/g)].map((m) => m[1]);
+  expect(conditions.length).toBeGreaterThan(0);
+  for (const condition of conditions) expect(condition).toMatch(/^max-width: [\d.]+rem$/);
+});
+
+it("keeps the layouts for a zoomed window away from the smallest window at 100%", () => {
+  // tauri.conf.json: minWidth 760, minHeight 480
+  expect([...css.matchAll(/@media \(max-(width|height): ([^)]*)\)/g)].map((m) => m[0])).toEqual([
+    "@media (max-width: 759.98px)", "@media (max-height: 479.98px)",
+  ]);
+});
+
+it("draws status symbols larger than the 8px they take up, so that rows stay as they are", () => {
+  expect(css).toMatch(/\n:is\(\.agent-dot, \.pr-dot\) \{[^}]*width: 8px;\s*height: 8px;/);
+  expect(css).toMatch(/\n:is\(\.agent-dot, \.pr-dot\) > \.icon \{[^}]*width: 12px;\s*height: 12px;\s*margin: -2px;/);
 });
 
 it("hides the scrollbars in the tab bar, also where WebKit ignores scrollbar-width", () => {

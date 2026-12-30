@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { useStore } from "../state/store";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { focusFallback, useFocusTrap } from "../lib/useFocusTrap";
 import { runUpdateCheck } from "../lib/updater";
-import { IS_MAC } from "../lib/platform";
 import { getTelemetryConsent, setTelemetryConsent } from "../lib/telemetry";
+import { ZOOM_STEPS } from "../lib/uiZoom";
 import { SCHEMES } from "../themes/schemes";
 import type { ShellInfo } from "../types";
 import { HerdrExecutableField } from "./HerdrExecutableField";
 import { NumberField } from "./NumberField";
+import { ShortcutSettings } from "./ShortcutSettings";
 
 const CUSTOM = "__custom__";
 /** Empty shell = let the backend pick the platform default (PowerShell on
@@ -47,6 +49,10 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
   // Escape = close without saving (same as Cancel / clicking the backdrop).
   const backdropRef = useEscapeToClose<HTMLDivElement>(onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, { fallback: focusFallback });
+  const titleId = useId();
+  const accessibilityId = useId();
 
   // Detect installed shells + fonts once when Settings opens.
   useEffect(() => {
@@ -164,8 +170,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
-      <div className="settings" onClick={(e) => e.stopPropagation()}>
-        <h2>Settings</h2>
+      <div
+        ref={dialogRef}
+        className="settings"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id={titleId}>Settings</h2>
 
         <label className="settings-field">
           <span>Theme</span>
@@ -446,18 +460,33 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <small>Takes effect after restart.</small>
         </div>
 
-        <div className="settings-field">
-          <span>Keyboard shortcuts</span>
-          <ul className="shortcut-list">
-            <li><kbd>Ctrl+Shift+P</kbd> Command palette</li>
-            <li><kbd>Ctrl+T</kbd> New terminal · <kbd>{IS_MAC ? "Cmd+W" : "Ctrl+W"}</kbd> Close terminal</li>
-            <li><kbd>{IS_MAC ? "Cmd+Shift+T" : "Ctrl+Shift+T"}</kbd> Reopen closed terminal (starts a fresh shell)</li>
-            <li><kbd>Ctrl+Tab</kbd> Next tab · <kbd>Ctrl+1–9</kbd> Select tab</li>
-            <li><kbd>Ctrl+Shift+↓ / ↑</kbd> Switch session (worktree)</li>
-            <li><kbd>{IS_MAC ? "Cmd+Shift+A" : "Ctrl+Shift+A"}</kbd> Next agent that needs you</li>
-            <li><kbd>Ctrl+F</kbd> Find in terminal</li>
-          </ul>
-        </div>
+        <section className="settings-group" aria-labelledby={accessibilityId}>
+          <h3 id={accessibilityId}>Accessibility</h3>
+          <label className="settings-field">
+            <span>Interface size</span>
+            <select
+              className="settings-input"
+              value={settings.uiZoom}
+              onChange={(e) => updateSettings({ uiZoom: Number(e.currentTarget.value) })}
+            >
+              {ZOOM_STEPS.map((percent) => <option key={percent} value={percent}>{percent}%</option>)}
+            </select>
+            <small>Applies instantly to the whole app, with its terminals.</small>
+          </label>
+          <div className="settings-field">
+            <label className="settings-check">
+              <input
+                type="checkbox"
+                checked={settings.screenReaderMode}
+                onChange={(e) => updateSettings({ screenReaderMode: e.currentTarget.checked })}
+              />
+              <span>Screen reader mode</span>
+            </label>
+            <small>Lets screen readers read the terminal. Can slow down very busy terminals.</small>
+          </div>
+        </section>
+
+        <ShortcutSettings />
 
         <div className="settings-actions">
           <button className="icon-btn" onClick={onClose}>

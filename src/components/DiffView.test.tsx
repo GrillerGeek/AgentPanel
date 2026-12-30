@@ -471,6 +471,13 @@ describe("editing a saved comment", () => {
 });
 
 describe("saving with the keyboard", () => {
+  it.each([[false, "Control+Enter"], [true, "Meta+Enter"]])("is named on the button (macOS: %s)", async (mac, keys) => {
+    platform.mac = mac;
+    renderDiffView();
+    await userEvent.click(await screen.findByTestId("diff-line-10"));
+    expect(screen.getByRole("button", { name: "Add comment" })).toHaveAttribute("aria-keyshortcuts", keys);
+  });
+
   const open = async () => {
     renderDiffView();
     await userEvent.click(await screen.findByTestId("diff-line-10"));
@@ -486,6 +493,9 @@ describe("saving with the keyboard", () => {
     ["Cmd+Enter on macOS", true, { metaKey: true }, 1],
     ["Win+Enter elsewhere", false, { metaKey: true }, 0],
     ["Enter alone", false, {}, 0],
+    ["Ctrl+Shift+Enter", false, { ctrlKey: true, shiftKey: true }, 0],
+    ["Cmd+Shift+Enter on macOS", true, { metaKey: true, shiftKey: true }, 0],
+    ["AltGr+Enter, which Windows reports as Ctrl+Alt+Enter", false, { ctrlKey: true, altKey: true }, 0],
     ["Ctrl+Enter while composing", false, { ctrlKey: true, isComposing: true }, 0],
     // WebKit sends the Enter that ends a composition after compositionend.
     ["Ctrl+Enter that ends a composition in WebKit", false, { ctrlKey: true, keyCode: 229 }, 0],
@@ -634,5 +644,335 @@ describe("comments whose code moved or changed", () => {
     await userEvent.click(button("Add comment"));
     expect(saved()[0]).toMatchObject({ line: 10, code: "const a = 1;", after: "const b = 3;" });
     expect(Object.values(drafts())).toEqual(["On eighty"]);
+  });
+});
+
+describe("commenting without a mouse", () => {
+  // Line 17 and 19 are context, 18 and 20 added, with a deleted line between 18 and 19.
+  const LINES = "@@ -17,3 +17,4 @@\n const top = 0;\n+const added = 1;\n-const gone = 2;\n const kept = 3;\n+const last = 4;\n";
+  const FILE = "Comment on this file";
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+  const box = () => screen.getByRole("textbox");
+  const saved = () => useStore.getState().diffComments[WORKTREE_ID];
+  const drafts = () => Object.values(useStore.getState().diffDrafts);
+  /** The line buttons that Tab reaches. */
+  const stops = () => screen.queryAllByRole("button", { name: /^Comment on line/ }).filter((b) => b.tabIndex === 0).map((b) => b.textContent);
+  const view = (nonce = 0) => <DiffView worktreeId={WORKTREE_ID} path={PATH} file="src/a.ts" refreshNonce={nonce} />;
+  const show = async (patch = LINES) => {
+    vi.mocked(invoke).mockResolvedValue(patch);
+    const { rerender } = render(view());
+    await screen.findByRole("button", { name: /^Comment on line 18/ });
+    let nonce = 0;
+    return async (next: string, text: string) => {
+      vi.mocked(invoke).mockResolvedValue(next);
+      rerender(view(++nonce));
+      await screen.findByText(text);
+    };
+  };
+
+  it("comments on a line without a mouse", async () => {
+    platform.mac = true;
+    await show();
+    act(() => button("Comment on line 18").focus());
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await userEvent.type(screen.getByRole("textbox", { name: "Comment on line 19" }), "Rename this{Meta>}{Enter}{/Meta}");
+    expect(saved()[0]).toMatchObject({ line: 19, body: "Rename this" });
+    expect(button("Comment on line 19, 1 comment")).toHaveFocus();
+  });
+
+  it("is one tab stop, first at the first change, and skips deleted lines", async () => {
+    await show();
+    expect(stops()).toEqual(["18"]);
+    button(FILE).focus();
+    await userEvent.tab();
+    for (const [key, line] of [["ArrowDown", 19], ["ArrowUp", 18], ["Home", 17], ["End", 20]] as const) {
+      await userEvent.keyboard(`{${key}}`);
+      expect(button(`Comment on line ${line}`)).toHaveFocus();
+      expect(stops()).toEqual([String(line)]);
+    }
+    await userEvent.tab();
+    expect(document.body).toHaveFocus();
+  });
+
+  it.each([
+    ["the line after a deletion", "@@ -17,4 +17,3 @@\n a\n-b\n c\n d\n", "18"],
+    ["the last line, before a deletion at the end", "@@ -17,3 +17,2 @@\n a\n b\n-c\n", "18"],
+  ])("starts at %s", async (_, patch, line) => {
+    await show(patch);
+    expect(stops()).toEqual([line]);
+  });
+
+  it("keeps its tab stop when a refresh adds lines", async () => {
+    const refresh = await show();
+    act(() => button("Comment on line 19").focus());
+    await refresh(LINES.replace(" const top", "+first\n const top"), "first");
+    expect(stops()).toEqual(["19"]);
+    expect(button("Comment on line 19")).toHaveFocus();
+  });
+
+  it("moves by what fits in the panel with Page Up and Page Down", async () => {
+    vi.mocked(invoke).mockResolvedValue("@@ -1,0 +1,100 @@\n" + Array.from({ length: 100 }, (_, i) => `+x${i}\n`).join(""));
+    render(<div className="diff-panel">{view()}</div>);
+    const first = await screen.findByRole("button", { name: "Comment on line 1" });
+    vi.spyOn(first.closest(".diff-panel")!, "clientHeight", "get").mockReturnValue(210);
+    const rect = vi.spyOn(HTMLButtonElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) { return { top: Number(this.textContent) * 20 } as DOMRect; });
+    act(() => first.focus());
+    for (const [key, line] of [["PageDown", 11], ["PageDown", 21], ["PageUp", 11], ["PageUp", 1], ["PageUp", 1], ["End", 100], ["PageDown", 100]] as const) {
+      await userEvent.keyboard(`{${key}}`);
+      expect(button(`Comment on line ${line}`)).toHaveFocus();
+      expect(stops()).toEqual([String(line)]);
+    }
+    rect.mockRestore();
+  });
+
+  it("opens and closes the editor while text is selected", async () => {
+    await show();
+    const line = button("Comment on line 18");
+    act(() => line.focus());
+    window.getSelection()!.selectAllChildren(screen.getByText("const kept = 3;"));
+    fireEvent.click(line, { detail: 0 }); // as the browser does for Enter, and screen readers
+    expect(box()).toHaveFocus();
+    window.getSelection()!.selectAllChildren(screen.getByText("const kept = 3;"));
+    fireEvent.click(line, { detail: 0 });
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("stays on the first and the last line", async () => {
+    await show();
+    act(() => button("Comment on line 18").focus());
+    for (const [end, key, line] of [["Home", "ArrowUp", 17], ["End", "ArrowDown", 20]] as const) {
+      await userEvent.keyboard(`{${end}}{${key}}`);
+      expect(button(`Comment on line ${line}`)).toHaveFocus();
+      expect(stops()).toEqual([String(line)]);
+    }
+  });
+
+  it("leaves the arrow and page keys to the text", async () => {
+    await show();
+    await userEvent.click(button("Comment on line 18"));
+    for (const key of ["ArrowDown", "PageDown", "Home"]) expect(fireEvent.keyDown(box(), { key })).toBe(true);
+    expect(box()).toHaveFocus();
+  });
+
+  it("says in the name what a line has, and in its description the code", async () => {
+    useStore.setState({
+      diffComments: { [WORKTREE_ID]: ["a", "b"].map((id) => ({ id, file: "src/a.ts", line: 18, code: "const added = 1;", body: id })) },
+      diffDrafts: { [draftKey(WORKTREE_ID, "src/a.ts", 18, { code: "const added = 1;" })]: "x", [draftKey(WORKTREE_ID, "src/a.ts", 19, { code: "const kept = 3;" })]: "y" },
+    });
+    await show();
+    expect(button("Comment on line 18, draft, 2 comments")).toHaveAccessibleDescription("Added const added = 1;");
+    expect(button("Comment on line 19, draft")).toHaveAccessibleDescription("const kept = 3;");
+    expect(within(screen.getByText("const gone = 2;").parentElement!).getByRole("img", { name: "Deleted" })).toBeInTheDocument();
+  });
+
+  it("marks added and deleted lines with a sign that is neither copied nor read out", async () => {
+    await show();
+    const row = (code: string) => screen.getByText(code).parentElement!;
+    const sign = (code: string) => row(code).querySelector(".diff-sign");
+    expect(["const added = 1;", "const gone = 2;", "const kept = 3;"].map((code) => sign(code)?.getAttribute("data-sign"))).toEqual(["+", "−", null]);
+    for (const code of ["const added = 1;", "const gone = 2;"]) {
+      expect(sign(code)).toHaveAttribute("aria-hidden", "true");
+      expect(row(code).textContent).not.toMatch(/[+−]/);
+      expect(within(row(code)).getAllByRole("img")).toHaveLength(1); // "Added" or "Deleted", once
+    }
+  });
+
+  it.each([
+    ["Cancel", async () => userEvent.click(button("Cancel")), []],
+    ["Escape", async () => userEvent.keyboard("{Escape}"), ["Half"]],
+  ])("gives the focus back after %s, and deletes the draft only on Cancel", async (_, close, left) => {
+    const onKey = vi.fn();
+    window.addEventListener("keydown", onKey);
+    await show();
+    for (const name of ["Comment on line 19", FILE]) {
+      act(() => button(name).focus());
+      await userEvent.keyboard("{Enter}");
+      await userEvent.type(box(), "Half");
+      onKey.mockClear();
+      await close();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(button(new RegExp(`^${name}`))).toHaveFocus();
+      expect(drafts()).toEqual(left);
+      expect(onKey).not.toHaveBeenCalled(); // nothing else may close
+      useStore.setState({ diffDrafts: {} });
+    }
+    window.removeEventListener("keydown", onKey);
+  });
+
+  it("closes on Escape from the buttons of the editor too, but not during composition", async () => {
+    await show();
+    await userEvent.click(button("Comment on line 18"));
+    fireEvent.keyDown(box(), { key: "Escape", isComposing: true });
+    fireEvent.keyDown(box(), { key: "Escape", keyCode: 229 });
+    expect(box()).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(button("Comment on line 18")).toHaveFocus();
+  });
+
+  it("gives the focus to the line that the code is on now, or without one to the file", async () => {
+    const refresh = await show();
+    await userEvent.click(button("Comment on line 18"));
+    await userEvent.type(box(), "Half");
+    await refresh(LINES.replace(" const top", "+first\n const top"), "first");
+    expect(screen.getByRole("textbox", { name: "Comment on line 19" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(button("Comment on line 19, draft")).toHaveFocus();
+    expect(stops()).toEqual(["19"]);
+
+    await userEvent.keyboard("{Enter}");
+    await refresh(LINES.replace("added", "changed"), "const changed = 1;");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(saved()).toHaveLength(1);
+    expect(button(FILE)).toHaveFocus();
+  });
+
+  it("goes back to Edit after editing a saved comment", async () => {
+    useStore.setState({ diffComments: { [WORKTREE_ID]: [
+      { id: "c1", file: "src/a.ts", line: 18, code: "const added = 1;", body: "One" },
+      { id: "c2", file: "src/a.ts", line: null, code: "", body: "All" },
+    ] } });
+    await show();
+    for (const keys of ["{Escape}", "!{Control>}{Enter}{/Control}"]) {
+      for (const i of [0, 1]) {
+        const edit = () => screen.getAllByRole("button", { name: "Edit comment" })[i];
+        act(() => edit().focus());
+        await userEvent.keyboard("{Enter}");
+        await userEvent.keyboard(keys);
+        expect(edit()).toHaveFocus();
+      }
+    }
+    expect(saved().map((c) => c.body)).toEqual(["One!", "All!"]);
+  });
+
+  describe("a button that goes with what it did", () => {
+    const comment = { id: "c1", file: "src/a.ts", line: 18, code: "const added = 1;", body: "One" };
+    const show1 = async (...comments: object[]) => {
+      useStore.setState({ diffComments: { [WORKTREE_ID]: comments as never } });
+      await show();
+    };
+    const pressEnter = (name: string) => {
+      act(() => button(name).focus());
+      return userEvent.keyboard("{Enter}");
+    };
+
+    it("gives the focus to the line, or to the file, when it deletes a comment", async () => {
+      await show1(comment, { ...comment, id: "c2", line: null, code: "", body: "All" });
+      act(() => screen.getAllByRole("button", { name: "Delete comment" })[1].focus());
+      await userEvent.keyboard("{Enter}");
+      expect(button("Comment on line 18")).toHaveFocus();
+      await pressEnter("Delete comment");
+      expect(button(FILE)).toHaveFocus();
+      expect(saved()).toEqual([]);
+    });
+
+    it("moves between Resolve and the resolved comment", async () => {
+      await show1({ ...comment, sentAt: 1 });
+      await pressEnter("Resolve");
+      const summary = screen.getByText("Resolved comment");
+      expect(summary).toHaveFocus();
+      act(() => { summary.closest("details")!.open = true; });
+      await pressEnter("Reopen");
+      expect(button("Resolve")).toHaveFocus();
+    });
+
+    it("gives the focus to the file when it deletes a draft that has no line", async () => {
+      useStore.setState({ diffDrafts: { [draftKey(WORKTREE_ID, "src/a.ts", 18, { code: "other()" })]: "Half" } });
+      await show();
+      await pressEnter("Delete draft");
+      expect(drafts()).toEqual([]);
+      expect(button(FILE)).toHaveFocus();
+    });
+
+    it("deletes one comment however long the key is held", async () => {
+      await show1(comment);
+      const remove = button("Delete comment");
+      act(() => remove.focus());
+      fireEvent.keyDown(remove, { key: "Enter" });
+      fireEvent.click(remove); // as the browser does for Enter
+      const line = button(/^Comment on line 18/);
+      await waitFor(() => expect(line).toHaveFocus());
+      expect(fireEvent.keyDown(line, { key: "Enter", repeat: true })).toBe(false);
+      fireEvent.keyUp(line, { key: "Enter" });
+    });
+
+    it("leaves the focus alone if it is elsewhere", async () => {
+      await show1(comment);
+      act(() => button(FILE).focus());
+      fireEvent.click(button("Delete comment"));
+      await act(async () => {});
+      expect(button(FILE)).toHaveFocus();
+      act(() => (document.activeElement as HTMLElement).blur());
+      act(() => useStore.setState({ diffComments: { [WORKTREE_ID]: [comment] } }));
+      fireEvent.click(button("Delete comment"));
+      await act(async () => {});
+      expect(document.body).toHaveFocus();
+    });
+  });
+
+  it("acts once on a held key", async () => {
+    await show();
+    const line = button("Comment on line 18");
+    act(() => line.focus());
+    fireEvent.keyDown(line, { key: "Enter" });
+    fireEvent.click(line); // as the browser does for Enter
+    expect(fireEvent.keyDown(box(), { key: "Enter", repeat: true })).toBe(false);
+    fireEvent.keyUp(box(), { key: "Enter" });
+    await userEvent.type(box(), "Hi");
+    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+    expect(line).toHaveFocus();
+    expect(fireEvent.keyDown(line, { key: "Enter", ctrlKey: true, repeat: true })).toBe(false);
+    expect(saved()).toHaveLength(1);
+  });
+});
+
+describe("commenting with a mouse", () => {
+  const row = (no: number) => screen.findByTestId(`diff-line-${no}`);
+  const box = () => screen.queryByRole("textbox");
+  const selected = () => String(window.getSelection());
+
+  it("opens the editor from the line number, once", async () => {
+    renderDiffView();
+    await row(11);
+    await userEvent.click(screen.getByRole("button", { name: "Comment on line 11" }));
+    expect(box()).toHaveFocus();
+  });
+
+  it.each([["in a line", "const a = 1;", "const a = 1;"], ["across lines", "const a = 1;", "const b = 2;"]])("does not open it when text was selected %s", async (_, from, to) => {
+    renderDiffView();
+    await row(11);
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", target: screen.getByText(from), offset: 0 },
+      { target: screen.getByText(to), offset: 5 },
+      { keys: "[/MouseLeft]" },
+    ]);
+    expect(selected()).toContain("const");
+    expect(box()).toBeNull();
+  });
+
+  // By hand, since jsdom drops the selection when the comment box loses the focus.
+  it.each([["", 11], [" on the line that the first click moved there", 10]])("does not leave it open when a double-click selects a word%s", async (_, second) => {
+    renderDiffView();
+    const first = await row(11);
+    fireEvent.mouseDown(first, { detail: 1 });
+    fireEvent.click(first, { detail: 1 });
+    expect(box()).toBeInTheDocument();
+    fireEvent.mouseDown(await row(second), { detail: 2 });
+    const text = within(await row(second)).getByText(/const/).firstChild!;
+    window.getSelection()!.setBaseAndExtent(text, 0, text, 5);
+    fireEvent.click(await row(second), { detail: 2 });
+    expect(box()).toBeNull();
+    expect(selected()).toBe("const");
+  });
+
+  it("still opens it while text that was selected before stays selected", async () => {
+    renderDiffView();
+    const line = await row(11);
+    window.getSelection()!.selectAllChildren(screen.getByText("const a = 1;"));
+    fireEvent.mouseDown(line, { detail: 1 });
+    fireEvent.click(line, { detail: 1 });
+    expect(box()).toHaveFocus();
   });
 });

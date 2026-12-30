@@ -5,17 +5,36 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
-import { agentStateLabel, sessionState } from "../state/activity";
-import { displayLabels } from "../lib/tabLabels";
+import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
+import { agentStateLabel, sessionState, sessionStatusText } from "../state/activity";
+import { focusActiveTerminal, keepFocusWhenShown } from "../lib/focusRegions";
+import { IS_MAC } from "../lib/platform";
+import { ariaShortcut, formatShortcut, settingsTitle, withShortcut } from "../lib/shortcuts";
+import { displayLabels, tabElementId, tabPanelId } from "../lib/tabLabels";
+import { swallowHeldKey, useEscapeToClose } from "../lib/useEscapeToClose";
+import { focusFallback, moveFocus, useFocusAfterClose } from "../lib/useFocusTrap";
+import { useRovingFocus } from "../lib/useRovingFocus";
+import { useShortcuts } from "../lib/useShortcuts";
+import type { TerminalTab } from "../types";
 import { Icon } from "./Icon";
+import { StatusIcon } from "./StatusIcon";
 
-// Tab color swatches for the right-click menu.
-const TAB_COLORS = ["#f7768e", "#e0af68", "#9ece6a", "#7dcfff", "#7aa2f7", "#bb9af7"];
+// Tab color swatches for the tab menu.
+const TAB_COLORS = [
+  { name: "Red", value: "#f7768e" },
+  { name: "Yellow", value: "#e0af68" },
+  { name: "Green", value: "#9ece6a" },
+  { name: "Cyan", value: "#7dcfff" },
+  { name: "Blue", value: "#7aa2f7" },
+  { name: "Purple", value: "#bb9af7" },
+];
+
+const tabElement = (id: string | undefined) => (id === undefined ? null : document.getElementById(tabElementId(id)));
 
 const isInside = (el: Element, strip: Element) => {
   const a = el.getBoundingClientRect();
@@ -90,6 +109,22 @@ function useStrip(active: HTMLElement | null = null) {
   return { ref: setStrip, onScroll: sync, showActive };
 }
 
+/** Behind the tab menu. A press on it calls `onPress`; Escape anywhere calls `onEscape`. */
+function MenuBackdrop({ onPress, onEscape }: { onPress: () => void; onEscape: () => void }) {
+  const ref = useEscapeToClose<HTMLDivElement>(onEscape);
+  return (
+    <div
+      ref={ref}
+      className="ctx-menu-backdrop"
+      onClick={onPress}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onPress();
+      }}
+    />
+  );
+}
+
 export function TabBar({
   onOpenSettings,
   onToggleNotes,
@@ -123,18 +158,32 @@ export function TabBar({
   const editorCommand = useStore((s) => s.settings.editorCommand);
   const pushToast = useStore((s) => s.pushToast);
 
-  // Right-click context menu (rename + color), positioned at the cursor.
+  // Menu to rename and color a tab, at the cursor or, opened by keyboard, at the tab.
   const [menu, setMenu] = useState<{
     tabId: string;
     x: number;
     y: number;
     original: string;
+    /** goes back to the tab when it closes, not to the terminal */
+    toTab: boolean;
   } | null>(null);
+  // The menu key can also cause a right-click event, once the key is up.
+  const menuKeyUsed = useRef(false);
   const [renameValue, setRenameValue] = useState("");
-  const openMenu = (e: ReactMouseEvent, tabId: string, label: string) => {
-    e.preventDefault();
+  const openMenu = (tabId: string, label: string, x: number, y: number, toTab = false) => {
     setRenameValue(label);
-    setMenu({ tabId, x: e.clientX, y: e.clientY, original: label });
+    setMenu({ tabId, x, y, original: label, toTab });
+  };
+  const openMenuAtTab = (tabId: string, label: string, toTab: boolean) => {
+    const at = tabElement(tabId)?.getBoundingClientRect();
+    if (at) openMenu(tabId, label, at.left, at.bottom, toTab);
+  };
+  const closeMenu = () => {
+    const tab = menu?.toTab ? tabElement(menu.tabId) : null;
+    setMenu(null);
+    swallowHeldKey();
+    if (tab) tab.focus();
+    else focusFallback();
   };
   // Commit a pending rename and close. Only renames if the text actually changed
   // from the prefill, so clicking a color on an un-renamed tab doesn't pin its
@@ -144,7 +193,7 @@ export function TabBar({
       const name = renameValue.trim();
       if (name && name !== menu.original) renameTab(menu.tabId, name);
     }
-    setMenu(null);
+    closeMenu();
   };
   // Applying a color also commits whatever the user typed (the reported bug:
   // typing a name then clicking a swatch used to drop the name).
@@ -162,12 +211,24 @@ export function TabBar({
     context?.branch,
   );
 
+  // The palette asks for the menu.
+  const menuRequest = useStore((s) => s.tabMenuRequest);
+  useEffect(() => {
+    if (!menuRequest) return;
+    useStore.getState().requestTabMenu(null);
+    const index = terminals.findIndex((t) => t.id === menuRequest);
+    if (index < 0) return;
+    showActive();
+    openMenuAtTab(menuRequest, tabLabels[index], false);
+  }, [menuRequest]);
+
   // Pointer-based reorder (works locally AND over remote desktop, unlike the
   // native HTML5 drag-and-drop which doesn't survive a remote session).
   const drag = useRef<{ id: string; startX: number; active: boolean } | null>(null);
   const suppressClick = useRef(false);
 
   const onPointerDown = (e: ReactPointerEvent, id: string) => {
+    menuKeyUsed.current = false;
     if (e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     drag.current = { id, startX: e.clientX, active: false };
@@ -193,7 +254,8 @@ export function TabBar({
       suppressClick.current = false;
       return; // this "click" was the end of a drag
     }
-    setActiveTab(id);
+    if (id === activeTabId) focusActiveTerminal();
+    else setActiveTab(id); // which focuses its terminal
   };
 
   const [activeTabEl, setActiveTabEl] = useState<HTMLElement | null>(null);
@@ -210,7 +272,65 @@ export function TabBar({
     if (prev.el !== activeTabEl || terminals.length > prev.count) showActive();
   }, [activeTabEl, terminals.length, showActive]);
 
+  const roving = useRovingFocus(terminals.length, "horizontal", (i) => tabElement(terminals[i]?.id));
+  const activeIndex = terminals.findIndex((t) => t.id === activeTabId);
+  // Tab enters the strip at the selected tab.
+  useLayoutEffect(() => {
+    if (!document.activeElement?.closest("[role=tablist]")) roving.stopAt(activeIndex);
+  });
+
+  // With the last terminal the bar goes too, and the focus to the sidebar.
+  const barRef = useRef<HTMLDivElement>(null);
+  useFocusAfterClose(barRef);
+
+  /** The tabs being closed by keyboard. Stopping a program in Herdr can take a while. */
+  const closing = useRef(new Set<string>());
+  const closeByKeyboard = async (id: string) => {
+    if (closing.current.has(id)) return;
+    closing.current.add(id);
+    if (!(await requestCloseTab(id))) closing.current.delete(id);
+  };
+  // Where the focus is before this render removes a tab, and with it perhaps the focus.
+  const focused = closing.current.size > 0 ? document.activeElement : null;
+  const before = useRef({ activeTabId, terminals });
+  useLayoutEffect(() => {
+    const { activeTabId: wasActive, terminals: tabs } = before.current;
+    before.current = { activeTabId, terminals };
+    for (const id of closing.current) {
+      if (allTerminals.some((t) => t.id === id)) continue;
+      closing.current.delete(id);
+      if (id === wasActive && activeTabId) keepFocusWhenShown(activeTabId);
+      // Its neighbour gets the focus, unless that has gone elsewhere in the meantime.
+      if (focused && focused !== document.body && focused.id !== tabElementId(id)) continue;
+      // Without a neighbour another session is shown, and its terminal takes the focus.
+      const index = tabs.findIndex((t) => t.id === id);
+      const next = terminals[Math.min(index, terminals.length - 1)];
+      if (next && next.worktreeId === tabs[index]?.worktreeId) tabElement(next.id)?.focus();
+    }
+  });
+
+  const onTabKeyDown = (e: ReactKeyboardEvent, tab: TerminalTab, index: number) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const opensMenu = e.shiftKey ? e.key === "F10" : e.key === "F2" || e.key === "ContextMenu";
+    const selects = !e.shiftKey && (e.key === "Enter" || e.key === " ");
+    const closes = !e.shiftKey && e.key === "Delete";
+    if (!opensMenu && !selects && !closes) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (opensMenu) {
+      menuKeyUsed.current = true;
+      openMenuAtTab(tab.id, tabLabels[index], true);
+    } else if (closes) {
+      void closeByKeyboard(tab.id);
+    } else if (tab.id !== activeTabId) {
+      keepFocusWhenShown(tab.id);
+      setActiveTab(tab.id);
+    }
+  };
+
+  const shortcuts = useShortcuts();
   const activeTab = terminals.find((t) => t.id === activeTabId);
+  const menuTab = terminals.find((t) => t.id === menu?.tabId);
   const canSplit = !!activeTab && !activeTab.attachment && activeTab.panes.length < 2;
   const activeWorktree = Object.values(worktrees)
     .flat()
@@ -218,7 +338,7 @@ export function TabBar({
 
   return (
     <>
-      <div className="tabbar">
+      <div ref={barRef} className="tabbar" data-region="tabs" role="region" aria-label="Tabs">
         {!context && activeTab?.remote && (
           <span className="tabbar-context" title={activeTab.cwd}>
             <span className="ctx-branch">
@@ -255,11 +375,23 @@ export function TabBar({
             <Icon name="code" />
           </button>
         )}
-        <div className="tabs-scroll" ref={tabStrip.ref} onScroll={tabStrip.onScroll}>
+        <div
+          className="tabs-scroll"
+          role="tablist"
+          aria-label={activeWorktreeId ? sessionName(activeWorktreeId, allTerminals, labels) : undefined}
+          ref={tabStrip.ref}
+          onScroll={tabStrip.onScroll}
+          onKeyDown={roving.onKeyDown}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) roving.stopAt(activeIndex);
+          }}
+        >
           {terminals.map((t, i) => {
             const tabState = sessionState(t.panes.map((p) => p.id), agentStatus, unseenFinished);
             const label = tabLabels[i];
             const detaches = !!(t.attachment || t.remote);
+            // The shortcut closes the active tab.
+            const closeShortcut = t.id === activeTabId ? shortcuts.closeTerminal : "";
             return (
               <div
                 key={t.id}
@@ -267,19 +399,40 @@ export function TabBar({
                 data-tabid={t.id}
                 className={`tab ${t.id === activeTabId ? "active" : ""}`}
                 style={t.color ? { boxShadow: `inset 3px 0 0 0 ${t.color}` } : undefined}
-                title={t.cwd + (tabState ? ` — ${agentStateLabel(tabState)}` : "") + "  ·  right-click to rename / color"}
+                title={t.cwd + (tabState ? ` — ${agentStateLabel(tabState)}` : "") + `  ·  right-click or press ${formatShortcut("F2", IS_MAC)} to rename / color`}
+                onMouseDown={(e) => e.preventDefault()} // a click leads to the terminal, not to the tab
                 onClick={() => onClickTab(t.id)}
-                onContextMenu={(e) => openMenu(e, t.id, label)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (!menuKeyUsed.current) openMenu(t.id, label, e.clientX, e.clientY);
+                }}
                 onPointerDown={(e) => onPointerDown(e, t.id)}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
               >
-                {tabState && <span className={`agent-dot agent-${tabState}`} aria-hidden />}
-                <span className="tab-title">{label}</span>
+                <div
+                  id={tabElementId(t.id)}
+                  className="tab-label"
+                  role="tab"
+                  aria-label={tabState ? `${label}, ${sessionStatusText(tabState).toLowerCase()}` : label}
+                  aria-selected={t.id === activeTabId}
+                  aria-controls={tabPanelId(t.id)}
+                  tabIndex={roving.tabIndex(i)}
+                  onFocus={(e) => {
+                    roving.stopAt(i);
+                    e.currentTarget.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+                  }}
+                  onKeyDown={(e) => onTabKeyDown(e, t, i)}
+                >
+                  {tabState && <StatusIcon state={tabState} />}
+                  <span className="tab-title">{label}</span>
+                </div>
                 <button
                   className="tab-close"
+                  tabIndex={-1} // Delete closes the tab
                   aria-label={`${detaches ? "Detach" : "Close"} ${label}`}
-                  title={detaches ? "Detach terminal (leave program running)" : "Close terminal"}
+                  aria-keyshortcuts={ariaShortcut(closeShortcut)}
+                  title={withShortcut(detaches ? "Detach terminal, leave program running" : "Close terminal", closeShortcut, IS_MAC)}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -296,7 +449,8 @@ export function TabBar({
           <button
             className="tab-new"
             aria-label="New terminal"
-            title="New terminal in this worktree"
+            aria-keyshortcuts={ariaShortcut(shortcuts.newTerminal)}
+            title={withShortcut("New terminal in this worktree", shortcuts.newTerminal, IS_MAC)}
             onClick={() => duplicateActiveTerminal()}
           >
             <Icon name="plus" />
@@ -350,7 +504,7 @@ export function TabBar({
           <button
             className="gear"
             aria-label="Settings"
-            title="Settings — command palette: Ctrl+Shift+P"
+            title={settingsTitle(shortcuts.palette, IS_MAC)}
             onClick={onOpenSettings}
           >
             <Icon name="settings" />
@@ -362,43 +516,55 @@ export function TabBar({
           versions position fixed elements against that instead of the window. */}
       {menu && (
         <>
-          <div
-            className="ctx-menu-backdrop"
-            onClick={() => commitRename()}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              commitRename();
-            }}
-          />
-          <div className="tab-menu" style={{ left: menu.x, top: menu.y }}>
-            <input
-              autoFocus
-              className="tab-menu-input"
-              value={renameValue}
-              placeholder="Tab name"
-              onChange={(e) => setRenameValue(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitRename();
-                if (e.key === "Escape") setMenu(null); // Esc cancels (no rename)
+          <MenuBackdrop onPress={commitRename} onEscape={closeMenu /* no rename */} />
+          <div className="tab-menu-place" style={{ "--x": `${menu.x}px`, "--y": `${menu.y}px` } as CSSProperties}>
+            <div
+              className="tab-menu"
+              role="dialog"
+              aria-label={`Name and color of ${menu.original}`}
+              onPointerDown={() => { menuKeyUsed.current = false; }}
+              onContextMenu={(e) => {
+                if (menuKeyUsed.current) e.preventDefault();
               }}
-            />
-            <div className="tab-menu-colors">
-              {TAB_COLORS.map((c) => (
+              onKeyDown={(e) => {
+                if (e.key === "Tab") moveFocus(e.nativeEvent, e.currentTarget);
+              }}
+            >
+              <input
+                autoFocus
+                className="tab-menu-input"
+                aria-label="Tab name"
+                value={renameValue}
+                placeholder="Tab name"
+                onChange={(e) => setRenameValue(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.preventDefault(); // or the terminal, focused now, gets the Enter
+                  commitRename();
+                }}
+              />
+              <div className="tab-menu-colors" role="group" aria-label="Tab color">
+                {TAB_COLORS.map(({ name, value }) => (
+                  <button
+                    key={value}
+                    className="tab-swatch"
+                    style={{ background: value }}
+                    aria-label={name}
+                    aria-pressed={menuTab?.color === value}
+                    title="Set tab color"
+                    onClick={() => applyColor(value)}
+                  />
+                ))}
                 <button
-                  key={c}
-                  className="tab-swatch"
-                  style={{ background: c }}
-                  title="Set tab color"
-                  onClick={() => applyColor(c)}
-                />
-              ))}
-              <button
-                className="tab-swatch tab-swatch-none"
-                title="No color"
-                onClick={() => applyColor(undefined)}
-              >
-                <Icon name="close" />
-              </button>
+                  className="tab-swatch tab-swatch-none"
+                  aria-label="No color"
+                  aria-pressed={!menuTab?.color}
+                  title="No color"
+                  onClick={() => applyColor(undefined)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
             </div>
           </div>
         </>

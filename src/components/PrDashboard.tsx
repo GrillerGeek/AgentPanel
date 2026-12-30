@@ -1,9 +1,10 @@
 import { useMemo } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore, worktreeLabels } from "../state/store";
 import { prStateLabel } from "../lib/prState";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
+import { PrLink } from "./PrLink";
+import { CheckIcon } from "./StatusIcon";
 
 // Sort order: failing CI first (that's what needs you), then pending, none, passing.
 const CHECK_RANK: Record<string, number> = { failing: 0, pending: 1, none: 2, passing: 3 };
@@ -31,21 +32,27 @@ export function PrDashboard({ onClose }: { onClose: () => void }) {
       {rows.length === 0 && (
         <div className="palette-empty">No open PRs detected (needs the GitHub CLI `gh`).</div>
       )}
-      {rows.map(({ wtId, pr, label }) => (
-        <div
-          key={wtId}
-          className="pr-row"
-          title={`${pr.title}\nchecks: ${pr.checks}`}
-          onClick={() => void openUrl(pr.url).catch(() => {})}
-        >
-          <span className={`pr-dot pr-${pr.checks}`} role="img" aria-label={`Checks: ${pr.checks}`} />
-          <span className="pr-num">#{pr.number}</span>
-          <span className="pr-branch">{label?.branch ?? wtId}</span>
-          <span className="pr-repo">{label?.repo ?? ""}</span>
-          <span className="pr-state">{prStateLabel(pr.state)}</span>
-          <span className="pr-title">{pr.title}</span>
-        </div>
-      ))}
+      {rows.length > 0 && (
+        <ul className="row-list" role="list" aria-label="Pull requests">
+          {rows.map(({ wtId, pr, label }) => (
+            <li key={wtId}>
+              <PrLink
+                pr={pr}
+                className="pr-row"
+                title={`${pr.title}\nchecks: ${pr.checks}`}
+                description={[label?.branch ?? wtId, label?.repo, prStateLabel(pr.state)].filter(Boolean).join(", ")}
+              >
+                <CheckIcon checks={pr.checks} />
+                <span className="pr-num">#{pr.number}</span>
+                <span className="pr-branch">{label?.branch ?? wtId}</span>
+                <span className="pr-repo">{label?.repo ?? ""}</span>
+                <span className="pr-state">{prStateLabel(pr.state)}</span>
+                <span className="pr-title">{pr.title}</span>
+              </PrLink>
+            </li>
+          ))}
+        </ul>
+      )}
     </Dialog>
   );
 }

@@ -31,3 +31,7 @@ export function displayLabels(titles: string[], branch?: string): string[] {
     return i.text;
   });
 }
+
+/** The ids that tie a tab in the tab bar to its terminal area. */
+export const tabElementId = (tabId: string) => `tab-${tabId}`;
+export const tabPanelId = (tabId: string) => `tabpanel-${tabId}`;

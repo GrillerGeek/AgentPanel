@@ -5,12 +5,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { needsAttention, panesNeedAttention, sortWorktrees } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
+import { PrLink } from "./PrLink";
+import { CheckIcon } from "./StatusIcon";
 import { normalizeBranchName } from "../lib/branchName";
 import { prStateLabel } from "../lib/prState";
 import { IS_WINDOWS } from "../lib/platform";
@@ -227,15 +228,18 @@ function RepoRow({
   repo,
   rows,
   filtering,
+  open,
+  onToggle,
   drag,
 }: {
   repo: Repository;
   /** the worktrees to show, in order */
   rows: Worktree[];
   filtering: boolean;
+  open: boolean;
+  onToggle: () => void;
   drag: RepoDragHandlers;
 }) {
-  const expanded = useStore((s) => s.expanded[repo.id] ?? false);
   const worktrees = useStore((s) => s.worktrees[repo.id]);
   const statuses = useStore((s) => s.statuses);
   const repositoryError = useStore((s) => s.repositoryErrors[repo.id]);
@@ -244,17 +248,15 @@ function RepoRow({
   const refreshStatuses = useStore((s) => s.refreshStatuses);
   const prs = useStore((s) => s.prs);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
-  const toggleExpand = useStore((s) => s.toggleExpand);
   const openWorktreeTerminal = useStore((s) => s.openWorktreeTerminal);
   const removeRepository = useStore((s) => s.removeRepository);
   const deleteWorktree = useStore((s) => s.deleteWorktree);
   const requestConfirm = useStore((s) => s.requestConfirm);
 
-  const showWorktrees = expanded || filtering;
   const repoLabel = repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
 
   return (
-    <div className={`repo ${drag.draggingId === repo.id ? "dragging" : ""}`} data-repoid={repo.id}>
+    <li className={`repo ${drag.draggingId === repo.id ? "dragging" : ""}`} data-repoid={repo.id}>
       <div
         className="repo-header"
         onPointerDown={(e) => drag.onPointerDown(e, repo.id)}
@@ -263,8 +265,13 @@ function RepoRow({
         onPointerCancel={drag.onPointerUp}
         onClickCapture={drag.onClickCapture}
       >
-        <button className="disclosure" onClick={() => toggleExpand(repo.id)} title={repo.remote ? `${repo.remote.machine} · ${repo.path}` : repo.path}>
-          <span className={`chevron ${expanded ? "open" : ""}`}><Icon name="chevron" /></span>
+        <button
+          className="disclosure"
+          aria-expanded={open}
+          onClick={onToggle}
+          title={repo.remote ? `${repo.remote.machine} · ${repo.path}` : repo.path}
+        >
+          <span className={`chevron ${open ? "open" : ""}`}><Icon name="chevron" /></span>
           <span className="repo-name">{repoLabel}</span>
           {!repo.isGit && <span className="badge">folder</span>}
         </button>
@@ -282,18 +289,20 @@ function RepoRow({
         </button>
       </div>
 
-      {showWorktrees && (
+      {open && (
         <div className="worktrees">
           {repo.remote && <button className="remote-refresh" onClick={() => void loadWorktrees(repo.id).then(refreshStatuses)}>Refresh remote project</button>}
           {repositoryError && <div className="muted" role="status">Worktrees unavailable: {repositoryError}. Existing entries may be stale.</div>}
           {worktrees === undefined && !repositoryError && <div className="muted">Loading…</div>}
           {worktrees?.length === 0 && <div className="muted">No worktrees</div>}
-          {rows.map((wt) => {
+          {rows.length > 0 && <ul className="row-list" role="list" aria-label={`Worktrees of ${repoLabel}`}>{rows.map((wt) => {
             const { ahead = 0, behind = 0, dirty = 0, lastCommit } = statuses[wt.id] ?? {};
             const sync = [ahead > 0 && `${ahead} ahead of upstream`, behind > 0 && `${behind} behind upstream`]
               .filter(Boolean).join(", ");
+            const changed = `${dirty} changed file${dirty === 1 ? "" : "s"}`;
+            const pr = prs[wt.id];
             return (
-              <div key={wt.id} className={`worktree-row ${activeWorktreeId === wt.id ? "selected" : ""}`}>
+              <li key={wt.id} className={`worktree-row ${activeWorktreeId === wt.id ? "selected" : ""}`}>
                 <button
                   className="worktree"
                   onClick={() => openWorktreeTerminal(wt)}
@@ -307,27 +316,24 @@ function RepoRow({
                     {wt.isPrimary && <span className="badge subtle">primary</span>}
                   </span>{" "}
                   {sync && (
-                    <span className="wt-sync" title={sync}>
+                    <span className="wt-sync" role="img" aria-label={sync} title={sync}>
                       {ahead > 0 && <span>↑{ahead}</span>}{" "}
                       {behind > 0 && <span>↓{behind}</span>}
                     </span>
                   )}{" "}
                   {dirty > 0 && (
-                    <span className="dirty" title={`${dirty} changed file${dirty === 1 ? "" : "s"}`}>●{dirty}</span>
+                    <span className="dirty" role="img" aria-label={changed} title={changed}>●{dirty}</span>
                   )}{" "}
                   {worktreeErrors[wt.id] && <span className="wt-unavailable" title={`Status unavailable: ${worktreeErrors[wt.id]}`}>Unavailable</span>}
                 </button>
-                {prs[wt.id] && (
-                  <span
-                    className={`pr pr-${prs[wt.id]!.checks}`}
-                    title={`PR #${prs[wt.id]!.number} · ${prStateLabel(prs[wt.id]!.state)} · checks: ${prs[wt.id]!.checks}\n${prs[wt.id]!.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void openUrl(prs[wt.id]!.url).catch(() => {});
-                    }}
+                {pr && (
+                  <PrLink
+                    pr={pr}
+                    className={`pr pr-${pr.checks}`}
+                    title={`PR #${pr.number} · ${prStateLabel(pr.state)} · checks: ${pr.checks}\n${pr.title}`}
                   >
-                    #{prs[wt.id]!.number}
-                  </span>
+                    {pr.checks !== "none" && <CheckIcon checks={pr.checks} />}#{pr.number}
+                  </PrLink>
                 )}
                 {!wt.isPrimary && (
                   <button
@@ -339,13 +345,13 @@ function RepoRow({
                     <Icon name="close" />
                   </button>
                 )}
-              </div>
+              </li>
             );
-          })}
+          })}</ul>}
           {repo.isGit && !filtering && <NewWorktreeForm repo={repo} />}
         </div>
       )}
-    </div>
+    </li>
   );
 }
 
@@ -410,10 +416,11 @@ function useRepoDrag(): RepoDragHandlers {
   };
 }
 
-export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } = {}) {
+export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?: () => void; onShowSymbols?: () => void } = {}) {
   const repositories = useStore((s) => s.repositories);
   const addRepository = useStore((s) => s.addRepository);
   const setAllExpanded = useStore((s) => s.setAllExpanded);
+  const toggleExpand = useStore((s) => s.toggleExpand);
   const sortRepositoriesByName = useStore((s) => s.sortRepositoriesByName);
   const repoDrag = useRepoDrag();
   const expanded = useStore((s) => s.expanded);
@@ -445,10 +452,18 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
       : "Nothing needs you right now.";
   };
 
-  const anyExpanded = repositories.some((r) => expanded[r.id]);
+  // A filter opens every repository it shows. Closing them then lasts as long as any
+  // filter is on, and leaves what is expanded without one alone.
+  const [closedInFilter, setClosedInFilter] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => { if (!filtering) setClosedInFilter(new Set()); }, [filtering]);
+  const isOpen = (id: string) => (filtering ? !closedInFilter.has(id) : expanded[id] ?? false);
+  const setOpen = (ids: string[], open: boolean) => setClosedInFilter((closed) =>
+    new Set(open ? [...closed].filter((id) => !ids.includes(id)) : [...closed, ...ids]));
+  const shownIds = results.filter((r) => !r.hidden).map((r) => r.repo.id);
+  const anyExpanded = shownIds.some(isOpen);
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" data-region="sidebar" aria-label="Sidebar">
       <ActiveSessions />
       <div className="sidebar-header">
         <span>Repositories</span>
@@ -468,21 +483,23 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
               className="icon-btn"
               aria-label={`${anyExpanded ? "Collapse" : "Expand"} all repositories`}
               title={anyExpanded ? "Collapse all" : "Expand all"}
-              onClick={() => setAllExpanded(!anyExpanded)}
+              disabled={shownIds.length === 0}
+              onClick={() => (filtering ? setOpen(shownIds, !anyExpanded) : setAllExpanded(!anyExpanded))}
             >
               <Icon name={anyExpanded ? "collapse" : "expand"} />
             </button>
           )}
-          <span
-            className="legend-help"
-            role="img"
+          <button
+            className="icon-btn"
             aria-label="What the symbols mean"
-            title={
-              "Worktrees\n↑ commits ahead of upstream\n↓ commits behind upstream\n● changed files, not committed\nprimary: the repository's own folder\nUnavailable: Git's status could not be read\n\nDots in sessions and tabs\nyellow, pulsing: needs your input\ngreen: working\nred: failed\nring: finished, and you have not looked yet\ngray: anything else\n\nPull request number\ngreen: checks passing\nred: checks failing\nyellow: checks pending"
-            }
+            title="What the symbols mean"
+            onClick={(e) => {
+              e.currentTarget.focus(); // WebKit doesn't on a click, and the dialog gives the focus back
+              onShowSymbols?.();
+            }}
           >
             <Icon name="help" />
-          </span>
+          </button>
           <Button title="Add a repository or folder" onClick={() => addRepository()}>
             <Icon name="plus" />
             Add
@@ -544,8 +561,22 @@ export function Sidebar({ onBrowseMachines }: { onBrowseMachines?: () => void } 
             </Button>
           </div>
         )}
-        {results.map(({ repo, rows, hidden }) =>
-          hidden ? null : <RepoRow key={repo.id} repo={repo} rows={rows} filtering={filtering} drag={repoDrag} />)}
+        {results.some((r) => !r.hidden) && (
+          <ul className="row-list" role="list" aria-label="Repositories">
+            {results.map(({ repo, rows, hidden }) =>
+              hidden ? null : (
+                <RepoRow
+                  key={repo.id}
+                  repo={repo}
+                  rows={rows}
+                  filtering={filtering}
+                  open={isOpen(repo.id)}
+                  onToggle={() => (filtering ? setOpen([repo.id], !isOpen(repo.id)) : toggleExpand(repo.id))}
+                  drag={repoDrag}
+                />
+              ))}
+          </ul>
+        )}
         {filtering && repositories.length > 0 && results.every((r) => r.hidden) && (
           <div className="muted" role="status">{emptyText()}</div>
         )}

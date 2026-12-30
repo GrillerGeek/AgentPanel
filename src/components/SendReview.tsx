@@ -5,6 +5,7 @@ import { checkStarted, reviewTargets, useStore, type ReviewTarget } from "../sta
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
+import { StatusIcon } from "./StatusIcon";
 
 /** How long to wait for a started agent before offering to start it again. */
 const START_WAIT_MS = 10_000;
@@ -165,7 +166,7 @@ function AgentMenu({ targets, onChoose, onClose }: {
       <div ref={menuRef} className="send-menu" role="menu" aria-label="Send to" onKeyDown={onKeyDown}>
         {targets.map((t) => (
           <button key={t.paneId} type="button" role="menuitem" tabIndex={-1} onClick={() => onChoose(t.paneId)}>
-            <span className={`agent-dot agent-${t.state}`} aria-hidden />
+            <StatusIcon state={t.state} />
             <span className="send-menu-tab">{t.label}</span>
             <span className="send-menu-state">{t.starting ? "Starting" : sessionStatusText(t.state)}</span>
           </button>

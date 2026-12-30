@@ -64,24 +64,24 @@ without restoring that text.
 **Sessions** lists every worktree that has a terminal open. The second line of each row shows its
 repository, how many terminals it has if there are two or more, and what its agent is doing:
 
-| Status | Meaning |
-| --- | --- |
-| **Needs your input** (yellow) | The agent is waiting for an answer |
-| **Working** (green) | The agent is working |
-| **Finished** | An agent finished and you have not looked at it yet |
-| **Idle** | Nothing new is happening, or no agent was started here |
-| **Exited** | The program has ended |
-| **Failed** (red) | The agent reported an error |
-| **Disconnected** | The connection is lost; reconnect to see the program |
-| **No status** | Nothing is known yet, or the program does not report it |
+| Status | Symbol | Meaning |
+| --- | --- | --- |
+| **Needs your input** | Exclamation mark, yellow | The agent is waiting for an answer |
+| **Working** | Filled circle, green | The agent is working |
+| **Finished** | Tick | An agent finished and you have not looked at it yet |
+| **Idle** | Ring | Nothing new is happening, or no agent was started here |
+| **Exited** | Short dash | The program has ended |
+| **Failed** | Cross, red | The agent reported an error |
+| **Disconnected** | Short dash | The connection is lost; reconnect to see the program |
+| **No status** | Short dash | Nothing is known yet, or the program does not report it |
 
-If a session has several terminals, the row shows the one that needs you most. The dot on a tab
-shows the same for that tab; point at it for the words. A ring means **Finished**. Opening the
-tab, or returning to the window while the tab is open, clears it, and so does new work there.
+If a session has several terminals, the row shows the one that needs you most. The symbol on a
+tab shows the same for that tab; point at it for the words. Opening the tab, or returning to the
+window while the tab is open, clears **Finished**, and so does new work there.
 
 Sessions stay in the order of their first tabs, whatever their agents do. The heading says how many
 need you, such as **2 need you**: those with an agent that needs your input, failed, or finished or
-exited while you were not looking. Click it, or press **Ctrl+Shift+A** (**Cmd+Shift+A** on macOS), to
+exited while you were not looking. Click it, or press **Ctrl+Shift+A** (**⇧⌘A** on macOS), to
 go to the next tab that needs you. Repeat to visit each in turn. Seeing a finish or an exit takes it
 off the count; an agent that waits or failed stays on it until that changes.
 
@@ -109,7 +109,9 @@ of any agent that is killed instead of quitting; one killed while it waits for y
 
 **Repositories** lists each repository with its worktrees, its own folder first and the rest by
 name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
-upstream, ● counts changed files, and # is the pull request, colored by its checks.
+upstream, ● counts changed files, and # is the pull request. Before it, a tick means
+that its checks passed, a cross that some failed, and a filled circle that they still run; without a
+symbol it has none. The **?** button above the list shows every symbol with its meaning.
 **Unavailable** means Git's status could not be read; point at it for the reason. A narrow sidebar
 hides ↑ and ↓ first. Point at a row to see its full name and those counts, or drag the sidebar's
 edge to widen it.
@@ -117,13 +119,120 @@ edge to widen it.
 Type in **Filter repositories** to find a repository or branch by name. **Needs attention** shows
 only worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks
 fail. **Uncommitted** shows only those with changed files. With both on, a worktree that matches
-either is shown. Collapsed repositories are searched too. If some worktrees could not be checked, or
-not yet, an empty list says so. It can't tell when pull request checks could not be read, because
+either is shown. Collapsed repositories are searched too, and open while a filter is on. Closing one
+then, or all with the button above the list, lasts until no filter is on any more; the list then looks
+as it did before. If some worktrees could not be checked, or not yet, an empty list says so. It can't tell when pull request checks could not be read, because
 `gh` is missing or failed, nor does it say that those of remote repositories are not looked up.
 
 Point at a row, or move to it with Tab, to show the button at its end. It closes or detaches a
 session, removes a repository from AgentPanel, or removes a worktree; point at the button to see
 which. **Machines & terminals** is always at the bottom of the sidebar.
+
+### Move around with the keyboard
+
+Press **F6** for the next area of the window and **Shift+F6** for the previous one: the sidebar, the
+tab bar, the terminal, Review or Notes if one is open, messages in the corner while there are any, and
+the bar at the bottom while it tells of an update or asks about crash reports. Each area takes you back
+to where you last were in it, but among the tabs to the selected one. The keys work inside a terminal
+too, so programs there don't get them. They do nothing while a dialog or menu is open.
+
+In the tab bar, **Tab** takes you to the selected tab. From there:
+
+| Key | What it does |
+| --- | --- |
+| **Left** and **Right** arrow, **Home**, **End** | Move between the tabs without selecting one |
+| **Enter** or **Space** | Selects the tab. You stay in the tab bar; press **F6** for the terminal |
+| **Delete** (**Fn+Delete** on a Mac laptop) | Closes the tab, with the usual question, and moves to the one next to it |
+| **F2**, **Shift+F10** or the menu key | Opens the menu to rename or color the tab |
+
+A right-click on a tab opens the same menu, and so does **Rename terminal…** in the command palette for
+the tab you are in.
+
+In a file's diff in **Review**, **Tab** takes you to the number of the first changed line, or of the
+line you were on last:
+
+| Key | What it does |
+| --- | --- |
+| **Up** and **Down** arrow | Move between the lines you can comment on; deleted lines are skipped |
+| **Page Up**, **Page Down**, **Home**, **End** | Move by a screen, or to the first or last line |
+| **Enter** or **Space** | Opens the comment box of the line, or closes it |
+
+When you save, cancel or leave the comment box, you are back on the line, or on **Edit** if you were
+editing a comment. If the line is gone, you are on **Comment on this file**. After you delete a comment
+or draft there, you are on its line, or if it has none on **Comment on this file**.
+
+The divider of a split terminal is moved like the edges of the sidebar and Review: go to it with **Tab**,
+then use the arrow keys, **Home** and **End**.
+
+Messages in the corner go away by themselves after 6 seconds, but not while you point at one or are in
+one with the keyboard. Each has a button to dismiss it, which shows when you do either.
+
+### Keyboard shortcuts
+
+These are the shortcuts at first. Tooltips, the command palette and Settings show the ones you have now.
+
+| Action | Windows and Linux | macOS |
+| --- | --- | --- |
+| Command palette | **Ctrl+Shift+P** | **⇧⌘P** |
+| Quick open, to find a file in a local worktree | **Ctrl+P** | **⌘P** |
+| Find in terminal, while you are in it | **Ctrl+F** | **⌘F** |
+| New terminal | **Ctrl+T** | **⌘T** |
+| Close terminal | **Ctrl+W** | **⌘W** |
+| Reopen closed terminal | **Ctrl+Shift+T** | **⇧⌘T** |
+| Next tab, previous tab | **Ctrl+Tab**, **Ctrl+Shift+Tab** | **⌃Tab**, **⌃⇧Tab** |
+| Select tab 1 to 9 (can't be changed) | **Ctrl+1–9** | **⌘1–9** |
+| Next session, previous session | **Ctrl+Shift+↓**, **Ctrl+Shift+↑** | **⌃⇧↓**, **⌃⇧↑** |
+| Next agent that needs you | **Ctrl+Shift+A** | **⇧⌘A** |
+| Next area, previous area | **F6**, **Shift+F6** | **F6**, **⇧F6** |
+| Zoom in, zoom out, reset zoom | **Ctrl++**, **Ctrl+-**, **Ctrl+0** | **⌘+**, **⌘-**, **⌘0** |
+
+On macOS, ⌘ is Cmd, ⇧ is Shift, ⌥ is Option and ⌃ is Ctrl. AgentPanel now uses Cmd there for the command
+palette, quick open, find, new terminals and selecting a tab. **Ctrl+T**, **Ctrl+P**, **Ctrl+Shift+P**,
+**Ctrl+F** and **Ctrl+1–9**, which did this before, go to the program in the terminal.
+
+To change a shortcut, open **Settings** and go to **Keyboard shortcuts**. Choose **Change** next to the
+action and press the new shortcut. It works at once, also in open terminals. If it can't be used, you see
+why and can press another one; **Escape** cancels. **Remove** leaves the action without a shortcut, so the
+key goes to the terminal. **Reset** brings the default back, unless another action has it by now, and
+**Reset all** does so for every action.
+
+A shortcut needs Ctrl, Alt or Cmd, or a function key. You can't use those that terminals need, such as
+**Ctrl+C**, that your system or the app's menu uses, such as **⌘Z** on macOS, or that always do the same in
+AgentPanel: **Ctrl+Enter** and **⌘Enter** save a comment, and **F2**, **Shift+F10** and the menu key open
+the menu of a tab. Nor can you use Option with a letter on macOS, or Ctrl+Alt with one on Windows, because
+these type characters.
+
+On a keyboard whose letters aren't Latin, such as a Russian or Greek one, press the key that has the letter on
+a US keyboard. This doesn't work for keys that type punctuation instead of a letter, such as those of W and Q
+on a Hebrew keyboard: switch to a Latin layout for these, or choose another shortcut. On macOS, a shortcut with
+Option and Cmd or Ctrl also goes by the place of the key on a US keyboard, whatever your layout, if Option
+changes what the key types and the key has a letter, a digit or one of **[ ] ; ' , . `** there. For other
+keys, it goes by what Option makes them type.
+
+### Make everything larger or smaller
+
+Press **Ctrl++** to zoom in, **Ctrl+-** to zoom out and **Ctrl+0** to go back to 100%, or **⌘+**, **⌘-** and
+**⌘0** on macOS. You need no Shift for the plus.
+
+The sizes are 90, 100, 110, 125 and 150%. They apply to the whole app, terminals included, and stay
+when you restart. The keys work everywhere, also in a terminal, so programs there don't get them; in
+Bash, use **Ctrl+X Ctrl+U** to undo where **Ctrl+-** did that. You can also choose
+**Interface size** under **Accessibility** in Settings, or **Zoom in**, **Zoom out** and **Reset zoom** in
+the command palette. To change only the text in terminals, use their font size in Settings.
+
+If a small window gets too narrow for both, Review or Notes covers the terminal, and the sidebar can
+be narrower than you made it. **F6** switches between the terminal and the panel. So does the panel's
+button in the tab bar while the terminal is in front; while the panel is, it closes the panel. Your
+widths come back when there is room.
+
+### Use a screen reader
+
+Turn on **Screen reader mode** under **Accessibility** in Settings to have your screen reader read
+the terminal: new output as it comes, and the lines on the screen when you move through them. It
+applies at once, to the terminals you can see. It can slow down very busy terminals, so it is off at first.
+
+AgentPanel tells screen readers what an agent is doing in the name of its tab, such as **claude, needs
+your input**, and in its row under **Sessions**. Changes are not read out each time; the alerts are.
 
 ### Branch names and existing branches
 
@@ -188,7 +297,7 @@ program. A terminal can therefore keep running after its tab disappears.
 | Existing terminal imported through **Machines & terminals**, local or remote | Detaches | Detaches |
 | Terminal created for a remote project | Detaches | Detaches |
 
-Close the current terminal with **Ctrl+W** on Windows and Linux, or **Cmd+W** on macOS, where
+Close the current terminal with **Ctrl+W** on Windows and Linux, or **⌘W** on macOS, where
 Ctrl+W goes to the shell and deletes a word. AgentPanel asks first when closing would end an
 agent that is running or waiting for input, or another program that is printing or waiting at a
 question, such as a build. It asks whether you use the close button on a tab or pane, the
@@ -198,8 +307,17 @@ always asks while anything there is busy; otherwise **Don't ask again** turns of
 Questions about closing or deleting start on **Cancel**, so a key meant for the terminal does not
 confirm them. Holding the shortcut closes only one tab. Detaching never asks.
 
+In every dialog, including Settings and the command palette, **Tab** and **Shift+Tab** stay inside
+it until you close it, and **Escape** closes it. The keyboard then goes back to where it was
+before. If that is gone, as after removing a repository, it goes to the terminal, or without one to
+the first control in the sidebar. Renaming or coloring a tab, and hiding Review or Notes while you
+are in it, also put you back in the terminal, unless you opened the tab's menu from the tab with the
+keyboard: then you are back on the tab. Closing a pane puts you in the other one, and going to
+a split tab puts you in the pane you last used there. If a terminal failed, you land on its **Retry**
+or **Reconnect** button. Holding the key that closed something does not type into the terminal.
+
 To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux, or
-**Cmd+Shift+T** on macOS, or run **Reopen closed terminal** from the command palette. It
+**⇧⌘T** on macOS, or run **Reopen closed terminal** from the command palette. It
 starts a fresh shell in the same worktree with the tab's name and color; it does not restart
 the agent or restore what was on screen. An agent's tab comes back with the worktree's name,
 unless you renamed the tab yourself. A split tab comes back as a single terminal. Press
@@ -305,8 +423,10 @@ the name are the lines added and removed, with zeros left out. In a diff, each b
 is headed by the lines it covers in the new file, such as **Lines 15 to 22**, or says where
 lines were removed.
 
-Long lines wrap. To scroll them sideways instead, untick **Wrap lines** below the top of
-**Review**, or turn off **Wrap long lines in Review** in **Settings**.
+Added lines start with + and deleted ones with −, which are not copied with the code. Long lines
+wrap. To scroll them sideways instead, untick **Wrap lines** below the top of **Review**, or turn
+off **Wrap long lines in Review** in **Settings**. The keyboard can't scroll them sideways, so turn
+wrapping on to read long lines without a mouse.
 
 The line at the top says what a local worktree is compared with, such as **Compared with
 origin/main, 3 commits**: the list has everything that changed since the worktree left that branch.
@@ -325,9 +445,11 @@ and tick **Viewed**. A file that was removed from git but is still in the folder
 deleted, since a commit would delete it. Once its text there is different, it is listed as modified.
 
 Open **Review**, select a changed file, then click a line, or **Comment on this file**, to
-write a comment. The button at the top puts the worktree's comments that are not yet sent or
-resolved into an agent's terminal and takes you there; press Enter to send them. They only go to
-an agent of this worktree, never to a plain shell:
+write a comment. Selecting text in the diff doesn't open the comment box.
+
+The button at the top puts the worktree's comments that are not yet sent or resolved into an
+agent's terminal and takes you there; press Enter to send them. They only go to an agent of this
+worktree, never to a plain shell:
 
 - With one agent, the button names it, such as **Send 2 to claude**, whichever tab is showing.
 - With several, **Send 2 to agent** opens a menu of their tabs and what each agent is doing.
@@ -349,15 +471,16 @@ terminal; AgentPanel can't tell whether you pressed Enter. On a sent comment:
 
 In **Review**:
 
-- Save with **Add comment** or Ctrl+Enter (Cmd+Enter also works on macOS).
+- Save with **Add comment** or Ctrl+Enter (⌘Enter also works on macOS).
 - Text you have not saved is kept as a draft for that line or file. It is still there after you
   click elsewhere, the diff refreshes, or AgentPanel restarts. **Draft** marks where it is;
   open that place again, or click **Edit** if the draft is listed by itself, to continue.
-  **Cancel** deletes the draft. Drafts are not sent; the line below the top of **Review** says how
-  many there are, such as **1 draft not included**.
+  **Cancel** deletes the draft; **Escape** closes the comment box and keeps it. Drafts are not
+  sent; the line below the top of **Review** says how many there are, such as **1 draft not
+  included**.
 - **Edit** changes a saved comment. An unfinished edit is kept too and marked **Unsaved edit**;
   until you save it, the agent gets the saved text. **Cancel** discards the edit and keeps the
-  comment. If you change the text of a sent comment, it counts as not sent.
+  comment; **Escape** keeps both. If you change the text of a sent comment, it counts as not sent.
 - The cross deletes one comment. **Clear** deletes every saved comment for the worktree, also
   sent and resolved ones, with any unfinished edits to them, and always asks first. It keeps
   drafts of new comments.

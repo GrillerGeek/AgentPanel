@@ -18,8 +18,6 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
-  const root = useRef<HTMLDivElement>(null);
-  const dialog = () => root.current?.querySelector<HTMLElement>("[role='dialog']");
   const attach = useStore((s) => s.attachHerdrTerminal);
   const addRemoteRepository = useStore((s) => s.addRemoteRepository);
   const [projectMachine, setProjectMachine] = useState<string | null>(null);
@@ -27,11 +25,7 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
   const [projectError, setProjectError] = useState("");
   const [adding, setAdding] = useState(false);
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    dialog()?.focus();
-    return () => { generation.current++; previous?.focus(); };
-  }, []);
+  useEffect(() => () => { generation.current++; }, []);
 
   const refresh = async () => {
     const current = ++generation.current;
@@ -58,15 +52,7 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
     ...inventory.machines.map((m) => ({ ...m, prefix: `${m.name}/` })),
   ] : [];
 
-  return <div className="machine-browser" ref={root} onKeyDown={(e) => {
-    if (e.key !== "Tab") return;
-    const items = dialog()?.querySelectorAll<HTMLElement>(":is(button:not(:disabled), input, [tabindex='0'])");
-    if (!items?.length) return;
-    const first = items[0], last = items[items.length - 1];
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog())) {
-      e.preventDefault(); last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  }}>
+  return <div className="machine-browser">
     <Dialog title="Machines & terminals" onClose={onClose} width={780} footer={<Button onClick={onClose}>Close</Button>}>
       <p>Attach to a running terminal in a Herdr core session. Closing an attached tab leaves its program running.</p>
       <form onSubmit={(e) => { e.preventDefault(); void refresh(); }} className="machine-endpoint">
