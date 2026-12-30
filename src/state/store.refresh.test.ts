@@ -141,6 +141,87 @@ describe("refreshing the repository list", () => {
     expect(names("a")).toEqual(["main"]);
   });
 
+  const status = (dirty: number) => ({ branch: "x", dirty, ahead: 0, behind: 0, lastCommit: null });
+  const statusPaths = () => calls("worktree_status").map(([, a]) => (a as { path: string }).path);
+
+  it("waits for a running status pass and then reads the statuses once more", async () => {
+    const stuck = deferred<unknown>();
+    let passes = 0;
+    backend({
+      list_worktrees: ({ repoId }) => (repoId === "a" ? [wt("a", "main"), wt("a", "new")] : [wt("b", "main")]),
+      worktree_status: () => (++passes <= 3 ? stuck.promise : status(1)),
+    });
+    const poll = useStore.getState().refreshStatuses();
+    const running = refresh();
+    await vi.waitFor(() => expect(calls("worktree_pr")).toHaveLength(3));
+    expect(useStore.getState().refreshing).toBe(true);
+    expect(statusPaths()).not.toContain("/a/new");
+    stuck.resolve(status(0));
+    await Promise.all([poll, running]);
+    expect(useStore.getState().statuses["a/new"]).toEqual(status(1));
+    expect(calls("worktree_status")).toHaveLength(6);
+  });
+
+  it("still doesn't let ordinary polling pile up", async () => {
+    const stuck = deferred<unknown>();
+    backend({ worktree_status: () => stuck.promise });
+    const first = useStore.getState().refreshStatuses();
+    await useStore.getState().refreshStatuses();
+    expect(calls("worktree_status")).toHaveLength(3);
+    stuck.resolve(status(0));
+    await first;
+  });
+
+  it.each([false, true])("reads local statuses before a slow remote list answers (a pass already running: %s)", async (polling) => {
+    useStore.setState({
+      repositories: [repo("remote", true), repo("a")],
+      worktrees: { remote: [{ ...wt("remote", "main"), remote: repo("remote", true).remote }], a: [wt("a", "main")] },
+    });
+    const slowList = deferred<Worktree[]>();
+    const slowStatus = deferred<unknown>();
+    backend({
+      list_worktrees: ({ repoId }) => (repoId === "remote" ? slowList.promise : [wt("a", "new")]),
+      worktree_status: () => status(2),
+      remote_worktree_status: () => slowStatus.promise,
+    });
+    const poll = polling ? useStore.getState().refreshStatuses() : undefined;
+    const running = refresh();
+    await vi.waitFor(() => expect(useStore.getState().statuses["a/new"]).toEqual(status(2)));
+    expect(useStore.getState().refreshing).toBe(true);
+    slowList.resolve([]);
+    slowStatus.resolve(status(0));
+    await Promise.all([poll, running]);
+  });
+
+  it("doesn't let an older success undo a newer failure", async () => {
+    const older = deferred<Worktree[]>();
+    let loads = 0;
+    backend({ list_worktrees: () => { if (++loads === 1) return older.promise; throw "git failed"; } });
+    const first = useStore.getState().loadWorktrees("a");
+    await useStore.getState().loadWorktrees("a");
+    older.resolve([wt("a", "main")]);
+    await first;
+    expect(names("a")).toEqual(["main", "gone"]);
+    expect(useStore.getState().repositoryErrors).toEqual({ a: "git failed" });
+  });
+
+  it("says when it has finished, and whether a repository couldn't be read", async () => {
+    let fail = false;
+    const list = deferred<Worktree[]>();
+    backend({ list_worktrees: ({ repoId }) => {
+      if (fail && repoId === "a") throw "git failed";
+      return list.promise;
+    } });
+    const first = refresh();
+    expect(useStore.getState().refreshResult).toBe("");
+    list.resolve([]);
+    await first;
+    expect(useStore.getState().refreshResult).toBe("Repositories refreshed");
+    fail = true;
+    await refresh();
+    expect(useStore.getState().refreshResult).toBe("Some repositories couldn't be read");
+  });
+
   it("doesn't let an older load overwrite a newer one", async () => {
     const older = deferred<Worktree[]>();
     let loads = 0;

@@ -38,6 +38,35 @@ import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
 import { nearestZoom, nextZoom } from "../lib/uiZoom";
 import { alsoDeletesText, localRemovalText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
+/** Reads the status of every listed worktree of a git repository. */
+async function readStatuses(localOnly = false) {
+  const { repositories, worktrees } = useStore.getState();
+  const gitRepoIds = new Set(repositories.filter((r) => r.isGit).map((r) => r.id));
+  const all: Worktree[] = [];
+  for (const [repoId, list] of Object.entries(worktrees)) {
+    if (gitRepoIds.has(repoId)) all.push(...list.filter((wt) => !localOnly || !wt.remote));
+  }
+  const results = await Promise.all(
+    all.map(async (wt): Promise<[string, WorktreeStatus | null, string | null]> => {
+      try {
+        return [wt.id, await invoke<WorktreeStatus>(wt.remote ? "remote_worktree_status" : "worktree_status",
+          wt.remote ? { repoId: wt.repoId, path: wt.path } : { path: wt.path }), null];
+      } catch (err) {
+        return [wt.id, null, wt.remote ? String(err) : null];
+      }
+    }),
+  );
+  useStore.setState((s) => {
+    const statuses = { ...s.statuses };
+    const worktreeErrors = { ...s.worktreeErrors };
+    for (const [id, status, error] of results) {
+      if (status) { statuses[id] = status; delete worktreeErrors[id]; }
+      else if (error) { delete statuses[id]; worktreeErrors[id] = error; }
+    }
+    return { statuses, worktreeErrors };
+  });
+}
+
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
 export interface ClosedTab {
   worktreeId: string;
@@ -54,9 +83,9 @@ const CLOSED_TABS_LIMIT = 10;
 const LOADS_AT_ONCE = 4;
 
 let toastSeq = 0;
-let refreshingStatuses = false;
-// Which worktree list of a repository is the newest, so that a load that was slow
-// to answer can't bring back rows that have changed since it started.
+let statusPass: Promise<void> | null = null;
+// Which answer about a repository's worktrees is the newest, so that a load that was
+// slow to answer can't undo what happened since it started.
 let worktreeSeq = 0;
 const worktreesAsOf = new Map<string, number>();
 const supersedeWorktrees = (repoId: string) => worktreesAsOf.set(repoId, ++worktreeSeq);
@@ -356,6 +385,8 @@ interface AppState {
   refreshRepositories: () => Promise<void>;
   /** true while refreshRepositories runs */
   refreshing: boolean;
+  /** how the last refreshRepositories ended, for screen readers; empty while one runs */
+  refreshResult: string;
   toggleExpand: (repoId: string) => Promise<void>;
   /** expand or collapse every repository at once */
   setAllExpanded: (expanded: boolean) => void;
@@ -582,6 +613,7 @@ export const useStore = create<AppState>((set, get) => ({
   repositoryErrors: {},
   worktreeErrors: {},
   refreshing: false,
+  refreshResult: "",
   prs: {},
   terminals: [],
   activeTabId: null,
@@ -788,6 +820,7 @@ export const useStore = create<AppState>((set, get) => ({
     } catch (err) {
       console.error(`list_worktrees failed for ${repoId}`, err);
       if (outdated()) return;
+      worktreesAsOf.set(repoId, started);
       // What is listed already stays, possibly stale. A local repository that
       // never loaded shows as empty rather than loading for ever.
       set((s) => ({ worktrees: s.worktrees[repoId] || s.repositories.find((r) => r.id === repoId)?.remote ? s.worktrees : { ...s.worktrees, [repoId]: [] },
@@ -797,7 +830,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   refreshRepositories: async () => {
     if (get().refreshing) return;
-    set({ refreshing: true });
+    set({ refreshing: true, refreshResult: "" });
     try {
       const { repositories } = get();
       const load = (remote: boolean) =>
@@ -806,10 +839,16 @@ export const useStore = create<AppState>((set, get) => ({
       const remoteLoads = load(true);
       await load(false);
       const prs = get().refreshPrs();
+      // Local rows get their statuses now. Not through a running pass, which
+      // may itself be waiting for a remote host.
+      if (repositories.some((r) => r.remote)) await readStatuses(true);
       await remoteLoads;
+      // A pass that is running may have started before the new rows were listed.
+      while (statusPass) await statusPass;
       await Promise.all([get().refreshStatuses(), prs]);
     } finally {
-      set({ refreshing: false });
+      const unread = get().repositories.some((r) => get().repositoryErrors[r.id]);
+      set({ refreshing: false, refreshResult: unread ? "Some repositories couldn't be read" : "Repositories refreshed" });
     }
   },
 
@@ -829,34 +868,10 @@ export const useStore = create<AppState>((set, get) => ({
     }),
 
   refreshStatuses: async () => {
-    if (refreshingStatuses) return;
-    refreshingStatuses = true;
-    try {
-    const gitRepoIds = new Set(get().repositories.filter((r) => r.isGit).map((r) => r.id));
-    const all: Worktree[] = [];
-    for (const [repoId, list] of Object.entries(get().worktrees)) {
-      if (gitRepoIds.has(repoId)) all.push(...list);
-    }
-    const results = await Promise.all(
-      all.map(async (wt): Promise<[string, WorktreeStatus | null, string | null]> => {
-        try {
-          return [wt.id, await invoke<WorktreeStatus>(wt.remote ? "remote_worktree_status" : "worktree_status",
-            wt.remote ? { repoId: wt.repoId, path: wt.path } : { path: wt.path }), null];
-        } catch (err) {
-          return [wt.id, null, wt.remote ? String(err) : null];
-        }
-      }),
-    );
-    set((s) => {
-      const statuses = { ...s.statuses };
-      const worktreeErrors = { ...s.worktreeErrors };
-      for (const [id, status, error] of results) {
-        if (status) { statuses[id] = status; delete worktreeErrors[id]; }
-        else if (error) { delete statuses[id]; worktreeErrors[id] = error; }
-      }
-      return { statuses, worktreeErrors };
-    });
-    } finally { refreshingStatuses = false; }
+    // Polling never piles up: while a pass runs, another is not started.
+    if (statusPass) return;
+    statusPass = readStatuses().finally(() => { statusPass = null; });
+    await statusPass;
   },
 
   refreshPrs: async () => {

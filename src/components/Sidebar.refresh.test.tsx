@@ -40,6 +40,16 @@ describe("the Refresh repositories button", () => {
     expect(refreshRepositories).not.toHaveBeenCalled();
   });
 
+  it("announces the end of a refresh politely, in a region that is always there", async () => {
+    useStore.setState({ refreshResult: "" });
+    const { container } = render(<Sidebar />);
+    const status = container.querySelector('[aria-live="polite"]');
+    expect(status).toBeEmptyDOMElement();
+    expect(status).toHaveClass("visually-hidden");
+    useStore.setState({ refreshResult: "Repositories refreshed" });
+    await vi.waitFor(() => expect(status).toHaveTextContent("Repositories refreshed"));
+  });
+
   it("is not shown before there is a repository", () => {
     useStore.setState({ repositories: [] });
     render(<Sidebar />);

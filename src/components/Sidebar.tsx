@@ -449,6 +449,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
   const toggleExpand = useStore((s) => s.toggleExpand);
   const refreshRepositories = useStore((s) => s.refreshRepositories);
   const refreshing = useStore((s) => s.refreshing);
+  const refreshResult = useStore((s) => s.refreshResult);
   const sortRepositoriesByName = useStore((s) => s.sortRepositoriesByName);
   const repoDrag = useRepoDrag();
   const expanded = useStore((s) => s.expanded);
@@ -505,6 +506,8 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
   return (
     <aside className="sidebar" data-region="sidebar" aria-label="Sidebar">
       <ActiveSessions />
+      {/* Always here: a status that appears with its text already in it is not read out. */}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">{refreshResult}</div>
       <div className="sidebar-header">
         <span>Repositories</span>
         <span className="header-actions">
