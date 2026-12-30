@@ -96,7 +96,7 @@ describe("TelemetryBanner", () => {
     fireEvent.click(yesButton);
 
     // Banner stays up (consent reverted to "unset") and a toast is pushed --
-    // same pattern as SettingsModal.tsx's onCrashReportsChange.
+    // same pattern as settings/Privacy.tsx's change.
     await waitFor(() => expect(useStore.getState().toasts.length).toBeGreaterThan(0));
     expect(screen.getByText(/anonymous crash reports/i)).toBeTruthy();
   });

@@ -37,8 +37,8 @@ const TerminalPane = lazy(() => import("./Terminal").then((m) => ({ default: m.T
 const CommandPalette = lazy(() =>
   import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
 );
-const SettingsModal = lazy(() =>
-  import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })),
+const SettingsDialog = lazy(() =>
+  import("./components/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
 );
 const MachineBrowser = lazy(() => import("./components/MachineBrowser").then((m) => ({ default: m.MachineBrowser })));
 const SymbolsHelp = lazy(() => import("./components/SymbolsHelp").then((m) => ({ default: m.SymbolsHelp })));
@@ -424,7 +424,7 @@ function App() {
       {symbolsOpen && <Suspense fallback={null}><SymbolsHelp onClose={() => setSymbolsOpen(false)} /></Suspense>}
       {settingsOpen && (
         <Suspense fallback={null}>
-          <SettingsModal onClose={() => setSettingsOpen(false)} />
+          <SettingsDialog onClose={() => setSettingsOpen(false)} />
         </Suspense>
       )}
       {prDashOpen && (

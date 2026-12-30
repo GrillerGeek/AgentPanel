@@ -130,8 +130,11 @@ describe("names", () => {
     expectNames();
 
     fireEvent.click(button("Settings"));
-    await screen.findByRole("dialog", { name: /Settings/ });
-    expectNames();
+    const settings = await screen.findByRole("dialog", { name: /Settings/ });
+    for (const section of within(settings).getAllByRole("tab")) {
+      fireEvent.click(section);
+      expectNames();
+    }
     await userEvent.keyboard("{Escape}");
 
     press("P", { ctrlKey: true, shiftKey: true });

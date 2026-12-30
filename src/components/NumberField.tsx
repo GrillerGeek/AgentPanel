@@ -3,8 +3,10 @@ import { useEffect, useId, useRef, useState } from "react";
 /** A settings field for a whole number between `min` and `max`. Text in range
  *  applies as it is typed; anything else waits for blur or Enter, so a value can
  *  be typed through out-of-range digits (the "2" on the way to "20"). */
-export function NumberField({ label, value, min, max, hint, onCommit }: {
+export function NumberField({ label, value, min, max, hint, onCommit, onDiscard }: {
   label: string; value: number; min: number; max: number; hint?: string; onCommit: (n: number) => void;
+  /** Escape dropped text that is not a number in range */
+  onDiscard?: () => void;
 }) {
   const id = useId();
   const hintId = useId();
@@ -54,7 +56,11 @@ export function NumberField({ label, value, min, max, hint, onCommit }: {
         onKeyDown={(e) => {
           if (e.key === "Enter") finish();
           // Not intercepted: Escape still closes the surrounding modal.
-          else if (e.key === "Escape") setDraft(null);
+          else if (e.key === "Escape") {
+            const n = draft === null ? value : parse(draft);
+            if (n === null || n < min || n > max) onDiscard?.();
+            setDraft(null);
+          }
         }}
       />
       {hint && <small id={hintId}>{hint}</small>}

@@ -97,9 +97,10 @@ describe("window layout", () => {
 });
 
 describe("the palette over Settings", () => {
-  it("is on top, and Escape closes only it, so unsaved settings stay", async () => {
+  it("is on top, and Escape closes only it, so Settings stays open", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const editor = await screen.findByRole("textbox", { name: /^Editor command/ });
+    fireEvent.click(await screen.findByRole("tab", { name: "Agents" }));
+    const editor = screen.getByRole("textbox", { name: "Editor command" });
     await userEvent.type(editor, "-insiders");
     fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
     const input = await screen.findByPlaceholderText(/run a command/);
@@ -138,7 +139,7 @@ describe("Settings from the palette", () => {
     await openFromPalette("Pull requests across all repos…");
     await screen.findByRole("dialog", { name: "Pull requests across all repos" });
     await openFromPalette("Open settings…");
-    await screen.findByRole("textbox", { name: /^Editor command/ });
+    await screen.findByRole("dialog", { name: "Settings" });
     expect(screen.queryByRole("dialog", { name: "Pull requests across all repos" })).toBeNull();
   });
 });
@@ -210,7 +211,8 @@ describe("changed shortcuts", () => {
 
   it("do nothing while a new one is recorded in Settings, which stays open", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Shortcuts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Change Command palette" }));
     const before = s().settings.uiZoom;
     for (const key of ["=", "w", "t", "p", "1"]) press(key);
     press("B", { shiftKey: true });
@@ -226,7 +228,8 @@ describe("changed shortcuts", () => {
 
   it("don't act on the key that recorded them while it is held", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Shortcuts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Change Command palette" }));
     press("k");
     press("k", { repeat: true });
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
@@ -236,7 +239,8 @@ describe("changed shortcuts", () => {
 
   it("move on with Tab from the field, inside Settings", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Shortcuts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Change Command palette" }));
     press("Tab", { ctrlKey: false });
     expect(screen.getByRole("button", { name: "Change Quick open" })).toHaveFocus();
     expect(screen.queryByRole("textbox", { name: /^New shortcut/ })).toBeNull();

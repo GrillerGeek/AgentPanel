@@ -37,7 +37,7 @@ export function TelemetryBanner() {
     setTelemetryConsent(value).catch((err) => {
       // Write failed: revert so the banner stays up rather than silently
       // claiming a choice was recorded when it wasn't (same pattern as
-      // SettingsModal.tsx's onCrashReportsChange).
+      // settings/Privacy.tsx's change).
       setConsent("unset");
       pushToast(`Couldn't save crash-report preference: ${err}`, "error");
     });

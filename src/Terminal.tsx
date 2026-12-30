@@ -23,7 +23,8 @@ import { registerPaneShell, registerPaneWriter, unregisterPaneShell, unregisterP
 import { IS_MAC } from "./lib/platform";
 import { ariaShortcut, matchAction, withShortcut } from "./lib/shortcuts";
 import { currentShortcuts } from "./lib/useShortcuts";
-import { parseInjectedEnv, resolveSpawnEnv } from "./lib/spawnEnv";
+import { parseInjectedEnv } from "./lib/env";
+import { resolveSpawnEnv } from "./lib/spawnEnv";
 import type { HerdrRuntime } from "./types";
 import { openTerminal, startInitialCommand, type TerminalConnection } from "./lib/terminalRuntime";
 import { schemeBySlug, xtermThemeFor } from "./themes/apply";
@@ -48,7 +49,7 @@ function shouldShowMacPathOnboardingHint(
   syncLoginPath: boolean,
   pathSyncHintShown: boolean,
 ): boolean {
-  return IS_MAC && !pathSyncHintShown && !syncLoginPath && !("PATH" in parseInjectedEnv(terminalEnv));
+  return IS_MAC && !pathSyncHintShown && !syncLoginPath && !("PATH" in parseInjectedEnv(terminalEnv).env);
 }
 
 // Nerd Fonts that carry the powerline / icon glyphs (private-use area) used by
@@ -145,7 +146,7 @@ export function TerminalPane({
 
     if (shouldShowMacPathOnboardingHint(terminalEnv, syncLoginPath, pathSyncHintShown)) {
       pushToast(
-        'macOS tip: If commands are missing, open Settings and use "Import PATH from login shell" or enable "Auto-sync PATH from login shell".',
+        'If commands are missing, open Settings, go to Terminal and turn on "Use PATH from your login shell".',
         "info",
       );
       updateSettings({ pathSyncHintShown: true });
