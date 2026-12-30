@@ -88,12 +88,16 @@ export function useDraft({ label, value, validate, check, onCommit }: Draft) {
 
   const finishRef = useRef(finish);
   finishRef.current = finish;
-  // React reports no blur for a field that it removes.
+  // React reports no blur for a field that it removes. Cleaning up doesn't always mean that:
+  // StrictMode does it once more after the field has appeared, when something can be typed
+  // already, and mounts again at once. So see first whether the field is still gone.
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      finishRef.current();
+      queueMicrotask(() => {
+        if (!mounted.current) finishRef.current();
+      });
     };
   }, []);
 
