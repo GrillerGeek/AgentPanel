@@ -333,6 +333,7 @@ pub fn run() {
             commands::worktree_files,
             commands::worktree_uncommitted,
             commands::commit_files,
+            commands::commit_all_files,
             commands::push_target,
             commands::push_branch,
             commands::open_in_editor,

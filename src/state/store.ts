@@ -9,6 +9,7 @@ import type {
   HerdrInventory,
   HerdrTerminal,
   RemoteTarget,
+  RemovalCheck,
   Pane,
   PrInfo,
   Publish,
@@ -17,6 +18,7 @@ import type {
   TerminalTab,
   Toast,
   Worktree,
+  WorktreeRemoval,
   WorktreeStatus,
 } from "../types";
 import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
@@ -33,7 +35,7 @@ import { locateComments, readCommentedHunks, reviewSource } from "../lib/reviewD
 import { displayLabels } from "../lib/tabLabels";
 import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
 import { nearestZoom, nextZoom } from "../lib/uiZoom";
-import { deletedText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
+import { alsoDeletesText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
 export interface ClosedTab {
@@ -247,6 +249,8 @@ interface AppState {
   newWorktreeRequest: string | null;
   /** the pending confirmation prompt, if any (rendered by ConfirmDialog) */
   confirmState: ConfirmRequest | null;
+  /** the worktree whose removal runs, failed or needs an answer (rendered by RemoveWorktreeDialog) */
+  removal: WorktreeRemoval | null;
 
   loadRepositories: () => Promise<void>;
   addRepository: () => Promise<void>;
@@ -274,7 +278,13 @@ interface AppState {
   createWorktree: (repoId: string, branch: string, base?: string, useExisting?: boolean) => Promise<void>;
   /** Local branch names of a repo, for the "based on" picker. */
   listBranches: (repoId: string) => Promise<string[]>;
+  /** Remove a worktree, after asking. What stands in the way goes to `removal`. */
   deleteWorktree: (repoId: string, worktreePath: string) => Promise<void>;
+  /** Stop its terminals and remove it, once the user agreed. `acceptIgnored` has the path
+   *  of every ignored file that may be lost; any other file stops the removal. */
+  finishRemoval: (wt: Worktree, acceptIgnored: string[]) => Promise<void>;
+  /** Keep the worktree. Does nothing while it is being removed. */
+  closeRemoval: () => void;
 
   /** open (or focus the existing) terminal for a worktree */
   openWorktreeTerminal: (wt: Worktree) => void;
@@ -500,6 +510,7 @@ export const useStore = create<AppState>((set, get) => ({
   tabMenuRequest: null,
   newWorktreeRequest: null,
   confirmState: null,
+  removal: null,
 
   loadRepositories: async () => {
     const repositories = await invoke<Repository[]>("list_repositories");
@@ -782,26 +793,44 @@ export const useStore = create<AppState>((set, get) => ({
   listBranches: (repoId) => invoke<string[]>(get().repositories.find((r) => r.id === repoId)?.remote ? "remote_list_branches" : "list_branches", { repoId }),
 
   deleteWorktree: async (repoId, worktreePath) => {
+    if (get().removal) return;
+    const wt = (get().worktrees[repoId] ?? []).find((w) => w.path === worktreePath);
+    if (!wt || wt.isPrimary) {
+      get().pushToast("Couldn't remove worktree: Select a linked worktree to remove.");
+      return;
+    }
+    const remote = isRemoteRepo(get(), repoId);
+    const removal = await checkRemoval(wt);
+    if (get().removal) return; // the button was pressed twice
+    if (removal.error || removal.check?.blockers.length) {
+      set({ removal });
+      return;
+    }
+    const alsoDeletes = alsoDeletesText(reviewCounts(get(), [wt.id]));
+    if (!await get().requestConfirm({
+      message: `Remove worktree "${wt.name}"${remote ? ` on ${wt.remote?.machine}` : ""}?`,
+      detail: remote
+        ? `Deletes the remote directory ${worktreePath}.${alsoDeletes} The branch is kept. All programs in this machine's selected Herdr session must have exited; closing tabs only detaches. Modified, untracked, ignored files, locked and detached worktrees block removal. Stop other tools using this checkout before continuing.`
+        : `Stops all terminals in this worktree and deletes its directory.${alsoDeletes} The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.`,
+      confirmLabel: remote ? "Remove remote worktree" : "Stop terminals and remove",
+      danger: true,
+    })) return;
+    await get().finishRemoval(wt, []);
+  },
+
+  finishRemoval: async (wt, acceptIgnored) => {
+    if (get().removal?.busy) return;
+    set({ removal: { worktree: wt, check: null, busy: "remove" } });
+    const { repoId, path: worktreePath } = wt;
     const prev = get().worktrees[repoId] ?? [];
+    const remote = isRemoteRepo(get(), repoId);
     try {
-      const wt = prev.find((w) => w.path === worktreePath);
-      if (!wt || wt.isPrimary) throw new Error("Select a linked worktree to remove.");
-      const remote = !!get().repositories.find((r) => r.id === repoId)?.remote;
-      await invoke(remote ? "remote_check_worktree_removal" : "check_worktree_removal", { repoId, worktreePath });
-      const deleted = deletedText(reviewCounts(get(), [wt.id]));
-      const alsoDeletes = deleted && ` Also ${deleted}.`;
-      if (!await get().requestConfirm({
-        message: `Remove worktree "${wt.name}"${remote ? ` on ${wt.remote?.machine}` : ""}?`,
-        detail: remote
-          ? `Deletes the remote directory ${worktreePath}.${alsoDeletes} The branch is kept. All programs in this machine's selected Herdr session must have exited; closing tabs only detaches. Modified, untracked, ignored files, locked and detached worktrees block removal. Stop other tools using this checkout before continuing.`
-          : `Stops all terminals in this worktree and deletes its directory.${alsoDeletes} The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.`,
-        confirmLabel: remote ? "Remove remote worktree" : "Stop terminals and remove",
-        danger: true,
-      })) return;
       // Release Windows cwd locks only after preflight and explicit consent.
       // The backend repeats the check to protect edits made since preflight.
       if (!remote) await get().closeWorktreeTerminals(wt.id, true);
-      const list = await invoke<Worktree[]>(remote ? "remote_delete_worktree" : "delete_worktree", { repoId, worktreePath });
+      const list = await (remote
+        ? invoke<Worktree[]>("remote_delete_worktree", { repoId, worktreePath })
+        : invoke<Worktree[]>("delete_worktree", { repoId, worktreePath, acceptIgnored }));
       if (remote) await get().closeWorktreeTerminals(wt.id);
       set((s) => {
         const stillThere = new Set(list.map((w) => w.id));
@@ -813,12 +842,15 @@ export const useStore = create<AppState>((set, get) => ({
         const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
         const viewedFiles = without(s.viewedFiles, removedIds);
         const publish = without(s.publish, removedIds);
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles, publish };
+        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles, publish, removal: null };
       });
     } catch (err) {
-      get().pushToast(`Couldn't remove worktree: ${err}`);
+      const error = String(err);
+      set({ removal: remote ? { worktree: wt, check: null, error } : await checkRemoval(wt, { error }) });
     }
   },
+
+  closeRemoval: () => set((s) => (s.removal?.busy === "remove" ? s : { removal: null })),
 
   openWorktreeTerminal: (wt) => {
     const existing = get().terminals.find((t) => t.worktreeId === wt.id);
@@ -1379,6 +1411,29 @@ export const useStore = create<AppState>((set, get) => ({
     resolve?.(ok);
   },
 }));
+
+const isRemoteRepo = (s: AppState, repoId: string) => !!s.repositories.find((r) => r.id === repoId)?.remote;
+
+/** Look at what removing a worktree would lose. Never fails: `error` then says why it
+ *  can't be removed. `after` is what the last step did. */
+export async function checkRemoval(
+  worktree: Worktree,
+  after: Pick<WorktreeRemoval, "error" | "committed"> = {},
+): Promise<WorktreeRemoval> {
+  const { repoId, path: worktreePath } = worktree;
+  try {
+    if (isRemoteRepo(useStore.getState(), repoId)) {
+      await invoke("remote_check_worktree_removal", { repoId, worktreePath });
+      return { worktree, check: null, ...after };
+    }
+    return { worktree, check: await invoke<RemovalCheck>("check_worktree_removal", { repoId, worktreePath }), ...after };
+  } catch (err) {
+    if (err !== "worktree-gone") return { worktree, check: null, ...after, error: after.error ?? String(err) };
+    void useStore.getState().loadWorktrees(repoId);
+    const error = `The folder ${worktreePath} is already gone. If the worktree stays in the list, run "git worktree prune" in its repository.`;
+    return { worktree, check: null, ...after, error, gone: true };
+  }
+}
 
 /** A worktree's tabs, with the names the tab bar shows. */
 function labelledTabs(s: AppState, worktreeId: string): { tab: TerminalTab; label: string }[] {

@@ -77,6 +77,12 @@ export function deletedText({ notes, comments }: ReviewCounts): string {
   return deleted.length ? `deletes ${deleted.join(" and ")}` : "";
 }
 
+/** The same as a sentence to put after another one. */
+export function alsoDeletesText(counts: ReviewCounts): string {
+  const deleted = deletedText(counts);
+  return deleted && ` Also ${deleted}.`;
+}
+
 export function repoRemovalRequest({
   name, localTerminals, attachedTerminals, unconnectedTerminals = 0, notes, comments,
 }: RepoRemovalCounts & { name: string }): ConfirmRequest {

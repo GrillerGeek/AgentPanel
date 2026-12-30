@@ -8,6 +8,7 @@ import { Icon } from "./components/Icon";
 import { Toasts } from "./components/Toasts";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { RemoveWorktreeDialog } from "./components/RemoveWorktreeDialog";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
 import { NotesPanel } from "./components/NotesPanel";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -451,6 +452,7 @@ function App() {
           />
         </Suspense>
       )}
+      <RemoveWorktreeDialog />
       <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
         <Sidebar onBrowseMachines={() => setMachinesOpen(true)} onShowSymbols={() => setSymbolsOpen(true)} />

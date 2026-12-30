@@ -3,16 +3,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { draftKey } from "../lib/diffDrafts";
-import type { RemoteTarget, Worktree } from "../types";
+import type { RemoteTarget, RemovalCheck, Worktree } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const wt: Worktree = { id: "/repo-wt", repoId: "/repo", path: "/repo-wt", name: "feature", branch: "feature", isPrimary: false };
+const clean: RemovalCheck = { blockers: [], files: [], noCommit: null, branch: "feature" };
+const withIgnored: RemovalCheck = { ...clean, blockers: [{ path: ".env", kind: "ignored" }] };
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
   useStore.setState({
     worktrees: { "/repo": [wt] }, notes: { [wt.id]: "keep notes" },
-    diffComments: { [wt.id]: [] }, diffDrafts: {}, repositories: [], toasts: [], confirmState: null,
+    diffComments: { [wt.id]: [] }, diffDrafts: {}, repositories: [], toasts: [], confirmState: null, removal: null,
     terminals: [{ id: "t1", worktreeId: wt.id, cwd: wt.path, title: "agent", panes: [{ id: "p1" }] }],
     activeTabId: "t1", paneSessions: { p1: 42 },
   });
@@ -20,7 +22,7 @@ beforeEach(() => {
 
 describe("safe worktree removal", () => {
   it("leaves agents, notes and checkout state intact when preflight rejects", async () => {
-    vi.mocked(invoke).mockRejectedValue("untracked files");
+    vi.mocked(invoke).mockRejectedValue("fatal: bad index");
     await useStore.getState().deleteWorktree("/repo", wt.path);
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("check_worktree_removal", { repoId: "/repo", worktreePath: wt.path });
@@ -28,11 +30,12 @@ describe("safe worktree removal", () => {
     expect(useStore.getState().paneSessions.p1).toBe(42);
     expect(useStore.getState().notes[wt.id]).toBe("keep notes");
     expect(useStore.getState().confirmState).toBeNull();
-    expect(useStore.getState().toasts[0].message).toContain("untracked files");
+    expect(useStore.getState().removal).toMatchObject({ worktree: wt, check: null, error: "fatal: bad index" });
+    expect(useStore.getState().toasts).toEqual([]);
   });
 
   it("requires confirmation before stopping terminals and honors cancellation", async () => {
-    vi.mocked(invoke).mockResolvedValue(undefined);
+    vi.mocked(invoke).mockResolvedValue(clean);
     const removal = useStore.getState().deleteWorktree("/repo", wt.path);
     await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
     expect(useStore.getState().confirmState?.dontAskKey).toBeUndefined();
@@ -44,7 +47,7 @@ describe("safe worktree removal", () => {
   });
 
   const askToRemove = async () => {
-    vi.mocked(invoke).mockResolvedValue(undefined);
+    vi.mocked(invoke).mockResolvedValue(clean);
     const removal = useStore.getState().deleteWorktree("/repo", wt.path);
     await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
     const request = useStore.getState().confirmState!;
@@ -90,7 +93,7 @@ describe("safe worktree removal", () => {
     const calls: string[] = [];
     vi.mocked(invoke).mockImplementation(async (cmd) => {
       calls.push(cmd);
-      return (cmd === "delete_worktree" ? [] : undefined) as never;
+      return (cmd === "delete_worktree" ? [] : clean) as never;
     });
     const removal = useStore.getState().deleteWorktree("/repo", wt.path);
     await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
@@ -103,9 +106,10 @@ describe("safe worktree removal", () => {
   });
 
   it("keeps notes and checkout state if execution recheck or Git fails", async () => {
+    const checks = [clean, withIgnored];
     vi.mocked(invoke).mockImplementation(async (cmd) => {
       if (cmd === "delete_worktree") throw "changed since preflight";
-      return undefined as never;
+      return (cmd === "check_worktree_removal" ? checks.shift() : undefined) as never;
     });
     const removal = useStore.getState().deleteWorktree("/repo", wt.path);
     await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
@@ -113,7 +117,7 @@ describe("safe worktree removal", () => {
     await removal;
     expect(useStore.getState().worktrees["/repo"]).toEqual([wt]);
     expect(useStore.getState().notes[wt.id]).toBe("keep notes");
-    expect(useStore.getState().toasts[0].message).toContain("changed since preflight");
+    expect(useStore.getState().removal).toEqual({ worktree: wt, check: withIgnored, error: "changed since preflight" });
   });
 
   it("refuses primary and unknown paths before any backend or process operation", async () => {
@@ -129,17 +133,64 @@ describe("safe worktree removal", () => {
     try {
       vi.mocked(invoke).mockImplementation(async (cmd) => {
         if (cmd === "pty_close") throw "cannot stop process";
-        return undefined as never;
+        return clean as never;
       });
       const removal = useStore.getState().deleteWorktree("/repo", wt.path);
       await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
       useStore.getState().resolveConfirm(true);
       await removal;
       expect(invoke).not.toHaveBeenCalledWith("delete_worktree", expect.anything());
+      expect(useStore.getState().removal?.error).toContain("Could not stop all terminals");
       expect(useStore.getState().terminals).toHaveLength(1);
       expect(useStore.getState().notes[wt.id]).toBe("keep notes");
     } finally {
       errorLog.mockRestore();
     }
+  });
+
+  it("asks in its own dialog when files would be lost, and stops nothing", async () => {
+    vi.mocked(invoke).mockResolvedValue(withIgnored);
+    await useStore.getState().deleteWorktree("/repo", wt.path);
+    expect(useStore.getState().removal).toEqual({ worktree: wt, check: withIgnored });
+    expect(useStore.getState().confirmState).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(useStore.getState().terminals).toHaveLength(1);
+  });
+
+  it("sends exactly the accepted files, after the terminals have stopped", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "delete_worktree" ? [] : undefined) as never);
+    await useStore.getState().finishRemoval(wt, [".env"]);
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["pty_close", { id: 42 }],
+      ["delete_worktree", { repoId: "/repo", worktreePath: wt.path, acceptIgnored: [".env"] }],
+    ]);
+    expect(useStore.getState().removal).toBeNull();
+  });
+
+  it("runs one removal at a time, and can't be closed meanwhile", async () => {
+    let finish!: () => void;
+    vi.mocked(invoke).mockImplementation((cmd) => (cmd === "delete_worktree"
+      ? new Promise((resolve) => { finish = () => resolve([]); }) : Promise.resolve(undefined)) as never);
+    const first = useStore.getState().finishRemoval(wt, []);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("delete_worktree", expect.anything()));
+    await useStore.getState().finishRemoval(wt, []);
+    await useStore.getState().deleteWorktree("/repo", wt.path);
+    useStore.getState().closeRemoval();
+    expect(useStore.getState().removal?.busy).toBe("remove");
+    expect(invoke).toHaveBeenCalledTimes(2);
+    finish();
+    await first;
+    expect(useStore.getState().removal).toBeNull();
+  });
+
+  it("says so and reads the list again when the folder is already gone", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_worktree_removal") throw "worktree-gone";
+      return [] as never;
+    });
+    await useStore.getState().deleteWorktree("/repo", wt.path);
+    expect(useStore.getState().removal).toMatchObject({ gone: true, check: null });
+    expect(useStore.getState().removal?.error).toContain("/repo-wt is already gone");
+    await vi.waitFor(() => expect(useStore.getState().worktrees["/repo"]).toEqual([]));
   });
 });

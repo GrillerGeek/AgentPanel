@@ -2395,7 +2395,7 @@ button.diff-lineno:is(:hover, :focus-visible) {
   white-space: nowrap;
   font-family: var(--mono);
 }
-.commit-box textarea {
+:is(.commit-box, .removal) textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 56px;
@@ -2430,6 +2430,46 @@ button.diff-lineno:is(:hover, :focus-visible) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* ---- What stands in the way of removing a worktree ---- */
+.removal {
+  padding-bottom: 4px;
+  line-height: 1.5;
+}
+.removal p {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.removal h3 {
+  margin: 0 0 4px;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.removal-files {
+  max-height: 200px;
+  margin-bottom: 12px;
+  overflow-y: auto;
+}
+.removal-files ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A name in full and as it is: it may be the only warning before the file is deleted. */
+.removal-files li {
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.removal label {
+  display: block;
+  margin-bottom: 4px;
+}
+/* It only holds the focus while there is nothing to press. */
+.removal-status:focus-visible {
+  outline-color: transparent;
 }
 
 .runtime-status {

@@ -6,6 +6,10 @@ import { draftKey } from "../lib/diffDrafts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
 
+/** The answers for a worktree without files to lose. */
+const answerRemoval = (cmd: string) =>
+  ({ delete_worktree: [], check_worktree_removal: { blockers: [], files: [], noCommit: null, branch: "b" } })[cmd];
+
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
@@ -104,7 +108,7 @@ describe("diff review comments", () => {
   });
 
   it("deleteWorktree prunes the removed worktree's comments", async () => {
-    vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === "delete_worktree" ? [] : undefined));
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => answerRemoval(cmd));
     useStore.setState({
       worktrees: { r1: [{ id: "/wt1", repoId: "r1", path: "/wt1", name: "b", branch: "b", isPrimary: false }] },
       diffComments: {
@@ -113,8 +117,7 @@ describe("diff review comments", () => {
       },
     });
     const removal = useStore.getState().deleteWorktree("r1", "/wt1");
-    await Promise.resolve(); // preflight completes before asking to stop terminals
-    expect(useStore.getState().confirmState).not.toBeNull();
+    await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
     useStore.getState().resolveConfirm(true);
     await removal;
     expect(useStore.getState().diffComments["/wt1"]).toBeUndefined();
@@ -155,7 +158,7 @@ describe("review progress", () => {
   });
 
   it("removing a repository or a worktree drops its viewed files only", async () => {
-    vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === "delete_worktree" ? [] : undefined));
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => answerRemoval(cmd));
     const viewedFiles = { "/wt1": { "a.ts": "h" }, "/other": { "a.ts": "h" } };
     useStore.setState({
       repositories: [{ id: "r1", path: "/r1", name: "r1", isGit: true, defaultBranch: null }],
@@ -273,7 +276,7 @@ describe("review drafts", () => {
   });
 
   it("deleteWorktree drops the removed worktree's drafts only", async () => {
-    vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === "delete_worktree" ? [] : undefined));
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => answerRemoval(cmd));
     useStore.setState({ worktrees: { r1: [wt] }, diffDrafts: { ...mine, ...others } });
     const removal = useStore.getState().deleteWorktree("r1", "/wt1");
     await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());

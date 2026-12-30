@@ -4,10 +4,11 @@
 //! output of `git worktree list` gives exact semantics that are stable across
 //! git versions — more reliable here than libgit2's partial worktree API.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::model::{Worktree, WorktreeStatus};
+use crate::model::{Blocker, Worktree, WorktreeStatus};
 
 /// On Windows, prevent a console window from flashing for each git subprocess.
 #[cfg(windows)]
@@ -173,10 +174,16 @@ pub fn list_branches(repo_path: &str) -> Result<Vec<String>, String> {
     Ok(out.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
 }
 
-/// Preflight before stopping terminals. Never trust a frontend-supplied path
-/// without verifying that it is a linked checkout of this repository.
-pub fn check_worktree_removal(repo_path: &str, worktree_path: &str) -> Result<(), String> {
-    let target = std::fs::canonicalize(worktree_path).map_err(|e| e.to_string())?;
+/// The error when a worktree's folder is not there. The frontend matches this text.
+pub const WORKTREE_GONE: &str = "worktree-gone";
+
+/// Never trust a frontend-supplied path without verifying that it is a linked
+/// checkout of this repository.
+fn check_linked(repo_path: &str, worktree_path: &str) -> Result<(), String> {
+    let target = std::fs::canonicalize(worktree_path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => WORKTREE_GONE.to_string(),
+        _ => e.to_string(),
+    })?;
     let worktrees = list_worktrees(repo_path, repo_path)?;
     let wt = worktrees.iter().find(|wt| {
         std::fs::canonicalize(&wt.path).ok().as_ref() == Some(&target)
@@ -184,19 +191,55 @@ pub fn check_worktree_removal(repo_path: &str, worktree_path: &str) -> Result<()
     if wt.is_primary {
         return Err("The primary checkout cannot be removed.".into());
     }
-    // Include ignored files: ordinary Git removal can delete those even without
-    // --force (for example a local .env or generated artifact worth keeping).
-    let changes = run_git(worktree_path, &["status", "--porcelain", "--untracked-files=all", "--ignored"])?;
-    if !changes.is_empty() {
-        return Err("Worktree contains modified, untracked, or ignored files. Commit, stash (include ignored files if needed), or move them before removing it.".into());
-    }
     Ok(())
 }
 
-/// Recheck at execution, then let Git enforce safe removal. A Git failure must
-/// never become permission to recursively delete the checkout or prune it.
-pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<(), String> {
-    check_worktree_removal(repo_path, worktree_path)?;
+/// The files that removing a linked worktree would lose. An ignored folder is listed
+/// once, with "/" at the end; other folders file by file.
+pub fn worktree_blockers(repo_path: &str, worktree_path: &str) -> Result<Vec<Blocker>, String> {
+    check_linked(repo_path, worktree_path)?;
+    // Include ignored files: ordinary Git removal can delete those even without
+    // --force (for example a local .env or generated artifact worth keeping).
+    let args = [
+        "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
+    ];
+    let output = output_of(git_command(worktree_path, &args))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    parse_blockers(&output.stdout)
+}
+
+/// Reads `git status --porcelain -z`: two letters, a space and a path for each file.
+fn parse_blockers(status: &[u8]) -> Result<Vec<Blocker>, String> {
+    // With replacement characters, two names could look the same, and agreeing to lose
+    // one would cover the other.
+    let status = std::str::from_utf8(status)
+        .map_err(|_| "A file here has a name that AgentPanel can't read. Rename or remove it in a terminal first.")?;
+    let entries = status.split('\0').filter(|entry| !entry.is_empty());
+    entries
+        .map(|entry| {
+            let (letters, path) = entry.split_at_checked(3).ok_or("git status gave an unexpected answer.")?;
+            let kind = match letters {
+                "!! " => Blocker::IGNORED,
+                "?? " => "untracked",
+                _ => "changed",
+            };
+            Ok(Blocker { path: path.to_string(), kind: kind.to_string() })
+        })
+        .collect()
+}
+
+/// Recheck at execution, then let Git enforce safe removal. Only ignored files can be
+/// lost, and only if `accept_ignored` has the path of every one as `worktree_blockers`
+/// lists it. A Git failure must never become permission to recursively delete the
+/// checkout or prune it.
+pub fn remove_worktree(repo_path: &str, worktree_path: &str, accept_ignored: &[String]) -> Result<(), String> {
+    let accept: HashSet<&str> = accept_ignored.iter().map(String::as_str).collect();
+    let accepted = |b: &Blocker| b.kind == Blocker::IGNORED && accept.contains(b.path.as_str());
+    if !worktree_blockers(repo_path, worktree_path)?.iter().all(accepted) {
+        return Err("The files in this worktree have changed, so nothing was deleted. Check the list again.".into());
+    }
     run_git(repo_path, &["worktree", "remove", "--", worktree_path]).map(|_| ())
 }
 
@@ -383,7 +426,7 @@ mod tests {
             }
             fs::write(wt.join(file), "preserve this work").unwrap();
             if kind == "staged" { run_raw(&wt, &["add", file]); }
-            assert!(remove_worktree(&repo.to_string_lossy(), &wt.to_string_lossy()).is_err(), "{kind} must block removal");
+            assert!(remove_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), &[]).is_err(), "{kind} must block removal");
             assert_eq!(fs::read_to_string(wt.join(file)).unwrap(), "preserve this work");
             assert_eq!(list_worktrees(&repo.to_string_lossy(), "repo").unwrap().len(), 2);
             let _ = fs::remove_dir_all(base);
@@ -398,9 +441,9 @@ mod tests {
         let unrelated = base.join("unrelated");
         fs::create_dir_all(&unrelated).unwrap();
         fs::write(unrelated.join("precious.txt"), "keep").unwrap();
-        assert!(remove_worktree(&repo.to_string_lossy(), &unrelated.to_string_lossy()).is_err());
+        assert!(remove_worktree(&repo.to_string_lossy(), &unrelated.to_string_lossy(), &[]).is_err());
         assert_eq!(fs::read_to_string(unrelated.join("precious.txt")).unwrap(), "keep");
-        assert!(remove_worktree(&repo.to_string_lossy(), &repo.to_string_lossy()).is_err());
+        assert!(remove_worktree(&repo.to_string_lossy(), &repo.to_string_lossy(), &[]).is_err());
         assert!(repo.join("README.md").exists());
         let _ = fs::remove_dir_all(base);
     }
@@ -413,9 +456,117 @@ mod tests {
         let wt = base.join("wt");
         add_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), "feature", None, false).unwrap();
         run_raw(&repo, &["worktree", "lock", &wt.to_string_lossy()]);
-        assert!(remove_worktree(&repo.to_string_lossy(), &wt.to_string_lossy()).is_err());
+        assert!(remove_worktree(&repo.to_string_lossy(), &wt.to_string_lossy(), &[]).is_err());
         assert!(wt.join("README.md").exists());
         assert_eq!(list_worktrees(&repo.to_string_lossy(), "repo").unwrap().len(), 2);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    /// A repository that ignores `.env`, `*.log` and `node_modules/`, and a linked worktree.
+    fn linked(tag: &str) -> (std::path::PathBuf, String, std::path::PathBuf) {
+        let base = std::env::temp_dir().join(format!("agentpanel_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        init_repo(&repo);
+        fs::write(repo.join(".gitignore"), ".env\n*.log\nnode_modules/\n").unwrap();
+        run_raw(&repo, &["add", "."]);
+        run_raw(&repo, &["commit", "-m", "ignore"]);
+        let wt = base.join("wt");
+        let repo = repo.to_string_lossy().to_string();
+        add_worktree(&repo, &wt.to_string_lossy(), "feature", None, false).unwrap();
+        (base, repo, wt)
+    }
+
+    fn listed(repo: &str, wt: &Path) -> Vec<(String, String)> {
+        let mut found: Vec<_> =
+            worktree_blockers(repo, &wt.to_string_lossy()).unwrap().into_iter().map(|b| (b.kind, b.path)).collect();
+        found.sort();
+        found
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected.iter().map(|(kind, path)| (kind.to_string(), path.to_string())).collect()
+    }
+
+    #[test]
+    fn ignored_files_need_an_exact_acceptance() {
+        let (base, repo, wt) = linked("accept");
+        fs::write(wt.join(".env"), "secret").unwrap();
+        fs::create_dir_all(wt.join("node_modules/pkg")).unwrap();
+        fs::write(wt.join("node_modules/pkg/index.js"), "x").unwrap();
+        assert_eq!(listed(&repo, &wt), pairs(&[("ignored", ".env"), ("ignored", "node_modules/")]), "a folder is listed once");
+        let path = wt.to_string_lossy().to_string();
+        let remove = |accept: &[&str]| remove_worktree(&repo, &path, &accept.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+        for accept in [&[][..], &["node_modules/"], &[".env"], &[".env", "node_modules"], &[".ENV", "node_modules/"], &[".env ", "node_modules/"]] {
+            assert!(remove(accept).is_err(), "{accept:?}");
+            assert_eq!(fs::read_to_string(wt.join(".env")).unwrap(), "secret");
+            assert!(wt.join("node_modules/pkg/index.js").exists());
+        }
+        remove(&[".env", "node_modules/"]).unwrap();
+        assert!(!wt.exists());
+        run_raw(Path::new(&repo), &["show-ref", "--verify", "refs/heads/feature"]);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn changed_files_block_even_when_ignored_ones_are_accepted() {
+        let (base, repo, wt) = linked("accept_changed");
+        fs::write(wt.join(".env"), "secret").unwrap();
+        for file in ["README.md", "new.txt"] {
+            fs::write(wt.join(file), "edit").unwrap();
+            // Naming the changed file gives no permission either.
+            let accept = [".env".to_string(), file.to_string()];
+            assert!(remove_worktree(&repo, &wt.to_string_lossy(), &accept).is_err());
+            assert_eq!(fs::read_to_string(wt.join(file)).unwrap(), "edit");
+            run_raw(&wt, &["add", "."]);
+            run_raw(&wt, &["commit", "-m", file]);
+        }
+        remove_worktree(&repo, &wt.to_string_lossy(), &[".env".into()]).unwrap();
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn blockers_have_the_exact_path_of_every_file() {
+        let (base, repo, wt) = linked("blockers");
+        assert!(listed(&repo, &wt).is_empty());
+        run_raw(&wt, &["mv", "README.md", "moved é.md"]);
+        for dir in ["new/deep", "node_modules", "inner"] {
+            fs::create_dir_all(wt.join(dir)).unwrap();
+        }
+        for file in ["new/a b.txt", "new/deep/x.log", "node_modules/y", "é.log", "inner/z.log"] {
+            fs::write(wt.join(file), "x").unwrap();
+        }
+        run_raw(&wt.join("inner"), &["init"]);
+        let mut expected = vec![
+            ("changed", "README.md"), ("changed", "moved é.md"),
+            ("ignored", "new/deep/x.log"), ("ignored", "node_modules/"), ("ignored", "é.log"),
+            ("untracked", "inner/"), ("untracked", "new/a b.txt"),
+        ];
+        // Windows allows neither in a name.
+        if cfg!(unix) {
+            for file in ["say \"hi\".log", "two\nlines.log"] {
+                fs::write(wt.join(file), "x").unwrap();
+                expected.push(("ignored", file));
+            }
+        }
+        expected.sort();
+        assert_eq!(listed(&repo, &wt), pairs(&expected));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_name_that_is_not_text_is_refused_rather_than_guessed() {
+        assert_eq!(parse_blockers(b"!! a.log\0 M b\0").unwrap().len(), 2);
+        assert!(parse_blockers(b"!! a\xff.log\0").is_err(), "two such names would look the same");
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_told_apart() {
+        let (base, repo, wt) = linked("gone");
+        fs::remove_dir_all(&wt).unwrap();
+        let path = wt.to_string_lossy();
+        assert_eq!(worktree_blockers(&repo, &path).unwrap_err(), WORKTREE_GONE);
+        assert_eq!(remove_worktree(&repo, &path, &[]).unwrap_err(), WORKTREE_GONE);
         let _ = fs::remove_dir_all(base);
     }
 
@@ -438,7 +589,7 @@ mod tests {
         assert_eq!(wts.len(), 2, "added worktree should appear");
         assert!(wts.iter().any(|w| w.branch.as_deref() == Some("feature")));
 
-        remove_worktree(&repo_str, &wt_str).unwrap();
+        remove_worktree(&repo_str, &wt_str, &[]).unwrap();
         let wts = list_worktrees(&repo_str, &repo_str).unwrap();
         assert_eq!(wts.len(), 1, "removed worktree should be gone");
         run_raw(&repo, &["show-ref", "--verify", "refs/heads/feature"]);

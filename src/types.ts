@@ -211,6 +211,38 @@ export interface UncommittedFile {
   stamp: string;
 }
 
+/** A file that removing its worktree would lose (mirrors Rust `Blocker`). */
+export interface Blocker {
+  /** ends in "/" for an ignored folder, or a repository inside the worktree */
+  path: string;
+  kind: "changed" | "untracked" | "ignored";
+}
+
+/** What stands in the way of removing a worktree (mirrors Rust `RemovalCheck`). */
+export interface RemovalCheck {
+  blockers: Blocker[];
+  /** what to commit to keep the changed and untracked files */
+  files: UncommittedFile[];
+  /** why they can't be committed here; `files` is then empty */
+  noCommit: string | null;
+  /** the branch that a commit would go to */
+  branch: string | null;
+}
+
+/** A worktree that is being removed, or can't be without another answer. */
+export interface WorktreeRemoval {
+  worktree: Worktree;
+  /** null when it could not be read, and for a remote worktree */
+  check: RemovalCheck | null;
+  busy?: "commit" | "remove";
+  /** why the last step failed */
+  error?: string;
+  /** the commit that was just made */
+  committed?: string;
+  /** its folder no longer exists */
+  gone?: boolean;
+}
+
 /** Where pushing a worktree's branch would take it (mirrors Rust `PushTarget`). */
 export interface PushTarget {
   remote: string;

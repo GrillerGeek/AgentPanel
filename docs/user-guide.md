@@ -392,6 +392,29 @@ review comments, including drafts. It always asks, and says how many notes and c
 deleted. For local worktrees, removal stops connected AgentPanel terminals after confirmation;
 remote removal follows the rules below.
 
+### When a local worktree has files that would be lost
+
+AgentPanel first looks for files that are in no commit. If there are any, it lists them and stops
+no terminals:
+
+- **Changed and new files**: type a commit message and choose **Commit and remove**. This commits
+  every listed file to the worktree's branch, then removes the worktree. If a file has changed since
+  it was listed, or git or a hook refuses, the reason is shown and nothing is removed. A commit is
+  not offered during a merge, with merge conflicts, without a branch checked out, or for a
+  repository inside the worktree and other changes that can't be committed here; the dialog says why.
+- **Files that git ignores**, such as `.env` or `node_modules`: choose **Delete these files and
+  remove** only if you don't need them, as they can't be restored. An ignored folder is listed once,
+  and everything in it is deleted. If there are more than 20, **Show all** lists the rest. After a
+  commit, AgentPanel asks about these files separately.
+- **Open terminal** goes to the worktree's terminal, to sort it out yourself. **Cancel** keeps
+  everything. While a commit runs, **Cancel** keeps the worktree, but the commit still finishes.
+
+AgentPanel looks again right before it deletes the folder, and never forces git. If other files have
+turned up by then, nothing is deleted and you see the new list; terminals that were stopped stay
+stopped. If git itself refuses, as for a locked worktree or one with submodules, the dialog shows
+its reason. Changes that you told git to overlook, with `git update-index --assume-unchanged` or
+`--skip-worktree`, are not listed and are deleted with the folder.
+
 ## Connect a remote machine
 
 You need SSH access to the remote computer and Herdr core there. Configure and authenticate

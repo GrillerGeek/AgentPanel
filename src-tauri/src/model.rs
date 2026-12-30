@@ -114,6 +114,33 @@ pub struct Uncommitted {
     pub nested: Vec<String>,
 }
 
+/// A file that removing its worktree would lose.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blocker {
+    /// Ends in "/" for an ignored folder, or a repository inside the worktree.
+    pub path: String,
+    /// `changed`, `untracked` or `ignored`.
+    pub kind: String,
+}
+
+impl Blocker {
+    pub const IGNORED: &'static str = "ignored";
+}
+
+/// What stands in the way of removing a worktree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovalCheck {
+    pub blockers: Vec<Blocker>,
+    /// What to commit to keep the changed and untracked files.
+    pub files: Vec<UncommittedFile>,
+    /// Why they can't be committed here; `files` is then empty.
+    pub no_commit: Option<String>,
+    /// The branch that a commit would go to.
+    pub branch: Option<String>,
+}
+
 /// Where pushing a worktree's branch would take it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

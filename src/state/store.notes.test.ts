@@ -72,6 +72,7 @@ describe("notes store", () => {
   it("deleteWorktree prunes the removed worktree's note, keeping others", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "delete_worktree") return []; // wt1 removed; none remain
+      if (cmd === "check_worktree_removal") return { blockers: [], files: [], noCommit: null, branch: "b" };
       return undefined; // pty_close etc.
     });
     useStore.setState({
@@ -81,8 +82,7 @@ describe("notes store", () => {
       notes: { "/wt1": "gone soon", wt2: "stays" },
     });
     const removal = useStore.getState().deleteWorktree("r1", "/wt1");
-    await Promise.resolve(); // preflight completes before asking to stop terminals
-    expect(useStore.getState().confirmState).not.toBeNull();
+    await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
     useStore.getState().resolveConfirm(true);
     await removal;
     expect(useStore.getState().notes["/wt1"]).toBeUndefined();

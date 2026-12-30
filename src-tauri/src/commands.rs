@@ -10,7 +10,7 @@ use tauri::{AppHandle, State};
 use crate::diff;
 use crate::git;
 use crate::gh;
-use crate::model::{DiffBase, DiffFile, PrInfo, PushTarget, Repository, Uncommitted, Worktree, WorktreeStatus};
+use crate::model::{DiffBase, DiffFile, PrInfo, PushTarget, RemovalCheck, Repository, Uncommitted, UncommittedFile, Worktree, WorktreeStatus};
 use crate::publish;
 use crate::store::{self, AppStore};
 
@@ -309,27 +309,30 @@ pub async fn worktree_pr(path: String) -> Option<PrInfo> {
 }
 
 /// Read-only preflight before asking permission to stop a checkout's terminals.
+/// Lists the files that removal would lose.
 #[tauri::command]
 pub async fn check_worktree_removal(
     store: State<'_, AppStore>,
     repo_id: String,
     worktree_path: String,
-) -> Result<(), String> {
+) -> Result<RemovalCheck, String> {
     let (repo_path, _, _) = repo_handle(&store, &repo_id)?;
-    tauri::async_runtime::spawn_blocking(move || git::check_worktree_removal(&repo_path, &worktree_path))
+    tauri::async_runtime::spawn_blocking(move || publish::check_removal(&repo_path, &worktree_path))
         .await.map_err(|e| e.to_string())?
 }
 
-/// Remove a worktree (does not delete its branch). Returns the refreshed list.
+/// Remove a worktree (does not delete its branch). `accept_ignored` has the ignored
+/// files that the user agreed to lose. Returns the refreshed list.
 #[tauri::command]
 pub async fn delete_worktree(
     store: State<'_, AppStore>,
     repo_id: String,
     worktree_path: String,
+    accept_ignored: Vec<String>,
 ) -> Result<Vec<Worktree>, String> {
     let (repo_path, id, _) = repo_handle(&store, &repo_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        git::remove_worktree(&repo_path, &worktree_path)?;
+        git::remove_worktree(&repo_path, &worktree_path, &accept_ignored)?;
         git::list_worktrees(&repo_path, &id)
     }).await.map_err(|e| e.to_string())?
 }
@@ -388,6 +391,19 @@ pub async fn commit_files(
     env: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || publish::commit_files(&path, &files, &message, &env.unwrap_or_default()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// `commit_files` for everything there is to commit, if that is still `listed`.
+#[tauri::command]
+pub async fn commit_all_files(
+    path: String,
+    listed: Vec<UncommittedFile>,
+    message: String,
+    env: Option<HashMap<String, String>>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || publish::commit_all(&path, &listed, &message, &env.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }

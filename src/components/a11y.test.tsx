@@ -20,6 +20,9 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "worktree_diff_base") return { label: "origin/main", commits: 1, rev: "abc" };
     if (cmd === "worktree_file_patch") return PATCH;
     if (cmd === "worktree_uncommitted") return { files: [{ path: "src/a.ts", kept: false, stamp: "1" }], nested: [] };
+    if (cmd === "check_worktree_removal") {
+      return { blockers: [{ path: ".env", kind: "ignored" }], files: [], noCommit: null, branch: "feat/search" };
+    }
     if (cmd === "herdr_terminate") return mocks.terminate();
     if (cmd === "worktree_files") return mocks.files();
     return ["list_repositories", "list_shells", "list_fonts"].includes(cmd) ? [] : undefined;
@@ -153,6 +156,23 @@ describe("names", () => {
     act(() => useStore.setState({ agentStatus: { p1: "awaiting", p2: "running" } }));
     expect(tab("claude, needs your input")).toBeInTheDocument();
     expect(tab("Terminal, working").closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+  });
+});
+
+describe("a worktree that can't be removed yet", () => {
+  it("gives the focus back to its button, or to the terminal that it opens", async () => {
+    await renderWholeApp();
+    const remove = button("Remove worktree feat/search in shop-api");
+    focus(remove);
+    await userEvent.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: 'Remove worktree "feat/search"?' });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(remove).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pane("p1")).toHaveFocus();
   });
 });
 

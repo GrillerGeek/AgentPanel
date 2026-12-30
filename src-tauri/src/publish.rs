@@ -11,7 +11,8 @@ use std::process::{Command, Output, Stdio};
 use std::time::UNIX_EPOCH;
 
 use crate::diff;
-use crate::model::{PushTarget, Uncommitted, UncommittedFile};
+use crate::git;
+use crate::model::{Blocker, PushTarget, RemovalCheck, Uncommitted, UncommittedFile};
 
 /// `push_target`'s errors when there is nowhere to push to, and `push_branch`'s when
 /// the remote has commits that this branch lacks. The frontend matches these texts.
@@ -202,6 +203,74 @@ pub fn commit_files(path: &str, files: &[String], message: &str, env: &HashMap<S
     Ok(diff::run_git(path, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
 }
 
+/// Whether git is in the middle of a merge or the like, which it then can only commit whole.
+fn is_merging(path: &str) -> bool {
+    ["MERGE_HEAD", "CHERRY_PICK_HEAD"].iter().any(|head| diff::try_git(path, &["rev-parse", "--verify", "--quiet", head]).is_some())
+}
+
+/// The letters of a file with merge conflicts, which can also be left without a merge,
+/// as by `git stash pop`.
+const CONFLICTS: [&str; 7] = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"];
+
+/// Everything there is to commit in a worktree that is about to be removed, or, as the
+/// inner error, why that can't be done here.
+fn all_files(path: &str) -> Result<Result<Vec<UncommittedFile>, String>, String> {
+    match current_branch(path) {
+        Ok(_) => {}
+        Err(e) if e == DETACHED_HEAD => {
+            return Ok(Err("No branch is checked out here, so a commit would be lost with the worktree. Create a branch in a terminal first.".into()));
+        }
+        Err(e) => return Err(e),
+    }
+    if is_merging(path) {
+        return Ok(Err("A merge or cherry-pick is in progress. Finish it in a terminal first.".into()));
+    }
+    if let Some((_, file)) = changes(path)?.iter().find(|(letters, _)| CONFLICTS.contains(&letters.as_str())) {
+        return Ok(Err(format!("{file} has merge conflicts. Resolve them in a terminal first.")));
+    }
+    let Uncommitted { files, nested } = uncommitted(path)?;
+    if let Some(nested) = nested.first() {
+        return Ok(Err(format!("{nested} is a repository inside this one, so it can't be committed here.")));
+    }
+    if let Some(UncommittedFile { path: file, .. }) = files.iter().find(|f| f.kept) {
+        return Ok(Err(format!("{file} was removed from git but is still in the folder. Commit it in a terminal first.")));
+    }
+    Ok(Ok(files))
+}
+
+/// What removing a linked worktree would lose, and how to commit what isn't ignored.
+pub fn check_removal(repo_path: &str, worktree_path: &str) -> Result<RemovalCheck, String> {
+    let blockers = git::worktree_blockers(repo_path, worktree_path)?;
+    let branch = current_branch(worktree_path).ok();
+    let mut work = blockers.iter().filter(|b| b.kind != Blocker::IGNORED).map(|b| b.path.as_str()).peekable();
+    if work.peek().is_none() {
+        return Ok(RemovalCheck { blockers, files: Vec::new(), no_commit: None, branch });
+    }
+    let found = all_files(worktree_path)?.and_then(|files| {
+        let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        // Such as a submodule that has changes of its own.
+        match work.find(|file| !listed.contains(file)) {
+            Some(file) => Err(format!("The changes in {file} can't be committed here. Look at them in a terminal first.")),
+            None => Ok(files),
+        }
+    });
+    let (files, no_commit) = match found {
+        Ok(files) => (files, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
+    Ok(RemovalCheck { blockers, files, no_commit, branch })
+}
+
+/// Commit everything there is to commit, but only if that is what the user saw as
+/// `listed`, with the same content.
+pub fn commit_all(path: &str, listed: &[UncommittedFile], message: &str, env: &HashMap<String, String>) -> Result<String, String> {
+    if all_files(path)?? != listed {
+        return Err("Some files have changed since they were listed, so nothing was committed. Check the list again.".into());
+    }
+    let files: Vec<String> = listed.iter().map(|f| f.path.clone()).collect();
+    commit_files(path, &files, message, env)
+}
+
 /// The old and new name of a file that only got other capitals, if just one of them is
 /// chosen. That commit would delete the file, or have it twice. On a disk that tells
 /// capitals apart they are two files.
@@ -275,7 +344,7 @@ fn commit_paths(path: &str, files: &[String], untracked: &HashSet<&str>, message
 /// index of its own, and changes the real one only after the commit.
 fn commit_renames(path: &str, old_names: &HashSet<&str>, chosen: &HashSet<&str>, message: &str, env: &HashMap<String, String>) -> Result<(), String> {
     // Git refuses this by itself only if files are named.
-    if ["MERGE_HEAD", "CHERRY_PICK_HEAD"].iter().any(|head| diff::try_git(path, &["rev-parse", "--verify", "--quiet", head]).is_some()) {
+    if is_merging(path) {
         return Err("Git can't commit only some files during a merge or cherry-pick.".into());
     }
     let index = own_index(path, "commit")?;
@@ -973,5 +1042,109 @@ mod tests {
         hook(&repo.dir.join(".git"), "pre-push", "echo 'tests failed'; exit 1");
         let err = push_branch(&repo.path, &target, &no_env()).unwrap_err();
         assert!(err.contains("tests failed"), "{err}");
+    }
+
+    /// A linked worktree of `repo` on the branch `work`, as a `Repo` that shares its folder.
+    fn linked(repo: &Repo) -> Repo {
+        let dir = repo.dir.with_file_name("wt");
+        repo.git(&["worktree", "add", "-b", "work", "../wt"]);
+        Repo { path: dir.to_string_lossy().into_owned(), dir }
+    }
+
+    #[test]
+    fn everything_in_a_worktree_can_be_committed_before_it_is_removed() {
+        let repo = Repo::new("commitall");
+        let wt = linked(&repo);
+        wt.write(".gitignore", "*.log\n");
+        wt.write("a.ts", "two\n");
+        wt.write("new é.ts", "new\n");
+        wt.write("x.log", "log\n");
+        fs::remove_file(wt.dir.join("gone.ts")).unwrap();
+        wt.git(&["mv", "b.ts", "moved.ts"]);
+
+        let check = check_removal(&repo.path, &wt.path).unwrap();
+        assert_eq!((check.no_commit, check.branch.as_deref()), (None, Some("work")));
+        let names: Vec<&str> = check.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(names, [".gitignore", "a.ts", "b.ts", "gone.ts", "moved.ts", "new é.ts"]);
+        assert_eq!(check.blockers.len(), 7, "and the ignored file");
+
+        commit_all(&wt.path, &check.files, "Save", &no_env()).unwrap();
+        let left = check_removal(&repo.path, &wt.path).unwrap();
+        assert_eq!(left.blockers, [Blocker { path: "x.log".into(), kind: "ignored".into() }]);
+        assert!(left.files.is_empty() && left.no_commit.is_none());
+        git::remove_worktree(&repo.path, &wt.path, &["x.log".into()]).unwrap();
+        assert_eq!(repo.git(&["show", "work:new é.ts"]), "new");
+    }
+
+    #[test]
+    fn a_file_that_changed_or_appeared_since_the_list_stops_the_commit() {
+        let repo = Repo::new("commitstale");
+        let wt = linked(&repo);
+        wt.write("a.ts", "two\n");
+        let listed = check_removal(&repo.path, &wt.path).unwrap().files;
+        let head = wt.git(&["rev-parse", "HEAD"]);
+        let refused = || {
+            let err = commit_all(&wt.path, &listed, "Save", &no_env()).unwrap_err();
+            assert!(err.starts_with("Some files have changed"), "{err}");
+            assert_eq!(wt.git(&["rev-parse", "HEAD"]), head);
+        };
+        wt.write("a.ts", "longer\n");
+        refused();
+        wt.write("a.ts", "two\n");
+        wt.write("new.ts", "new\n");
+        refused();
+    }
+
+    #[test]
+    fn says_why_a_worktree_can_not_be_committed_whole() {
+        let repo = Repo::new("commitrefused");
+        let wt = linked(&repo);
+        let why = || {
+            let check = check_removal(&repo.path, &wt.path).unwrap();
+            assert!(check.files.is_empty() && !check.blockers.is_empty());
+            let why = check.no_commit.unwrap();
+            assert_eq!(commit_all(&wt.path, &[], "Save", &no_env()).unwrap_err(), why);
+            why
+        };
+        let inner = wt.dir.join("sub");
+        fs::create_dir(&inner).unwrap();
+        git_in(&inner, &["init"]);
+        assert!(why().starts_with("sub/ is a repository inside this one"));
+        fs::remove_dir_all(&inner).unwrap();
+
+        wt.git(&["rm", "--cached", "b.ts"]);
+        assert!(why().starts_with("b.ts was removed from git but is still in the folder"));
+        wt.git(&["reset", "--hard"]);
+
+        wt.write("a.ts", "stashed\n");
+        wt.git(&["stash"]);
+        wt.commit("a.ts");
+        assert!(!run(&wt.path, &["stash", "pop"], &no_env(), "").unwrap().status.success());
+        assert!(why().starts_with("a.ts has merge conflicts"));
+        wt.git(&["reset", "--hard"]);
+
+        wt.git(&["checkout", "-b", "other", "HEAD~"]);
+        wt.write("a.ts", "other\n");
+        wt.git(&["commit", "-am", "other"]);
+        assert!(!run(&wt.path, &["merge", "work"], &no_env(), "").unwrap().status.success());
+        assert!(why().starts_with("A merge or cherry-pick is in progress"));
+        wt.git(&["merge", "--abort"]);
+
+        wt.git(&["checkout", "--detach"]);
+        wt.write("a.ts", "lost\n");
+        assert!(why().starts_with("No branch is checked out here"));
+    }
+
+    #[test]
+    fn changes_inside_a_submodule_are_not_offered_for_commit() {
+        let repo = Repo::new("commitsub");
+        let wt = linked(&repo);
+        let library = Repo::new("commitsublib");
+        wt.git(&["-c", "protocol.file.allow=always", "submodule", "add", &library.path, "lib"]);
+        wt.git(&["commit", "-m", "lib"]);
+        fs::write(wt.dir.join("lib/a.ts"), "edit\n").unwrap();
+        let check = check_removal(&repo.path, &wt.path).unwrap();
+        assert_eq!(check.blockers, [Blocker { path: "lib".into(), kind: "changed".into() }]);
+        assert!(check.no_commit.unwrap().starts_with("The changes in lib can't be committed here"));
     }
 }
