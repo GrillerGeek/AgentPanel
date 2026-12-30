@@ -136,7 +136,7 @@ list). It reads every repository's worktrees again, then their statuses and pull
 expanded, the order and the filters stay as they are, and so do open terminals, notes and review
 comments, also those of a worktree that is gone. A repository that can't be read keeps what was
 listed and says why. A worktree whose folder you deleted by hand stays listed until you run
-`git worktree prune` in the repository.
+`git worktree prune` in the repository, then choose **Refresh repositories** again.
 
 Type in **Filter repositories** to find a repository or branch by name. If nothing matches, the list
 says so with what you typed. **Needs attention** shows
@@ -454,7 +454,8 @@ previously detached. AgentPanel currently has no remote stop/kill button.
 
 To remove a repository, point at it in the sidebar and click the button at the end of its row.
 This does not change your folder, code or git history. It does close that repository's terminals
-in AgentPanel and delete its notes and review comments, including drafts. Local terminals are
+in AgentPanel, also in worktrees that are no longer listed, and delete its notes and review comments,
+including drafts. Local terminals are
 stopped; remote and imported programs keep running. A Herdr terminal that is not connected may
 also keep running, so reconnect it first if you want to stop it. When terminals will stop, notes
 or comments will be deleted, or a terminal is not connected, AgentPanel always asks and says how
@@ -488,7 +489,9 @@ no terminals:
 
 AgentPanel looks again right before it deletes the folder, and never forces git. If other files have
 turned up by then, nothing is deleted and you see the new list; terminals that were stopped stay
-stopped. If git can't delete all of the folder, it can take the worktree off its list anyway. The
+stopped. While AgentPanel is still starting, the worktree's saved tabs stay away until the removal has
+ended, and come back only if the worktree is still there. If one of them may still run in Herdr, nothing
+is deleted until it is open. If git can't delete all of the folder, it can take the worktree off its list anyway. The
 dialog then says so, and you delete what is left yourself.
 
 Some worktrees can't be removed here at all, and the dialog says why before anything is stopped or

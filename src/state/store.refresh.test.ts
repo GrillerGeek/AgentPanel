@@ -255,4 +255,27 @@ describe("refreshing the repository list", () => {
     await first;
     expect(names("a")).toEqual(["main"]);
   });
+
+  it("reads a few local repositories at a time, and remote ones beside them", async () => {
+    const local = Array.from({ length: 12 }, (_, i) => repo(`l${i}`));
+    const remote = Array.from({ length: 6 }, (_, i) => repo(`r${i}`, true));
+    useStore.setState({ repositories: [...local, ...remote], worktrees: {} });
+    let loading = 0;
+    let most = 0;
+    const hosts = deferred<Worktree[]>();
+    backend({ list_worktrees: async ({ repoId }) => {
+      if (repoId.startsWith("r")) return hosts.promise;
+      most = Math.max(most, ++loading);
+      await new Promise((done) => setTimeout(done));
+      loading--;
+      return [wt(repoId, "main")];
+    } });
+    const running = refresh();
+    expect(calls("list_worktrees").filter(([, a]) => (a as { repoId: string }).repoId.startsWith("r"))).toHaveLength(6);
+    await vi.waitFor(() => expect(names("l11")).toEqual(["main"]));
+    expect(most).toBe(4);
+    hosts.resolve([]);
+    await running;
+    expect(calls("list_worktrees")).toHaveLength(18);
+  });
 });

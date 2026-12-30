@@ -34,6 +34,9 @@ const tab = (id: string, ...paneIds: string[]) => ({ worktreeId: `/${id}`, cwd: 
 
 let slow: (list: Worktree[]) => void;
 let calls: [string, unknown][];
+/** What the repository "quick" lists, and what a command answers other than nothing. */
+let quick: Worktree[];
+let answers: Record<string, () => unknown>;
 
 /** Start the app, with the repository "quick" listed and "slow" not answering until `slow` is called. */
 async function start() {
@@ -42,15 +45,16 @@ async function start() {
   vi.mocked(invoke).mockImplementation(((cmd: string, args: { repoId?: string }) => {
     calls.push([cmd, args]);
     if (cmd === "list_repositories") return Promise.resolve([repo("quick"), repo("slow")]);
+    if (cmd in answers) return (async () => answers[cmd]())();
     if (cmd !== "list_worktrees") return Promise.resolve(undefined);
-    return args.repoId === "quick" ? Promise.resolve([wt("quick", "quick")])
+    return args.repoId === "quick" ? Promise.resolve(quick)
       : new Promise<Worktree[]>((resolve) => { slow = resolve; });
   }) as typeof invoke);
   const { useStore } = await import("./state/store");
   const { default: App } = await import("./App");
   const s = () => useStore.getState();
   render(<App />);
-  await waitFor(() => expect(s().worktrees.quick).toHaveLength(1));
+  await waitFor(() => expect(s().worktrees.quick).toHaveLength(quick.length));
   return s;
 }
 const paneIds = (s: Awaited<ReturnType<typeof start>>) => s().terminals.map((t) => t.panes.map((p) => p.id).join("+"));
@@ -60,6 +64,8 @@ beforeEach(() => {
   panes.log = [];
   panes.commands = [];
   calls = [];
+  quick = [wt("quick", "quick")];
+  answers = {};
 });
 afterEach(() => {
   cleanup();
@@ -246,4 +252,108 @@ it("adds no side pane during startup to a worktree whose saved tabs are still to
   act(() => s().openWorktreeTerminal(wt("quick", "quick")));
   await act(async () => slow([]));
   expect(paneIds(s)).toEqual(["p1+p2", "p3"]);
+});
+
+describe("removing a worktree while the repositories still load", () => {
+  const side = { ...wt("side", "quick"), isPrimary: false };
+  const watched = { ...tab("side", "p1", "p2"), startupCommands: { p2: "quest-watch" } };
+  const clean = { blockers: [], files: [], noCommit: null, branch: "side", refused: null };
+  let finish: (list: Worktree[]) => void;
+  let fail: (reason: string) => void;
+  const savedPanes = () => JSON.parse(localStorage.getItem(SESSION)!).tabs.map((t: { paneIds: string[] }) => t.paneIds.join("+"));
+  const kept = () => calls.filter(([cmd]) => cmd === "scrollback_prune").map(([, args]) => (args as { keep: string[] }).keep);
+
+  /** Start with a removal of "side" under way, which `finish` or `fail` ends. */
+  async function startRemoving() {
+    quick = [wt("quick", "quick"), side];
+    answers.check_worktree_removal = () => clean;
+    answers.delete_worktree = () => new Promise<Worktree[]>((resolve, reject) => { finish = resolve; fail = reject; });
+    const s = await start();
+    await act(async () => { void s().finishRemoval(side, []); });
+    await waitFor(() => expect(calls.some(([cmd]) => cmd === "delete_worktree")).toBe(true));
+    return s;
+  }
+
+  it("doesn't bring its saved tabs back, nor run their command, while the folder is deleted", async () => {
+    save(watched, tab("quick", "p3"));
+    const s = await startRemoving();
+    await act(async () => slow([]));
+    expect(paneIds(s)).toEqual(["p3"]);
+    // Until it is known how the removal ends, the tab and its text stay saved.
+    await waitFor(() => expect(kept()).toEqual([["p3", "p1", "p2"]]));
+    expect(savedPanes()).toEqual(["p3", "p1+p2"]);
+
+    await act(async () => finish([wt("quick", "quick")]));
+    expect(paneIds(s)).toEqual(["p3"]);
+    expect(panes.commands).toEqual([]);
+    await waitFor(() => expect(kept().at(-1)).toEqual(["p3"]));
+    expect(savedPanes()).toEqual(["p3"]);
+  });
+
+  it("brings them back as they were when the removal fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    save(tab("quick", "p3"), { ...watched, color: "#ff0000", splitRatio: 0.7 });
+    const s = await startRemoving();
+    await act(async () => slow([]));
+    await act(async () => fail("Directory not empty"));
+    expect(paneIds(s)).toEqual(["p3", "p1+p2"]);
+    expect(s().terminals[1]).toMatchObject({ color: "#ff0000", splitRatio: 0.7 });
+    expect(s().removal?.error).toBe("Directory not empty");
+    expect(panes.commands).toEqual(["p2 quest-watch"]);
+    await waitFor(() => expect(savedPanes()).toEqual(["p3", "p1+p2"]));
+  });
+
+  it("leaves them for the restore when the removal fails before it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    save(watched);
+    const s = await startRemoving();
+    await act(async () => fail("Directory not empty"));
+    await act(async () => slow([]));
+    expect(paneIds(s)).toEqual(["p1+p2"]);
+  });
+
+  it("doesn't bring them back into a folder that git no longer lists", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    save(watched, tab("quick", "p3"));
+    const s = await startRemoving();
+    await act(async () => slow([]));
+    quick = [wt("quick", "quick")];
+    await act(async () => fail("Directory not empty"));
+    expect(s().removal?.gone).toBe(true);
+    expect(paneIds(s)).toEqual(["p3"]);
+    expect(panes.commands).toEqual([]);
+  });
+
+  it("forgets them when it is done before the restore, also if the worktree is made again", async () => {
+    save(watched, tab("quick", "p3"));
+    const s = await startRemoving();
+    await act(async () => finish([wt("quick", "quick")]));
+    answers.create_worktree = () => [wt("quick", "quick"), side];
+    await act(() => s().createWorktree("quick", "side"));
+    await act(async () => slow([]));
+    expect(paneIds(s)).toEqual(["p3", "p4"]);
+    expect(panes.commands).toEqual([]);
+  });
+
+  it("closes a terminal that was opened in it meanwhile", async () => {
+    const s = await startRemoving();
+    await act(async () => slow([]));
+    act(() => s().openWorktreeTerminal(side));
+    await act(async () => finish([wt("quick", "quick")]));
+    expect(s().terminals).toEqual([]);
+    expect(s().closedTabs).toEqual([]);
+  });
+
+  it("deletes nothing while a saved terminal may still run in Herdr", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    save({ ...tab("side", "p1"), runtimeByPane: { p1: { kind: "herdr", executable: "/hc", session: "test", key: "k" } } });
+    quick = [wt("quick", "quick"), side];
+    answers.check_worktree_removal = () => clean;
+    const s = await start();
+    await act(() => s().finishRemoval(side, []));
+    expect(calls.filter(([cmd]) => cmd === "delete_worktree")).toEqual([]);
+    expect(s().removal?.error).toContain("may still run in Herdr");
+    await act(async () => slow([]));
+    expect(paneIds(s)).toEqual(["p1"]);
+  });
 });

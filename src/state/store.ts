@@ -79,7 +79,7 @@ export interface ClosedTab {
 }
 
 const CLOSED_TABS_LIMIT = 10;
-/** How many repositories just added have their worktrees read at the same time. */
+/** How many local repositories just added, or refreshed, have their worktrees read at the same time. */
 const LOADS_AT_ONCE = 4;
 
 let toastSeq = 0;
@@ -89,6 +89,15 @@ let statusPass: Promise<void> | null = null;
 let worktreeSeq = 0;
 const worktreesAsOf = new Map<string, number>();
 const supersedeWorktrees = (repoId: string) => worktreesAsOf.set(repoId, ++worktreeSeq);
+/** Read the worktrees of these repositories a few at a time, so that git doesn't take
+ *  the whole computer. */
+async function loadAFewAtATime(repoIds: string[]): Promise<void> {
+  const waiting = [...repoIds];
+  const loadNext = async () => {
+    for (let id = waiting.shift(); id !== undefined; id = waiting.shift()) await useStore.getState().loadWorktrees(id);
+  };
+  await Promise.all(Array.from({ length: LOADS_AT_ONCE }, loadNext));
+}
 // Resolver for the in-flight confirmation Promise (kept off-store; not serializable).
 let confirmResolver: ((ok: boolean) => void) | null = null;
 
@@ -116,23 +125,25 @@ const SESSION_KEY = "agentpanel.session";
  *  mutations (loading repos/worktrees) can't clobber the saved session. */
 let hydrated = false;
 
+interface SavedTab {
+  worktreeId: string;
+  repoId?: string;
+  cwd: string;
+  title: string;
+  panes?: number;
+  paneIds?: string[];
+  runtimeByPane?: Record<string, HerdrRuntime>;
+  attachment?: TerminalTab["attachment"];
+  remote?: RemoteTarget;
+  color?: string;
+  titlePinned?: boolean;
+  agentCommands?: Record<string, string>;
+  startupCommands?: Record<string, string>;
+  splitRatio?: number;
+}
+
 interface SavedSession {
-  tabs: Array<{
-    worktreeId: string;
-    repoId?: string;
-    cwd: string;
-    title: string;
-    panes?: number;
-    paneIds?: string[];
-    runtimeByPane?: Record<string, HerdrRuntime>;
-    attachment?: TerminalTab["attachment"];
-    remote?: RemoteTarget;
-    color?: string;
-    titlePinned?: boolean;
-    agentCommands?: Record<string, string>;
-    startupCommands?: Record<string, string>;
-    splitRatio?: number;
-  }>;
+  tabs: SavedTab[];
   activeIndex: number;
 }
 
@@ -165,13 +176,37 @@ try {
   // restoreSession reports it.
 }
 
-/** Whether a tab of this worktree was saved and is not back yet. */
-function willBeRestored(worktreeId: string): boolean {
+/** Saved tabs that the restore left out, because their worktree was being removed. They
+ *  stay in the saved session until it is known whether it is gone. */
+let heldTabs: SavedTab[] = [];
+
+/** The saved tabs of this worktree that are not back yet. */
+function tabsToRestore(worktreeId: string): SavedTab[] {
   try {
-    return !hydrated && !!readSession()?.tabs.some((t) => t.worktreeId === worktreeId);
+    return (hydrated ? heldTabs : readSession()?.tabs ?? []).filter((t) => t.worktreeId === worktreeId);
   } catch {
-    return false;
+    return [];
   }
+}
+
+/** Forget the saved tabs of a worktree that has been removed, if they are not back yet. */
+function forgetSavedTabs(worktreeId: string): void {
+  heldTabs = heldTabs.filter((t) => t.worktreeId !== worktreeId);
+  if (!tabsToRestore(worktreeId).length) return;
+  try {
+    const { tabs, activeIndex } = readSession()!;
+    const left = tabs.filter((t) => t.worktreeId !== worktreeId);
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tabs: left, activeIndex: left.indexOf(tabs[activeIndex]) }));
+  } catch (err) {
+    console.error("session persist failed", err);
+  }
+}
+
+/** Open the tabs that were left out: their worktree stays after all. */
+function restoreHeldTabs(): void {
+  const tabs = heldTabs.map(savedToTab);
+  heldTabs = [];
+  if (tabs.length) useStore.setState((s) => ({ terminals: [...s.terminals, ...tabs], activeTabId: s.activeTabId ?? tabs[0].id }));
 }
 
 /** The part of the width that the left pane of a split can have. */
@@ -581,7 +616,7 @@ const OTHER_PROGRAM_ENDS = "Something here is still running — closing ends it.
 
 /** What a restored pane knows about what ran in it: its startup command, which runs
  *  again, or else the agent that stopped. */
-function lastRun(tab: SavedSession["tabs"][number], paneId: string): Partial<Pane> {
+function lastRun(tab: SavedTab, paneId: string): Partial<Pane> {
   const startupCommand: unknown = tab.remote || tab.attachment ? undefined : tab.startupCommands?.[paneId];
   if (startupCommand && typeof startupCommand === "string") return { startupCommand };
   const command = tab.agentCommands?.[paneId];
@@ -591,6 +626,32 @@ function lastRun(tab: SavedSession["tabs"][number], paneId: string): Partial<Pan
 /** A split ratio as it was saved, unless that is no ratio a split can have. */
 const savedRatio = (ratio: unknown) =>
   typeof ratio === "number" && ratio >= SPLIT_MIN && ratio <= SPLIT_MAX ? ratio : undefined;
+
+/** A tab as it was saved, with its panes, whose programs are not running. */
+function savedToTab(t: SavedTab): TerminalTab {
+  const saved = t.paneIds?.slice(0, 2) ?? [];
+  const count = Math.max(1, Math.min(2, t.panes ?? saved.length ?? 1));
+  // Sessions written by v0.6.x stored only a count; mint ids for those.
+  const panes: Pane[] =
+    saved.length > 0
+      ? saved.map((id) => ({ id, ...lastRun(t, id), runtime: t.runtimeByPane?.[id] ? { ...t.runtimeByPane[id],
+          ...(t.runtimeByPane[id].target ? { existingOnly: true } : {}) } : undefined }))
+      : Array.from({ length: count }, () => ({ id: nextPaneId() }));
+  return {
+    id: nextTabId(),
+    worktreeId: t.worktreeId,
+    // Local tabs were once saved without it.
+    repoId: t.repoId ?? Object.values(useStore.getState().worktrees).flat().find((w) => w.id === t.worktreeId)?.repoId,
+    cwd: t.cwd,
+    title: t.title,
+    panes,
+    attachment: t.attachment,
+    remote: t.remote,
+    color: t.color,
+    titlePinned: t.titlePinned,
+    splitRatio: savedRatio(t.splitRatio),
+  };
+}
 
 /** Build a fresh single-pane tab for a worktree. */
 function newPane(initialCommand?: string, remote?: RemoteTarget): Pane {
@@ -604,7 +665,7 @@ function newPane(initialCommand?: string, remote?: RemoteTarget): Pane {
 }
 
 function newTab(worktreeId: string, cwd: string, title: string, initialCommand?: string, agent?: boolean, remote?: RemoteTarget, repoId?: string): TerminalTab {
-  return { id: nextTabId(), worktreeId, cwd, title, panes: [newPane(initialCommand, remote)], agent, remote, ...(remote ? { repoId } : {}) };
+  return { id: nextTabId(), worktreeId, cwd, title, panes: [newPane(initialCommand, remote)], agent, remote, repoId };
 }
 
 /** List an added repository, expanded. The backend returns one it already had
@@ -745,13 +806,8 @@ export const useStore = create<AppState>((set, get) => ({
       repositories: [...s.repositories, ...added.filter((r) => !s.repositories.some((x) => x.id === r.id))],
       expanded: { ...s.expanded, ...Object.fromEntries(added.map((r) => [r.id, true])) },
     }));
-    // Not awaited: git takes a while in many repositories. A few at a time, so that it
-    // doesn't take the whole computer.
-    const waiting = added.map((r) => r.id);
-    const loadNext = async () => {
-      for (let id = waiting.shift(); id !== undefined; id = waiting.shift()) await get().loadWorktrees(id);
-    };
-    void Promise.all(Array.from({ length: LOADS_AT_ONCE }, loadNext)).then(() => get().refreshStatuses());
+    // Not awaited: git takes a while in many repositories.
+    void loadAFewAtATime(added.map((r) => r.id)).then(() => get().refreshStatuses());
     return failed;
   },
 
@@ -865,11 +921,9 @@ export const useStore = create<AppState>((set, get) => ({
     set({ refreshing: true, refreshResult: "" });
     try {
       const { repositories } = get();
-      const load = (remote: boolean) =>
-        Promise.all(repositories.filter((r) => !!r.remote === remote).map((r) => get().loadWorktrees(r.id)));
       // As at startup, an unavailable host must not hold back anything local.
-      const remoteLoads = load(true);
-      await load(false);
+      const remoteLoads = Promise.all(repositories.filter((r) => r.remote).map((r) => get().loadWorktrees(r.id)));
+      await loadAFewAtATime(repositories.filter((r) => !r.remote).map((r) => r.id));
       const prs = get().refreshPrs();
       // Local rows get their statuses now. Not through a running pass, which
       // may itself be waiting for a remote host.
@@ -936,37 +990,20 @@ export const useStore = create<AppState>((set, get) => ({
         // Local tabs require a current worktree. Imported terminal bindings
         // survive independently, including while their machine is offline.
         const existing = new Set(Object.values(get().worktrees).flat().map((w) => w.id));
-        const valid = saved.tabs.filter((t) => t.attachment
+        const usable = saved.tabs.filter((t) => t.attachment
           ? t.paneIds?.length === 1 && t.paneIds.every((id) => {
               const r = t.runtimeByPane?.[id];
               return r?.attachOnly && r.binding?.coreId && r.binding.address && t.cwd;
             })
           : t.remote ? !!t.paneIds?.length && t.paneIds.every((id) => !!t.runtimeByPane?.[id]?.target)
           : existing.has(t.worktreeId) && !Object.values(t.runtimeByPane ?? {}).some((r) => r.attachOnly || r.target));
+        // Not into a folder that is being deleted, where a startup command would run.
+        const { removal } = get();
+        const removing = removal?.busy === "remove" ? removal.worktree.id : undefined;
+        heldTabs = usable.filter((t) => t.worktreeId === removing);
+        const valid = usable.filter((t) => t.worktreeId !== removing);
         if (valid.length) {
-          const tabs: TerminalTab[] = valid.map((t) => {
-            const saved = t.paneIds?.slice(0, 2) ?? [];
-            const count = Math.max(1, Math.min(2, t.panes ?? saved.length ?? 1));
-            // Sessions written by v0.6.x stored only a count; mint ids for those.
-            const panes: Pane[] =
-              saved.length > 0
-                ? saved.map((id) => ({ id, ...lastRun(t, id), runtime: t.runtimeByPane?.[id] ? { ...t.runtimeByPane[id],
-                    ...(t.runtimeByPane[id].target ? { existingOnly: true } : {}) } : undefined }))
-                : Array.from({ length: count }, () => ({ id: nextPaneId() }));
-            return {
-              id: nextTabId(),
-              worktreeId: t.worktreeId,
-              repoId: t.repoId,
-              cwd: t.cwd,
-              title: t.title,
-              panes,
-              attachment: t.attachment,
-              remote: t.remote,
-              color: t.color,
-              titlePinned: t.titlePinned,
-              splitRatio: savedRatio(t.splitRatio),
-            };
-          });
+          const tabs = valid.map(savedToTab);
           const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
           const active = tabs[valid.indexOf(activeSaved)] ?? tabs.find((t) => t.worktreeId === activeSaved.worktreeId) ?? tabs[0];
           // A session may have been saved with an imported terminal in it twice.
@@ -1061,11 +1098,19 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       // Release Windows cwd locks only after preflight and explicit consent.
       // The backend repeats the check to protect edits made since preflight.
-      if (!remote) await get().closeWorktreeTerminals(wt.id, true);
+      if (!remote) {
+        // A program in Herdr outlives AgentPanel, and only an open tab can stop it.
+        if (tabsToRestore(wt.id).some((t) => Object.keys(t.runtimeByPane ?? {}).length)) {
+          throw new Error("AgentPanel has not opened this worktree's saved terminals yet, and one may still run in Herdr. Wait until the repositories have loaded, then try again.");
+        }
+        await get().closeWorktreeTerminals(wt.id, true);
+      }
       const list = await (remote
         ? invoke<Worktree[]>("remote_delete_worktree", { repoId, worktreePath })
         : invoke<Worktree[]>("delete_worktree", { repoId, worktreePath, acceptIgnored }));
-      if (remote) await get().closeWorktreeTerminals(wt.id);
+      // For a local one, what was opened there since.
+      await get().closeWorktreeTerminals(wt.id);
+      forgetSavedTabs(wt.id);
       supersedeWorktrees(repoId);
       set((s) => {
         const stillThere = new Set(list.map((w) => w.id));
@@ -1077,12 +1122,14 @@ export const useStore = create<AppState>((set, get) => ({
         const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
         const viewedFiles = without(s.viewedFiles, removedIds);
         const publish = without(s.publish, removedIds);
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles, publish, removal: null };
+        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles, publish, removal: null,
+          closedTabs: s.closedTabs.filter((t) => t.worktreeId !== wt.id) };
       });
     } catch (err) {
       const error = String(err);
       if (remote) {
         set({ removal: { worktree: wt, check: null, error } });
+        restoreHeldTabs();
         return;
       }
       // Git takes a worktree off its list even if it can't delete all of the folder.
@@ -1090,12 +1137,14 @@ export const useStore = create<AppState>((set, get) => ({
       const { worktrees, repositoryErrors } = get();
       const unlisted = !repositoryErrors[repoId] && !worktrees[repoId]?.some((w) => w.id === wt.id);
       const left = await checkRemoval(wt, { error });
+      if (unlisted || left.gone) heldTabs = []; // there is no folder to open them in, or only what is left of it
       set({
         removal: unlisted && !left.gone ? {
           worktree: wt, check: null, gone: true,
           error: `Git no longer lists this worktree, but its folder ${worktreePath} is still there. Look at what is left in it, and delete it yourself if you don't need that. What went wrong: ${error}`,
         } : left,
       });
+      restoreHeldTabs();
     }
   },
 
@@ -1109,7 +1158,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
     const tab = newTab(wt.id, wt.path, wt.name, undefined, undefined, wt.remote, wt.repoId);
     const startupCommand = get().settings.sidePaneCommand;
-    if (startupCommand && !wt.remote && !willBeRestored(wt.id)) tab.panes.push({ ...newPane(), startupCommand });
+    if (startupCommand && !wt.remote && !tabsToRestore(wt.id).length) tab.panes.push({ ...newPane(), startupCommand });
     set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
@@ -1623,8 +1672,7 @@ export const useStore = create<AppState>((set, get) => ({
     // An agent tab comes back as a plain shell, so it can't keep the agent's name.
     const title = last.agent && !last.titlePinned ? wt.name : last.title;
     const tab: TerminalTab = {
-      ...newTab(last.worktreeId, last.cwd, title),
-      repoId: last.repoId,
+      ...newTab(last.worktreeId, last.cwd, title, undefined, undefined, undefined, wt.repoId),
       color: last.color,
       titlePinned: last.titlePinned,
     };
@@ -1683,7 +1731,7 @@ export async function checkRemoval(
   } catch (err) {
     if (err !== "worktree-gone") return { worktree, check: null, ...after, error: after.error ?? String(err) };
     void useStore.getState().loadWorktrees(repoId);
-    const error = `The folder ${worktreePath} is already gone. If the worktree stays in the list, run "git worktree prune" in its repository.`;
+    const error = `The folder ${worktreePath} is already gone. If the worktree stays in the list, run "git worktree prune" in its repository, then choose Refresh repositories.`;
     return { worktree, check: null, ...after, error, gone: true };
   }
 }
@@ -1877,7 +1925,7 @@ let sessionWriteTimer: ReturnType<typeof setTimeout> | undefined;
 useStore.subscribe((s) => {
   if (!hydrated) return;
   const snapshot = JSON.stringify({
-    tabs: s.terminals.map((t) => ({
+    tabs: [...s.terminals.map((t) => ({
       worktreeId: t.worktreeId,
       repoId: t.repoId,
       cwd: t.cwd,
@@ -1895,7 +1943,7 @@ useStore.subscribe((s) => {
       agentCommands: Object.fromEntries(t.panes.filter((p) => p.lastAgentCommand).map((p) => [p.id, p.lastAgentCommand])),
       startupCommands: Object.fromEntries(t.panes.filter((p) => p.startupCommand).map((p) => [p.id, p.startupCommand])),
       splitRatio: t.splitRatio,
-    })),
+    })), ...heldTabs],
     activeIndex: s.terminals.findIndex((t) => t.id === s.activeTabId),
   });
   if (snapshot === lastSessionSnapshot) return;
@@ -1912,7 +1960,8 @@ useStore.subscribe((s) => {
     // debounced session write, so closing a tab cleans up within ~300ms rather
     // than leaving an orphan file until the next launch.
     void invoke("scrollback_prune", {
-      keep: useStore.getState().terminals.flatMap((t) => t.panes.map((p) => p.id)),
+      keep: [...useStore.getState().terminals.flatMap((t) => t.panes.map((p) => p.id)),
+        ...heldTabs.flatMap((t) => t.paneIds ?? [])],
     }).catch(() => {});
   }, 300);
 });

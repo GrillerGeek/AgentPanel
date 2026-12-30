@@ -264,6 +264,7 @@ describe("safe worktree removal", () => {
     await useStore.getState().deleteWorktree("/repo", wt.path);
     expect(useStore.getState().removal).toMatchObject({ gone: true, check: null });
     expect(useStore.getState().removal?.error).toContain("/repo-wt is already gone");
+    expect(useStore.getState().removal?.error).toContain('run "git worktree prune" in its repository, then choose Refresh repositories.');
     await vi.waitFor(() => expect(useStore.getState().worktrees["/repo"]).toEqual([]));
   });
 });
