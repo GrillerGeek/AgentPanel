@@ -53,6 +53,7 @@ The default **Local PTY** runtime starts a shell owned by AgentPanel. Closing th
 those shells. Session restore can reopen tabs and restore saved terminal text, but that text
 is not a running process or an agent conversation resumed in place. If you open a terminal while
 AgentPanel is still starting, it stays open and in front, and the restored tabs appear before it.
+An existing terminal that you attach meanwhile takes the place of its restored tab.
 
 If an agent was running in a Local PTY terminal when you closed the app, a bar below that
 terminal says so, such as **claude stopped when AgentPanel closed**. **Start claude again** runs

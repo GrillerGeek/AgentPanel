@@ -100,6 +100,18 @@ interface SavedSession {
   activeIndex: number;
 }
 
+/** Whether two tabs show the same imported program, which should be open only once. */
+const sameImport = (a: TerminalTab, b: TerminalTab) =>
+  !!a.attachment && !!b.attachment && a.worktreeId === b.worktreeId;
+
+/** `tab` with the name and color the person gave `other`, unless it has its own. Nothing
+ *  else is taken over, so that a terminal that is already open stays as it is. */
+const withLookOf = (tab: TerminalTab, other: TerminalTab): TerminalTab => ({
+  ...tab,
+  ...(!tab.titlePinned && other.titlePinned ? { title: other.title, titlePinned: true } : {}),
+  color: tab.color ?? other.color,
+});
+
 /** The session as the last run saved it, or null without tabs. Reserves the pane ids of all
  *  its tabs, also of those that won't come back: their scrollback files may still be there,
  *  and a new pane with such an id would show and overwrite that text. */
@@ -873,7 +885,12 @@ export const useStore = create<AppState>((set, get) => ({
           });
           const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
           const active = tabs[valid.indexOf(activeSaved)] ?? tabs.find((t) => t.worktreeId === activeSaved.worktreeId) ?? tabs[0];
-          restored = { tabs, activeTabId: active.id };
+          // A session may have been saved with an imported terminal in it twice.
+          const single = tabs.reduce<TerminalTab[]>((kept, tab) =>
+            kept.some((t) => sameImport(t, tab))
+              ? kept.map((t) => (sameImport(t, tab) ? withLookOf(t, tab) : t))
+              : [...kept, tab], []);
+          restored = { tabs: single, activeTabId: (single.find((t) => sameImport(t, active)) ?? active).id };
         }
       }
     } catch (err) {
@@ -884,8 +901,18 @@ export const useStore = create<AppState>((set, get) => ({
     if (!restored) return;
     const { tabs, activeTabId } = restored;
     // Terminals opened while the repositories loaded stay as they are, after the saved
-    // ones, and the person stays in the one they are in.
-    set((s) => ({ terminals: [...tabs, ...s.terminals], activeTabId: s.activeTabId ?? activeTabId }));
+    // ones, and the person stays in the one they are in. An imported terminal attached
+    // meanwhile takes the place of its saved tab, or its program would be shown twice.
+    set((s) => ({
+      terminals: [
+        ...tabs.map((tab) => {
+          const open = s.terminals.find((t) => sameImport(t, tab));
+          return open ? withLookOf(open, tab) : tab;
+        }),
+        ...s.terminals.filter((t) => !tabs.some((tab) => sameImport(tab, t))),
+      ],
+      activeTabId: s.activeTabId ?? activeTabId,
+    }));
   },
 
   createWorktree: async (repoId, branch, base, useExisting) => {
