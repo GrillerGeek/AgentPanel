@@ -80,6 +80,41 @@ const SESSION_KEY = "agentpanel.session";
  *  mutations (loading repos/worktrees) can't clobber the saved session. */
 let hydrated = false;
 
+interface SavedSession {
+  tabs: Array<{
+    worktreeId: string;
+    repoId?: string;
+    cwd: string;
+    title: string;
+    panes?: number;
+    paneIds?: string[];
+    runtimeByPane?: Record<string, HerdrRuntime>;
+    attachment?: TerminalTab["attachment"];
+    remote?: RemoteTarget;
+    color?: string;
+    titlePinned?: boolean;
+    agentCommands?: Record<string, string>;
+  }>;
+  activeIndex: number;
+}
+
+/** The session as the last run saved it, or null without tabs. Reserves the pane ids of all
+ *  its tabs, also of those that won't come back: their scrollback files may still be there,
+ *  and a new pane with such an id would show and overwrite that text. */
+function readSession(): SavedSession | null {
+  const saved = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null") as SavedSession | null;
+  if (!saved?.tabs?.length) return null;
+  adoptPaneSeq(saved.tabs.flatMap((t) => t.paneIds ?? []));
+  return saved;
+}
+
+// Now, since a terminal can be opened while the repositories load, before the restore.
+try {
+  readSession();
+} catch {
+  // restoreSession reports it.
+}
+
 const SETTINGS_KEY = "agentpanel.settings";
 const DEFAULT_SETTINGS: Settings = {
   terminalRuntime: "local",
@@ -294,7 +329,7 @@ interface AppState {
   setAllExpanded: (expanded: boolean) => void;
   refreshStatuses: () => Promise<void>;
   refreshPrs: () => Promise<void>;
-  /** reopen previously-open worktree terminals (fresh shells) */
+  /** reopen previously-open worktree terminals (fresh shells), before those opened since the start */
   restoreSession: () => void;
   /** Create a worktree on new branch `branch`, started from `base` (a local
    *  branch). Passing `base` also saves it as the repo's default for next time;
@@ -549,7 +584,8 @@ export const useStore = create<AppState>((set, get) => ({
     // host. Local tabs still need their worktree inventory before hydration.
     const remoteLoads = Promise.all(repositories.filter((r) => r.remote).map((r) => get().loadWorktrees(r.id)));
     await Promise.all(repositories.filter((r) => !r.remote).map((r) => get().loadWorktrees(r.id)));
-    get().restoreSession();
+    // Once: loading again must not open the saved tabs again.
+    if (!hydrated) get().restoreSession();
     void get().refreshPrs();
     await remoteLoads;
     await get().refreshStatuses();
@@ -765,28 +801,10 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   restoreSession: () => {
+    let restored: { tabs: TerminalTab[]; activeTabId: string } | null = null;
     try {
-      const raw = localStorage.getItem(SESSION_KEY);
-      const saved = raw
-        ? (JSON.parse(raw) as {
-            tabs: Array<{
-              worktreeId: string;
-              repoId?: string;
-              cwd: string;
-              title: string;
-              panes?: number;
-              paneIds?: string[];
-              runtimeByPane?: Record<string, HerdrRuntime>;
-              attachment?: TerminalTab["attachment"];
-              remote?: RemoteTarget;
-              color?: string;
-              titlePinned?: boolean;
-              agentCommands?: Record<string, string>;
-            }>;
-            activeIndex: number;
-          })
-        : null;
-      if (saved?.tabs?.length) {
+      const saved = readSession();
+      if (saved) {
         // Local tabs require a current worktree. Imported terminal bindings
         // survive independently, including while their machine is offline.
         const existing = new Set(Object.values(get().worktrees).flat().map((w) => w.id));
@@ -798,13 +816,6 @@ export const useStore = create<AppState>((set, get) => ({
           : t.remote ? !!t.paneIds?.length && t.paneIds.every((id) => !!t.runtimeByPane?.[id]?.target)
           : existing.has(t.worktreeId) && !Object.values(t.runtimeByPane ?? {}).some((r) => r.attachOnly || r.target));
         if (valid.length) {
-          // Pre-pass: adopt every restored id BEFORE minting any, from ALL
-          // saved tabs (not just `valid`). Ids belonging to a dropped tab
-          // (worktree gone) must still be reserved — their scrollback files
-          // may not be pruned yet, so re-minting one of those ids for a
-          // brand-new pane would load a dead tab's leftover history.
-          adoptPaneSeq(saved.tabs.flatMap((t) => t.paneIds ?? []));
-
           const tabs: TerminalTab[] = valid.map((t) => {
             const saved = t.paneIds?.slice(0, 2) ?? [];
             const count = Math.max(1, Math.min(2, t.panes ?? saved.length ?? 1));
@@ -829,13 +840,19 @@ export const useStore = create<AppState>((set, get) => ({
           });
           const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
           const active = tabs[valid.indexOf(activeSaved)] ?? tabs.find((t) => t.worktreeId === activeSaved.worktreeId) ?? tabs[0];
-          set({ terminals: tabs, activeTabId: active.id });
+          restored = { tabs, activeTabId: active.id };
         }
       }
     } catch (err) {
       console.error("restoreSession failed", err);
     }
+    // First, so that the merged tabs are saved.
     hydrated = true;
+    if (!restored) return;
+    const { tabs, activeTabId } = restored;
+    // Terminals opened while the repositories loaded stay as they are, after the saved
+    // ones, and the person stays in the one they are in.
+    set((s) => ({ terminals: [...tabs, ...s.terminals], activeTabId: s.activeTabId ?? activeTabId }));
   },
 
   createWorktree: async (repoId, branch, base, useExisting) => {
@@ -1847,7 +1864,9 @@ function flushSession() {
  *  hooks as the notes and session flushes — the window going to the background
  *  is the last reliable signal before a crash or a force-quit. */
 function flushScrollback() {
-  if (!useStore.getState().settings.persistScrollback) return;
+  // Before the restore no tab is saved that this text could belong to. Its file would stay,
+  // and the next start could give its pane id to another terminal.
+  if (!hydrated || !useStore.getState().settings.persistScrollback) return;
   void saveAllScrollback();
 }
 
