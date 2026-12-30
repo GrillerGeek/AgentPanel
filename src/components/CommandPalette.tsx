@@ -1,7 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
-import { fuzzyScore } from "../lib/fuzzy";
+import { fuzzyScore, isWordMatch, matchWords } from "../lib/fuzzy";
+import { openInEditor } from "../lib/openInEditor";
+import { panesNeedAttention, sortActiveSessions } from "../state/activity";
 import type { ActionId } from "../lib/shortcuts";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { focusFallback, useFocusTrap } from "../lib/useFocusTrap";
@@ -9,8 +11,12 @@ import { useShortcuts } from "../lib/useShortcuts";
 import { SCHEMES } from "../themes/schemes";
 import { Shortcut } from "./Shortcut";
 
+/** In the order they are shown. */
+const GROUPS = ["Sessions", "Actions", "Worktrees", "Themes"] as const;
+
 interface Command {
   id: string;
+  group: (typeof GROUPS)[number];
   title: string;
   subtitle?: string;
   /** what its shortcut is for */
@@ -63,58 +69,77 @@ export function CommandPalette({
   const activeWorktree = useStore((s) =>
     Object.values(s.worktrees).flat().find((w) => w.id === selectActiveWorktreeId(s)) ?? null,
   );
+  // Read once, on opening: a row that moved as an agent changed could be chosen by mistake.
+  const [waiting] = useState(() => {
+    const { terminals, agentStatus, unseenFinished } = useStore.getState();
+    return new Set(terminals
+      .filter((t) => panesNeedAttention(t.panes.map((p) => p.id), agentStatus, unseenFinished))
+      .map((t) => t.worktreeId));
+  });
 
   const commands = useMemo<Command[]>(() => {
-    const cmds: Command[] = [
-      { id: "add-repo", title: "Add repository…", run: addRepository },
-      { id: "pr-dash", title: "Pull requests across all repos…", run: onOpenPrDashboard },
-      { id: "settings", title: "Open settings…", run: onOpenSettings },
-      { id: "reopen-term", title: "Reopen closed terminal", action: "reopenTerminal", run: () => useStore.getState().reopenLastTab() },
-      { id: "zoom-in", title: "Zoom in", action: "zoomIn", run: () => useStore.getState().zoom(1) },
-      { id: "zoom-out", title: "Zoom out", action: "zoomOut", run: () => useStore.getState().zoom(-1) },
-      { id: "zoom-reset", title: "Reset zoom", action: "zoomReset", run: () => useStore.getState().zoom(0) },
-      { id: "toggle-notes", title: "Toggle notes panel", run: () => useStore.getState().toggleNotes() },
-      ...(!attached ? [{ id: "toggle-diff", title: "Toggle Review panel (diff)", run: () => useStore.getState().toggleDiff() }] : []),
-    ];
-    if (activeTabId) {
-      if (!attached) {
-      cmds.push({ id: "new-term", title: "New terminal (current worktree)", action: "newTerminal", run: duplicateActiveTerminal });
-      cmds.push({ id: "split", title: "Split: second terminal beside this one", run: splitActiveTab });
+    const cmds: Command[] = [];
+    const action = (cmd: Omit<Command, "group">) => cmds.push({ group: "Actions", ...cmd });
+    // What is likely wanted comes first: the current worktree, then the rest.
+    if (activeTabId && !attached) {
       for (const cmd of agentCommands) {
-        cmds.push({ id: `agent:${cmd}`, title: `Run ${cmd}`, subtitle: "in a new terminal, or in this one if it can be reused", run: () => runAgentInActive(cmd) });
+        action({ id: `agent:${cmd}`, title: `Start ${cmd}`, subtitle: "in a new terminal, or in this one if it can be reused", run: () => runAgentInActive(cmd) });
       }
-      }
-      cmds.push({ id: "rename-term", title: "Rename terminal…", run: () => useStore.getState().requestTabMenu(activeTabId) });
-      cmds.push({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", action: "closeTerminal", run: () => void requestCloseTab(activeTabId) });
+      action({ id: "new-term", title: "New terminal (current worktree)", action: "newTerminal", run: duplicateActiveTerminal });
+      action({ id: "split", title: "Split: second terminal beside this one", run: splitActiveTab });
+    }
+    // The same rule as the tab bar's button: local worktrees only.
+    if (activeWorktree && !activeWorktree.remote && !remoteActive) {
+      action({ id: "editor", title: "Open in editor", run: () => openInEditor(editorCommand, activeWorktree.path) });
+    }
+    for (const repo of repositories.filter((r) => r.isGit)) {
+      const name = repo.remote ? `${repo.name} · ${repo.remote.machine}` : repo.name;
+      action({ id: `new-wt:${repo.id}`, title: `New worktree in ${name}…`, run: () => useStore.getState().requestNewWorktree(repo.id) });
+    }
+    action({ id: "reopen-term", title: "Reopen closed terminal", action: "reopenTerminal", run: () => useStore.getState().reopenLastTab() });
+    if (activeTabId) {
+      action({ id: "rename-term", title: "Rename terminal…", run: () => useStore.getState().requestTabMenu(activeTabId) });
+      action({ id: "close-term", title: attached ? "Detach active terminal (leave program running)" : "Close active terminal", action: "closeTerminal", run: () => void requestCloseTab(activeTabId) });
       if (activeWorktreeId) {
-        cmds.push({
+        action({
           id: "close-session",
           title: attached ? "Detach current terminal session" : "Close current session (all its terminals)",
           run: () => void requestCloseSession(activeWorktreeId),
         });
       }
     }
-    // Jump to an active session (worktree with terminals).
+    action({ id: "toggle-notes", title: "Toggle notes panel", run: () => useStore.getState().toggleNotes() });
+    if (!attached) action({ id: "toggle-diff", title: "Toggle Review panel (diff)", run: () => useStore.getState().toggleDiff() });
+    action({ id: "add-repo", title: "Add repository…", run: addRepository });
+    action({ id: "pr-dash", title: "Pull requests across all repos…", run: onOpenPrDashboard });
+    action({ id: "settings", title: "Open settings…", run: onOpenSettings });
+    action({ id: "zoom-in", title: "Zoom in", action: "zoomIn", run: () => useStore.getState().zoom(1) });
+    action({ id: "zoom-out", title: "Zoom out", action: "zoomOut", run: () => useStore.getState().zoom(-1) });
+    action({ id: "zoom-reset", title: "Reset zoom", action: "zoomReset", run: () => useStore.getState().zoom(0) });
+    // Jump to an active session (worktree with terminals), those that need you first.
     const labels = worktreeLabels(repositories, worktrees);
-    for (const wtId of [...new Set(terminals.map((t) => t.worktreeId))]) {
+    const sessions = sortActiveSessions(terminals.map((t) => t.worktreeId))
+      .sort((a, b) => Number(waiting.has(b)) - Number(waiting.has(a)));
+    for (const wtId of sessions) {
       const l = labels[wtId];
       const attachment = terminals.find((t) => t.worktreeId === wtId && t.attachment);
       cmds.push({
+        group: "Sessions",
         id: `session:${wtId}`,
         title: `Go to ${attachment?.title ?? l?.branch ?? "session"}`,
         subtitle: attachment ? `${attachment.attachment!.machine} · ${attachment.cwd}` : l?.repo ? `session · ${l.repo}` : "session",
         run: () => setActiveWorktree(wtId),
       });
     }
-    // Switch theme.
-    for (const sc of SCHEMES) {
-      cmds.push({ id: `theme:${sc.slug}`, title: `Theme: ${sc.name}`, subtitle: sc.variant, run: () => updateSettings({ theme: sc.slug }) });
-    }
     // Open any worktree (creates/focuses a terminal).
     for (const repo of repositories) {
       for (const wt of worktrees[repo.id] ?? []) {
-        cmds.push({ id: `wt:${wt.id}`, title: `Open ${wt.name}`, subtitle: repo.name, run: () => openWorktreeTerminal(wt) });
+        cmds.push({ group: "Worktrees", id: `wt:${wt.id}`, title: `Open ${wt.name}`, subtitle: repo.name, run: () => openWorktreeTerminal(wt) });
       }
+    }
+    // Switch theme.
+    for (const sc of SCHEMES) {
+      cmds.push({ group: "Themes", id: `theme:${sc.slug}`, title: `Theme: ${sc.name}`, subtitle: sc.variant, run: () => updateSettings({ theme: sc.slug }) });
     }
     return cmds;
   }, [
@@ -136,6 +161,10 @@ export function CommandPalette({
     updateSettings,
     requestCloseTab,
     openWorktreeTerminal,
+    activeWorktree,
+    remoteActive,
+    editorCommand,
+    waiting,
   ]);
 
   // Fetched on open and discarded on close — no cache. A palette open is a
@@ -157,13 +186,21 @@ export function CommandPalette({
     };
   }, [mode, activeWorktree, remoteActive]);
 
-  const filtered = useMemo(() => {
+  // The groups in their order, except that with a query, those in which its words are
+  // words of a command, or start them, come before those with only scattered letters.
+  const groups = useMemo(() => {
+    const text = (c: Command) => `${c.title} ${c.subtitle ?? ""}`;
     const scored = commands
-      .map((c) => ({ c, score: fuzzyScore(query, `${c.title} ${c.subtitle ?? ""}`) }))
-      .filter((x): x is { c: Command; score: number } => x.score !== null);
-    if (query) scored.sort((a, b) => b.score - a.score);
-    return scored.map((x) => x.c);
+      .map((c) => ({ c, score: matchWords(query, text(c)) }))
+      .filter((x): x is { c: Command; score: number } => x.score !== null)
+      .sort((a, b) => b.score - a.score);
+    const shown = GROUPS
+      .map((name) => ({ name, items: scored.filter((x) => x.c.group === name).map((x) => x.c) }))
+      .filter((g) => g.items.length > 0);
+    const strong = (g: (typeof shown)[number]) => Number(g.items.some((c) => isWordMatch(query, text(c))));
+    return shown.sort((a, b) => strong(b) - strong(a));
   }, [commands, query]);
+  const filtered = groups.flatMap((g) => g.items);
 
   const MAX_ROWS = 200;
 
@@ -218,6 +255,26 @@ export function CommandPalette({
     : truncated > 0 ? `Showing ${shownFiles.length} of ${filteredFiles.length} — keep typing to narrow`
     : `${options.length} ${options.length === 1 ? "match" : "matches"}`;
 
+  const row = (i: number) => {
+    const { key, title, subtitle, shortcut } = options[i];
+    return (
+      <div
+        key={key}
+        id={`${listId}-${i}`}
+        role="option"
+        aria-selected={i === selected}
+        data-idx={i}
+        className={`palette-item ${i === selected ? "active" : ""}`}
+        onMouseEnter={() => setSelected(i)}
+        onClick={runSelected}
+      >
+        <span className="palette-title">{title}</span>{" "}
+        {subtitle && <span className="palette-subtitle">{subtitle}</span>}
+        {shortcut && <span className="palette-subtitle"><Shortcut binding={shortcut} /></span>}
+      </div>
+    );
+  };
+
   return (
     <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
       <div
@@ -255,20 +312,10 @@ export function CommandPalette({
         />
         <div className="palette-list" ref={listRef}>
           <div role="listbox" id={listId} aria-label={mode === "files" ? "Files" : "Commands"}>
-            {options.map(({ key, title, subtitle, shortcut }, i) => (
-              <div
-                key={key}
-                id={`${listId}-${i}`}
-                role="option"
-                aria-selected={i === selected}
-                data-idx={i}
-                className={`palette-item ${i === selected ? "active" : ""}`}
-                onMouseEnter={() => setSelected(i)}
-                onClick={runSelected}
-              >
-                <span className="palette-title">{title}</span>{" "}
-                {subtitle && <span className="palette-subtitle">{subtitle}</span>}
-                {shortcut && <span className="palette-subtitle"><Shortcut binding={shortcut} /></span>}
+            {mode === "files" ? options.map((_, i) => row(i)) : groups.map(({ name, items }) => (
+              <div key={name} role="group" aria-labelledby={`${listId}-${name}`} className="palette-group">
+                <div role="presentation" id={`${listId}-${name}`} className="palette-heading">{name}</div>
+                {items.map((cmd) => row(filtered.indexOf(cmd)))}
               </div>
             ))}
           </div>

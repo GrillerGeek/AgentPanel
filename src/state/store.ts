@@ -243,6 +243,8 @@ interface AppState {
   toasts: Toast[];
   /** the tab whose name and color menu the tab bar should open, until it has */
   tabMenuRequest: string | null;
+  /** the repository whose New worktree form the sidebar should open, until it has */
+  newWorktreeRequest: string | null;
   /** the pending confirmation prompt, if any (rendered by ConfirmDialog) */
   confirmState: ConfirmRequest | null;
 
@@ -359,6 +361,7 @@ interface AppState {
   setSplitRatio: (tabId: string, ratio: number) => void;
   /** ask for the menu of a tab in the active worktree; null once it is open */
   requestTabMenu: (tabId: string | null) => void;
+  requestNewWorktree: (repoId: string | null) => void;
   /** rename a tab (right-click → rename); pins the title against auto-updates */
   renameTab: (tabId: string, title: string) => void;
   /** adopt the title an agent CLI reported via OSC (xterm onTitleChange) for the
@@ -495,6 +498,7 @@ export const useStore = create<AppState>((set, get) => ({
   settings: readSettings(),
   toasts: [],
   tabMenuRequest: null,
+  newWorktreeRequest: null,
   confirmState: null,
 
   loadRepositories: async () => {
@@ -1214,6 +1218,7 @@ export const useStore = create<AppState>((set, get) => ({
     })),
 
   requestTabMenu: (tabMenuRequest) => set({ tabMenuRequest }),
+  requestNewWorktree: (newWorktreeRequest) => set({ newWorktreeRequest }),
 
   renameTab: (tabId, title) =>
     set((s) => ({

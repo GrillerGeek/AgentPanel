@@ -15,6 +15,7 @@ import { CheckIcon } from "./StatusIcon";
 import { normalizeBranchName } from "../lib/branchName";
 import { prStateLabel } from "../lib/prState";
 import { IS_WINDOWS } from "../lib/platform";
+import { keepFocusInDialog } from "../lib/useEscapeToClose";
 import { repoRemovalCounts, repoRemovalRequest } from "../lib/repoRemoval";
 import logoIcon from "../../resources/AgentPanelIcon-NoText.png";
 import type { Repository, Worktree } from "../types";
@@ -39,6 +40,21 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<WorktreeFormError | null>(null);
+  const requested = useStore((s) => s.newWorktreeRequest === repo.id);
+  const nameField = useRef<HTMLInputElement>(null);
+
+  // The palette asks for the form. It opens first, and then has a field to focus.
+  useEffect(() => {
+    if (!requested) return;
+    if (!open) {
+      setOpen(true);
+      return;
+    }
+    useStore.getState().requestNewWorktree(null);
+    const field = nameField.current!;
+    // Behind a dialog, the field gets the focus when that closes.
+    if (!keepFocusInDialog([field])) field.focus();
+  }, [requested, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -118,6 +134,7 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
         never your branch or commits.
       </p>
       <input
+        ref={nameField}
         autoFocus
         className="wt-input"
         aria-label="New branch name"
@@ -451,6 +468,17 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
       ? "Nothing here needs you. See Sessions above."
       : "Nothing needs you right now.";
   };
+
+  // For a new worktree from the palette, the repository's form has to be on screen:
+  // no filter, which hides forms, and the repository open.
+  const newWorktreeRequest = useStore((s) => s.newWorktreeRequest);
+  useEffect(() => {
+    if (!newWorktreeRequest) return;
+    setQuery("");
+    setAttention(false);
+    setUncommitted(false);
+    if (!useStore.getState().expanded[newWorktreeRequest]) void toggleExpand(newWorktreeRequest);
+  }, [newWorktreeRequest]);
 
   // A filter opens every repository it shows. Closing them then lasts as long as any
   // filter is on, and leaves what is expanded without one alone.

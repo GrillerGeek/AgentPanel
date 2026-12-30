@@ -127,6 +127,17 @@ body {
   font-size: var(--t-md);
 }
 
+.palette-heading {
+  padding: 10px 14px 4px;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--fg-dim);
+}
+/* Scrolling to a group's first item keeps its heading in view. */
+.palette-group .palette-item {
+  scroll-margin-top: 2rem;
+}
+
 .palette-item {
   position: relative; /* for its text for screen readers */
   display: flex;

@@ -9,7 +9,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
 import { agentStateLabel, sessionState, sessionStatusText } from "../state/activity";
 import { focusActiveTerminal, keepFocusWhenShown } from "../lib/focusRegions";
@@ -22,6 +21,7 @@ import { useRovingFocus } from "../lib/useRovingFocus";
 import { useShortcuts } from "../lib/useShortcuts";
 import type { TerminalTab } from "../types";
 import { Icon } from "./Icon";
+import { openInEditor } from "../lib/openInEditor";
 import { StatusIcon } from "./StatusIcon";
 
 // Tab color swatches for the tab menu.
@@ -156,7 +156,6 @@ export function TabBar({
   const renameTab = useStore((s) => s.renameTab);
   const setTabColor = useStore((s) => s.setTabColor);
   const editorCommand = useStore((s) => s.settings.editorCommand);
-  const pushToast = useStore((s) => s.pushToast);
 
   // Menu to rename and color a tab, at the cursor or, opened by keyboard, at the tab.
   const [menu, setMenu] = useState<{
@@ -366,10 +365,7 @@ export function TabBar({
             aria-label="Open in editor"
             title={`Open in "${editorCommand}"`}
             onClick={() => {
-              invoke("open_in_editor", { command: editorCommand, path: activeWorktree.path }).catch((err) => {
-                console.error("open_in_editor failed", err);
-                pushToast(`Couldn't run "${editorCommand}" — is it on your PATH?`, "error");
-              });
+              openInEditor(editorCommand, activeWorktree.path);
             }}
           >
             <Icon name="code" />

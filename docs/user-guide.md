@@ -167,6 +167,19 @@ then use the arrow keys, **Home** and **End**.
 Messages in the corner go away by themselves after 6 seconds, but not while you point at one or are in
 one with the keyboard. Each has a button to dismiss it, which shows when you do either.
 
+### Command palette
+
+The palette lists what you can do under four headings: **Sessions** (those that need you come first),
+**Actions**, **Worktrees** and **Themes**. **Actions** has, among others, **Start claude** (one for
+each agent command in Settings), **Open in editor** for a local worktree, and **New worktree in …**
+for each Git repository. The last one opens that repository in the sidebar, clears any filter there,
+and puts you in the branch name field. Shortcuts are shown on the right.
+
+Type any words of what you want, in any order, such as `light github`; all of them have to match.
+A word may leave out letters, as `gthb` does. A single word may also skip from one word to the next,
+as `newterm` does. Headings keep their order, except that those with a match where every word you
+typed is a word, or the start of one, move above those without.
+
 ### Change settings
 
 Open **Settings** at the right end of the tab bar, or with **Open settings…** in the command palette. The
