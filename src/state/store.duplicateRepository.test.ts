@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset().mockImplementation(async (cmd) => {
     if (cmd === "add_repository") return { ...local, defaultBranch: null };
     if (cmd === "add_remote_repository") return hosted;
-    if (cmd === "list_worktrees") return [];
+    if (cmd === "list_worktrees" || cmd === "find_repositories") return [];
     return undefined;
   });
   useStore.setState({ repositories: [], worktrees: {}, expanded: {}, terminals: [], toasts: [] });

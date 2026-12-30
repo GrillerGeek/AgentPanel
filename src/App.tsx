@@ -7,6 +7,7 @@ import { TabBar } from "./components/TabBar";
 import { Icon } from "./components/Icon";
 import { Toasts } from "./components/Toasts";
 import { ResizeHandle } from "./components/ResizeHandle";
+import { AddRepositoriesDialog } from "./components/AddRepositoriesDialog";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { RemoveWorktreeDialog } from "./components/RemoveWorktreeDialog";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
@@ -452,6 +453,7 @@ function App() {
           />
         </Suspense>
       )}
+      <AddRepositoriesDialog />
       <RemoveWorktreeDialog />
       <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>

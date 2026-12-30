@@ -24,6 +24,15 @@ pub struct Repository {
     pub remote: Option<crate::herdr::RemoteTarget>,
 }
 
+/// A repository found directly inside a folder the user picked.
+#[derive(Debug, Clone, Serialize)]
+pub struct FoundRepo {
+    pub path: String,
+    pub name: String,
+    /// already in the list
+    pub added: bool,
+}
+
 /// An isolated work unit. For git repos this is a real git worktree; for plain
 /// folders a single synthesized "main" worktree (`id = "folder:" + path`).
 #[derive(Debug, Clone, Serialize, Deserialize)]

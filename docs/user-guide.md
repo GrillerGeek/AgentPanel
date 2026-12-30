@@ -16,7 +16,8 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    any agent CLIs you want to use separately.
 2. Click **Add** in the sidebar and choose a local folder. Git repositories show their
    worktrees; ordinary folders can also have terminals. Adding a folder that is already in
-   your list expands it in the sidebar and tells you so.
+   your list expands it in the sidebar and tells you so. To add several repositories at once,
+   choose the folder they are in; see [Add several repositories](#add-several-repositories).
 3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
@@ -296,6 +297,22 @@ history. **based on** does not apply, and your remembered base branch stays the 
 start a new branch instead, edit the name. If Git cannot create the worktree for another
 reason, for example because the branch is already open in another worktree, Git's message is
 under **Details**.
+
+## Add several repositories
+
+Click **Add** and choose a folder that is not a git repository itself but has some directly
+inside it, such as your `code` folder. AgentPanel lists them, sorted by name. Tick the ones
+you want, or **Select all**, and click **Add**; the button says how many will be added.
+Repositories already in your list are ticked and marked **Already added**. If some can't be
+added, the others still are, and the dialog says which failed and why.
+
+**Add this folder as it is** adds the chosen folder as a plain folder instead. A folder with no
+repositories directly inside it is added that way without asking.
+
+AgentPanel looks one level down only, and lists folders that have a `.git` folder. It leaves
+out linked worktrees and submodules (their `.git` is a file), bare repositories, links to
+folders and folders it can't read; add one of those by choosing it itself. Only the first 200
+are shown.
 
 ## Set up persistent local terminals
 

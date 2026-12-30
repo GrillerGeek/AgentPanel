@@ -8,7 +8,7 @@ terminal. Built on Tauri (Rust) + React + xterm.js.
 
 ## Features
 
-- **Repositories & worktrees** — add any folder/git repo; create, list, and remove git worktrees
+- **Repositories & worktrees** — add any folder/git repo, or several repositories from a parent folder at once; create, list, and remove git worktrees
   from the sidebar (an isolated branch per agent). Pick which branch a new worktree is *based
   on*; the choice is remembered for local repos. Experimental remote worktrees support new branches.
 - **Parallel terminal tabs** — a real PTY shell per pane (ConPTY on Windows), all running at

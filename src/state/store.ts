@@ -13,6 +13,7 @@ import type {
   Pane,
   PrInfo,
   Publish,
+  FoundRepo,
   Repository,
   Settings,
   TerminalTab,
@@ -254,6 +255,13 @@ interface AppState {
 
   loadRepositories: () => Promise<void>;
   addRepository: () => Promise<void>;
+  /** a picked folder with repositories inside, while the user chooses among them */
+  repositoryChoice: { path: string; found: FoundRepo[]; error?: string } | null;
+  closeRepositoryChoice: () => void;
+  /** add one folder, git repository or not */
+  addFolder: (path: string) => Promise<void>;
+  /** add each in turn; resolves with a line for every one that failed */
+  addRepositories: (repos: FoundRepo[]) => Promise<string[]>;
   addRemoteRepository: (remote: RemoteTarget, path: string) => Promise<void>;
   removeRepository: (id: string) => Promise<void>;
   /** move repository `fromId` to the position of `toId` (sidebar drag; not saved) */
@@ -511,6 +519,7 @@ export const useStore = create<AppState>((set, get) => ({
   newWorktreeRequest: null,
   confirmState: null,
   removal: null,
+  repositoryChoice: null,
 
   loadRepositories: async () => {
     const repositories = await invoke<Repository[]>("list_repositories");
@@ -528,6 +537,20 @@ export const useStore = create<AppState>((set, get) => ({
   addRepository: async () => {
     const path = await open({ directory: true, multiple: false, title: "Add repository or folder" });
     if (typeof path !== "string") return; // cancelled
+    let found: FoundRepo[];
+    try {
+      found = await invoke<FoundRepo[]>("find_repositories", { path });
+    } catch (err) {
+      set({ repositoryChoice: { path, found: [], error: String(err) } });
+      return;
+    }
+    if (found.length) set({ repositoryChoice: { path, found } });
+    else await get().addFolder(path);
+  },
+
+  closeRepositoryChoice: () => set({ repositoryChoice: null }),
+
+  addFolder: async (path) => {
     let repo: Repository;
     try {
       repo = await invoke<Repository>("add_repository", { path });
@@ -537,6 +560,26 @@ export const useStore = create<AppState>((set, get) => ({
     }
     showRepository(repo);
     await get().loadWorktrees(repo.id);
+  },
+
+  addRepositories: async (found) => {
+    const added: Repository[] = [];
+    const failed: string[] = [];
+    // One at a time: each rewrites the whole saved list.
+    for (const { path, name } of found) {
+      try {
+        added.push(await invoke<Repository>("add_repository", { path }));
+      } catch (err) {
+        failed.push(`${name}: ${err}`);
+      }
+    }
+    set((s) => ({
+      repositories: [...s.repositories, ...added.filter((r) => !s.repositories.some((x) => x.id === r.id))],
+      expanded: { ...s.expanded, ...Object.fromEntries(added.map((r) => [r.id, true])) },
+    }));
+    // Not awaited: git takes a while in many repositories.
+    for (const r of added) void get().loadWorktrees(r.id);
+    return failed;
   },
 
   addRemoteRepository: async (remote, path) => {

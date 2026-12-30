@@ -317,6 +317,7 @@ pub fn run() {
             herdr_commands::herdr_detach,
             herdr_commands::herdr_terminate,
             commands::add_repository,
+            commands::find_repositories,
             commands::list_repositories,
             commands::remove_repository,
             commands::reorder_repositories,

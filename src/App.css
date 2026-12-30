@@ -275,6 +275,19 @@ body {
 .dialog-body > :is(.muted, .palette-empty) {
   padding-inline: 0;
 }
+.found-repos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.found-repos label,
+.found-all {
+  padding-block: 3px;
+  overflow-wrap: anywhere;
+}
+.found-all {
+  border-bottom: 1px solid var(--border);
+}
 .dialog-footer {
   display: flex;
   justify-content: flex-end;

@@ -2,6 +2,14 @@ import type { Shortcuts } from "./lib/shortcuts";
 
 // Mirrors the Rust `model.rs` structs (serialized camelCase).
 
+/** A repository found directly inside a folder the user picked. */
+export interface FoundRepo {
+  path: string;
+  name: string;
+  /** already in the list */
+  added: boolean;
+}
+
 export interface Repository {
   id: string;
   path: string;
