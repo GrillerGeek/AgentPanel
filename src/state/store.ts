@@ -22,7 +22,7 @@ import type {
   WorktreeRemoval,
   WorktreeStatus,
 } from "../types";
-import { aggregateAgentState, agentStateLabel, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
+import { aggregateAgentState, panesNeedAttention, sortActiveSessions, type AgentState } from "./activity";
 import {
   agentCommand, agentName, isAgentPane, isStarting, isUntouched, markAgentPane, noteShellInFront, noteStarted, paneBusy,
   runningAgentState, stateIsReported,
@@ -50,6 +50,8 @@ export interface ClosedTab {
 }
 
 const CLOSED_TABS_LIMIT = 10;
+/** How many repositories just added have their worktrees read at the same time. */
+const LOADS_AT_ONCE = 4;
 
 let toastSeq = 0;
 let refreshingStatuses = false;
@@ -248,6 +250,9 @@ const nextCommentId = () => `c${Date.now().toString(36)}${++commentSeq}`;
 
 interface AppState {
   repositories: Repository[];
+  /** Whether `repositories` is what the person has. `error` says why loading failed, also
+   *  while it is tried again. */
+  repositoriesLoad: { state: "loading" | "loaded" | "failed"; error?: string };
   /** worktrees keyed by repository id */
   worktrees: Record<string, Worktree[]>;
   /** which repositories are expanded in the sidebar */
@@ -305,9 +310,15 @@ interface AppState {
   confirmState: ConfirmRequest | null;
   /** the worktree whose removal runs, failed or needs an answer (rendered by RemoveWorktreeDialog) */
   removal: WorktreeRemoval | null;
+  /** the id of the worktree that is looked at before the question whether to remove it */
+  checkingRemoval: string | null;
 
   loadRepositories: () => Promise<void>;
+  /** Ask for a folder and add it, or offer the repositories in it. Does nothing while an
+   *  earlier call still does that. */
   addRepository: () => Promise<void>;
+  /** what `addRepository` waits for: the person to choose a folder, or the search in it */
+  addStep: "choose" | "search" | null;
   /** a picked folder with repositories inside, while the user chooses among them */
   repositoryChoice: { path: string; found: FoundRepo[]; error?: string } | null;
   closeRepositoryChoice: () => void;
@@ -339,7 +350,8 @@ interface AppState {
   createWorktree: (repoId: string, branch: string, base?: string, useExisting?: boolean) => Promise<void>;
   /** Local branch names of a repo, for the "based on" picker. */
   listBranches: (repoId: string) => Promise<string[]>;
-  /** Remove a worktree, after asking. What stands in the way goes to `removal`. */
+  /** Remove a worktree, after asking. What stands in the way goes to `removal`. Does nothing
+   *  while another worktree is checked or removed, or another question is open. */
   deleteWorktree: (repoId: string, worktreePath: string) => Promise<void>;
   /** Stop its terminals and remove it, once the user agreed. `acceptIgnored` has the path
    *  of every ignored file that may be lost; any other file stops the removal. */
@@ -542,6 +554,7 @@ function startAgentIn(paneId: string, command: string, title?: string): boolean 
 
 export const useStore = create<AppState>((set, get) => ({
   repositories: [],
+  repositoriesLoad: { state: "loading" },
   worktrees: {},
   expanded: {},
   statuses: {},
@@ -572,14 +585,24 @@ export const useStore = create<AppState>((set, get) => ({
   newWorktreeRequest: null,
   confirmState: null,
   removal: null,
+  checkingRemoval: null,
   repositoryChoice: null,
+  addStep: null,
 
   loadRepositories: async () => {
-    const repositories = await invoke<Repository[]>("list_repositories");
+    set((s) => ({ repositoriesLoad: { ...s.repositoriesLoad, state: "loading" } }));
+    let repositories: Repository[];
+    try {
+      repositories = await invoke<Repository[]>("list_repositories");
+    } catch (err) {
+      console.error("list_repositories failed", err);
+      set({ repositoriesLoad: { state: "failed", error: String(err) } });
+      return;
+    }
     const restored = loadExpanded(repositories.map((r) => r.id));
     expandedRestored = true;
     // What was expanded or collapsed meanwhile wins.
-    set((s) => ({ repositories, expanded: { ...restored, ...s.expanded } }));
+    set((s) => ({ repositories, repositoriesLoad: { state: "loaded" }, expanded: { ...restored, ...s.expanded } }));
     // Remote discovery must not hold restored viewers behind an unavailable
     // host. Local tabs still need their worktree inventory before hydration.
     const remoteLoads = Promise.all(repositories.filter((r) => r.remote).map((r) => get().loadWorktrees(r.id)));
@@ -592,17 +615,22 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   addRepository: async () => {
-    const path = await open({ directory: true, multiple: false, title: "Add repository or folder" });
-    if (typeof path !== "string") return; // cancelled
-    let found: FoundRepo[];
+    if (get().addStep || get().repositoryChoice) return;
+    let choice: NonNullable<AppState["repositoryChoice"]>;
+    set({ addStep: "choose" });
     try {
-      found = await invoke<FoundRepo[]>("find_repositories", { path });
-    } catch (err) {
-      set({ repositoryChoice: { path, found: [], error: String(err) } });
-      return;
+      const path = await open({ directory: true, multiple: false, title: "Add repository or folder" });
+      if (typeof path !== "string") return; // cancelled
+      set({ addStep: "search" });
+      choice = await invoke<FoundRepo[]>("find_repositories", { path }).then(
+        (found) => ({ path, found }),
+        (err) => ({ path, found: [], error: String(err) }),
+      );
+    } finally {
+      set({ addStep: null });
     }
-    if (found.length) set({ repositoryChoice: { path, found } });
-    else await get().addFolder(path);
+    if (choice.found.length || choice.error !== undefined) set({ repositoryChoice: choice });
+    else await get().addFolder(choice.path);
   },
 
   closeRepositoryChoice: () => set({ repositoryChoice: null }),
@@ -634,8 +662,13 @@ export const useStore = create<AppState>((set, get) => ({
       repositories: [...s.repositories, ...added.filter((r) => !s.repositories.some((x) => x.id === r.id))],
       expanded: { ...s.expanded, ...Object.fromEntries(added.map((r) => [r.id, true])) },
     }));
-    // Not awaited: git takes a while in many repositories.
-    for (const r of added) void get().loadWorktrees(r.id);
+    // Not awaited: git takes a while in many repositories. A few at a time, so that it
+    // doesn't take the whole computer.
+    const waiting = added.map((r) => r.id);
+    const loadNext = async () => {
+      for (let id = waiting.shift(); id !== undefined; id = waiting.shift()) await get().loadWorktrees(id);
+    };
+    void Promise.all(Array.from({ length: LOADS_AT_ONCE }, loadNext)).then(() => get().refreshStatuses());
     return failed;
   },
 
@@ -874,15 +907,16 @@ export const useStore = create<AppState>((set, get) => ({
   listBranches: (repoId) => invoke<string[]>(get().repositories.find((r) => r.id === repoId)?.remote ? "remote_list_branches" : "list_branches", { repoId }),
 
   deleteWorktree: async (repoId, worktreePath) => {
-    if (get().removal) return;
+    if (get().removal || get().checkingRemoval || get().confirmState) return;
     const wt = (get().worktrees[repoId] ?? []).find((w) => w.path === worktreePath);
     if (!wt || wt.isPrimary) {
       get().pushToast("Couldn't remove worktree: Select a linked worktree to remove.");
       return;
     }
     const remote = isRemoteRepo(get(), repoId);
+    set({ checkingRemoval: wt.id });
     const removal = await checkRemoval(wt);
-    if (get().removal) return; // the button was pressed twice
+    set({ checkingRemoval: null });
     if (removal.error || removal.check?.refused || removal.check?.blockers.length) {
       set({ removal });
       return;
@@ -934,7 +968,21 @@ export const useStore = create<AppState>((set, get) => ({
       });
     } catch (err) {
       const error = String(err);
-      set({ removal: remote ? { worktree: wt, check: null, error } : await checkRemoval(wt, { error }) });
+      if (remote) {
+        set({ removal: { worktree: wt, check: null, error } });
+        return;
+      }
+      // Git takes a worktree off its list even if it can't delete all of the folder.
+      await get().loadWorktrees(repoId);
+      const { worktrees, repositoryErrors } = get();
+      const unlisted = !repositoryErrors[repoId] && !worktrees[repoId]?.some((w) => w.id === wt.id);
+      const left = await checkRemoval(wt, { error });
+      set({
+        removal: unlisted && !left.gone ? {
+          worktree: wt, check: null, gone: true,
+          error: `Git no longer lists this worktree, but its folder ${worktreePath} is still there. Look at what is left in it, and delete it yourself if you don't need that. What went wrong: ${error}`,
+        } : left,
+      });
     }
   },
 
@@ -1636,7 +1684,7 @@ async function confirmClosingPanes(tab: TerminalTab, panes: Pane[]): Promise<boo
   const label = labelledTabs(useStore.getState(), tab.worktreeId).find((t) => t.tab === tab)?.label;
   return requestConfirm({
     message: panes.length < tab.panes.length ? `Close this pane of "${label}"?` : `Close "${label}"?`,
-    detail: state ? `An agent here is ${agentStateLabel(state)} — closing ends its session.` : OTHER_PROGRAM_ENDS,
+    detail: state ? `An agent here is ${state === "awaiting" ? "waiting for your input" : "working"} — closing ends its session.` : OTHER_PROGRAM_ENDS,
     confirmLabel: "Close",
     danger: true,
     dontAskKey: "close-running-tab",

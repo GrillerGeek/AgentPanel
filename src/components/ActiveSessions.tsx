@@ -5,7 +5,6 @@ import { ariaShortcut, withShortcut } from "../lib/shortcuts";
 import { focusWhenGone } from "../lib/useFocusTrap";
 import { useShortcuts } from "../lib/useShortcuts";
 import {
-  agentStateLabel,
   panesNeedAttention,
   sessionState,
   sessionStatusText,
@@ -89,7 +88,7 @@ export function ActiveSessions() {
                 title={
                   (imported ? `${imported.title}\n${imported.attachment!.machine} / ${imported.attachment!.session} / ${imported.cwd}` : repo ? `${repo} / ${branch}` : worktreeId) +
                   (terminalCount && `, ${terminalCount}`) +
-                  (state ? ` — ${agentStateLabel(state)}` : "")
+                  (state ? ` — ${sessionStatusText(state)}` : "")
                 }
               >
                 <StatusIcon state={state} />

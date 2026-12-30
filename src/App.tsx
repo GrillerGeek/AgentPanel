@@ -327,8 +327,9 @@ function App() {
       if (!mode) return;
       e.preventDefault();
       e.stopPropagation();
-      // A question is always on top, so the palette would open behind it.
-      if (useStore.getState().confirmState) return;
+      // These are always on top, so the palette would open behind them.
+      const { confirmState, removal, repositoryChoice } = useStore.getState();
+      if (confirmState || removal || repositoryChoice) return;
       setPaletteMode((cur) => (cur === mode ? null : mode));
     };
     window.addEventListener("keydown", onKey, { capture: true });

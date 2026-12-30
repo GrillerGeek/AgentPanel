@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EmptyState, StoreEmptyState } from "./EmptyState";
 import { useStore } from "../state/store";
@@ -20,7 +20,7 @@ beforeEach(() => {
   openWorktreeTerminal.mockReset();
   useStore.setState({
     repositories: [repo("shop")], worktrees: { shop: [wt("main")] }, statuses: {}, repositoryErrors: {},
-    worktreeErrors: {}, closedTabs: [], addRepository, openWorktreeTerminal,
+    worktreeErrors: {}, closedTabs: [], addRepository, openWorktreeTerminal, repositoriesLoad: { state: "loaded" },
     settings: { ...useStore.getState().settings, shortcuts: {} },
   });
 });
@@ -56,6 +56,12 @@ it("shows no more than five", () => {
   expect(openButtons()).toHaveLength(5);
 });
 
+it("tells worktrees with the same name apart, by repository or else by folder", () => {
+  useStore.setState({ repositories: [repo("shop"), repo("web"), { ...repo("web2"), name: "web" }] });
+  render(<EmptyState repositories={3} worktrees={[wt("main"), wt("fix"), wt("main", "web"), wt("main", "web2")]} />);
+  expect(openButtons()).toEqual(["Open main in shop", "Open fix", "Open main in /web/main", "Open main in /web2/main"]);
+});
+
 describe("the palette shortcut", () => {
   it("is shown when one is set", () => {
     render(<EmptyState repositories={1} worktrees={[wt("main")]} />);
@@ -78,6 +84,26 @@ describe("with the app's worktrees", () => {
     });
     render(<StoreEmptyState />);
     expect(openButtons()).toEqual(["Open two", "Open zeta", "Open main", "Open alpha", "Open one"]);
+  });
+
+  it("doesn't say that there is nothing before the repositories are known", () => {
+    useStore.setState({ repositories: [], worktrees: {}, repositoriesLoad: { state: "loading" } });
+    render(<StoreEmptyState />);
+    expect(screen.getByText("Loading repositories…")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing to open yet")).toBeNull();
+    act(() => useStore.setState({ repositoriesLoad: { state: "loaded" } }));
+    expect(screen.getByText("Nothing to open yet")).toBeInTheDocument();
+  });
+
+  it("says why the repositories couldn't be loaded, and tries again", async () => {
+    const real = useStore.getState().loadRepositories;
+    const loadRepositories = vi.fn();
+    useStore.setState({ repositories: [], worktrees: {}, repositoriesLoad: { state: "failed", error: "disk error" }, loadRepositories });
+    render(<StoreEmptyState />);
+    expect(screen.getByText("Couldn't load your repositories: disk error")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(loadRepositories).toHaveBeenCalledOnce();
+    useStore.setState({ loadRepositories: real });
   });
 
   it("says that worktrees are loading", () => {

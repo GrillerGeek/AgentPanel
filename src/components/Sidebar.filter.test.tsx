@@ -17,6 +17,9 @@ const pr = (checks: string): PrInfo => ({ number: 7, state: "OPEN", title: "Fix"
 const tab = (worktreeId: string): TerminalTab =>
   ({ id: `tab ${worktreeId}`, worktreeId, cwd: "/x", title: "x", panes: [{ id: `pane ${worktreeId}` }] });
 
+/** What stands in place of the repositories. */
+const emptyText = () => document.querySelector('.repo-list [role="status"]');
+
 const NAMES = ["asks", "busy", "edited", "plain", "red"];
 
 beforeEach(() => {
@@ -128,15 +131,15 @@ describe("an empty result", () => {
     clean();
     render(<Sidebar />);
     await userEvent.click(toggle("Needs attention"));
-    expect(screen.getByRole("status")).toHaveTextContent("Nothing needs you right now.");
+    expect(emptyText()).toHaveTextContent("Nothing needs you right now.");
     await userEvent.click(toggle("Uncommitted"));
-    expect(screen.getByRole("status")).toHaveTextContent("No matches.");
+    expect(emptyText()).toHaveTextContent("No matches.");
     await userEvent.click(toggle("Needs attention"));
-    expect(screen.getByRole("status")).toHaveTextContent("No uncommitted changes.");
+    expect(emptyText()).toHaveTextContent("No uncommitted changes.");
     await userEvent.click(toggle("Uncommitted"));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(emptyText()).toBeNull();
     await userEvent.type(search(), " zzz ");
-    expect(screen.getByRole("status")).toHaveTextContent('Nothing matches "zzz".');
+    expect(emptyText()).toHaveTextContent('Nothing matches "zzz".');
   });
 
   it.each([
@@ -150,7 +153,7 @@ describe("an empty result", () => {
     setUp();
     render(<Sidebar />);
     await userEvent.click(toggle(filter));
-    expect(screen.getByRole("status")).toHaveTextContent(UNSURE);
+    expect(emptyText()).toHaveTextContent(UNSURE);
   });
 
   it("does not wait for what is never looked up: a folder's status and a remote pull request", async () => {
@@ -162,7 +165,7 @@ describe("an empty result", () => {
     });
     render(<Sidebar />);
     await userEvent.click(toggle("Needs attention"));
-    expect(screen.getByRole("status")).toHaveTextContent("Nothing needs you right now.");
+    expect(emptyText()).toHaveTextContent("Nothing needs you right now.");
   });
 
   it("points to Sessions when a terminal outside the repositories needs you", async () => {
@@ -170,6 +173,6 @@ describe("an empty result", () => {
     useStore.setState({ terminals: [tab("imported")], agentStatus: { "pane imported": "awaiting" } });
     render(<Sidebar />);
     await userEvent.click(toggle("Needs attention"));
-    expect(screen.getByRole("status")).toHaveTextContent("Nothing here needs you. See Sessions above.");
+    expect(emptyText()).toHaveTextContent("Nothing here needs you. See Sessions above.");
   });
 });

@@ -96,6 +96,35 @@ describe("window layout", () => {
   });
 });
 
+describe("under the dialogs that remove a worktree or add repositories", () => {
+  const worktree = { id: "/wt1", repoId: "r", path: "/wt1", name: "feature", branch: "feature", isPrimary: false };
+  const check = { blockers: [{ path: ".env", kind: "ignored" as const }], files: [], noCommit: null, branch: "feature", refused: null };
+  afterEach(() => act(() => useStore.setState({ removal: null, repositoryChoice: null })));
+
+  it.each([
+    ["the question about files", { removal: { worktree, check } }],
+    ["a removal that runs", { removal: { worktree, check: null, busy: "remove" as const } }],
+    ["the found repositories", { repositoryChoice: { path: "/code", found: [{ path: "/code/api", name: "api", added: false }] } }],
+  ])("shortcuts open no palette and touch no terminal: %s", async (_, state) => {
+    forgetPanes(); // or closing would ask first
+    act(() => useStore.setState({
+      ...state,
+      closedTabs: [{ worktreeId: "/wt1", cwd: "/wt1", title: "old" }],
+      worktrees: { r: [worktree] },
+    }));
+    const dialog = screen.getByRole("dialog");
+    const before = s().terminals;
+    const keys = [["P", true], ["p", false], ["w", false], ["t", false], ["T", true]] as const;
+    for (const [key, shiftKey] of keys) {
+      await act(async () => { fireEvent.keyDown(document.activeElement!, { key, ctrlKey: true, shiftKey }); });
+    }
+    await new Promise((r) => setTimeout(r)); // the palette loads when it is first opened
+    expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+    expect(s().terminals).toBe(before);
+    expect(s().confirmState).toBeNull();
+  });
+});
+
 describe("the palette over Settings", () => {
   it("is on top, and Escape closes only it, so Settings stays open", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));

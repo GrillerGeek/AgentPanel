@@ -10,7 +10,7 @@ type Row = [symbol: ReactNode, name: string, meaning: string];
 const AGENT_MEANINGS: Record<SessionState, string> = {
   awaiting: "the agent waits for an answer",
   running: "the agent is busy",
-  finished: "and you have not looked at it yet",
+  finished: "the agent is done and you have not looked at it yet",
   failed: "the agent reported an error",
   idle: "nothing new is happening",
   disconnected: "the connection to the terminal is lost",
@@ -18,12 +18,13 @@ const AGENT_MEANINGS: Record<SessionState, string> = {
   unknown: "nothing is known yet, or the program does not report it",
 };
 
-const GROUPS: { title: string; rows: Row[] }[] = [
+const GROUPS: { title: string; rows: Row[]; note?: string }[] = [
   {
     title: "Agents, in sessions and tabs",
     rows: (Object.keys(AGENT_MEANINGS) as SessionState[]).map(
       (state): Row => [<StatusIcon state={state} />, sessionStatusText(state), AGENT_MEANINGS[state]],
     ),
+    note: `${sessionStatusText("disconnected")}, ${sessionStatusText("exited")} and ${sessionStatusText("unknown")} have the same symbol. The words in the session or in the tab's tooltip say which it is.`,
   },
   {
     title: "Pull requests",
@@ -50,7 +51,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
 export function SymbolsHelp({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="What the symbols mean" onClose={onClose} width={440} footer={<Button onClick={onClose}>Close</Button>}>
-      {GROUPS.map(({ title, rows }) => (
+      {GROUPS.map(({ title, rows, note }) => (
         <section key={title} className="symbols">
           <h3>{title}</h3>
           <ul className="row-list" role="list">
@@ -61,6 +62,7 @@ export function SymbolsHelp({ onClose }: { onClose: () => void }) {
               </li>
             ))}
           </ul>
+          {note && <p>{note}</p>}
         </section>
       ))}
     </Dialog>

@@ -42,6 +42,14 @@ it("opens on click and covers every agent status, uncommitted files and commits 
   for (const name of names) expect(within(dialog).getByText(name, { selector: "strong" })).toBeVisible();
 });
 
+it("reads as sentences, and says how to tell the states with the same symbol apart", async () => {
+  const dialog = await open();
+  expect(dialog).toHaveTextContent("Finished: the agent is done and you have not looked at it yet");
+  expect(dialog).toHaveTextContent(
+    "Disconnected, Exited and No status have the same symbol. The words in the session or in the tab's tooltip say which it is.",
+  );
+});
+
 it.each([
   ["Escape", () => userEvent.keyboard("{Escape}")],
   ["a click beside it", async () => { fireEvent.click(document.querySelector(".palette-backdrop")!); }],

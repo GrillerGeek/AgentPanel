@@ -23,7 +23,9 @@ function OpenDialog({ choice: { path, found, error } }: { choice: Choice }) {
   const addFolder = useStore((s) => s.addFolder);
   const addRepositories = useStore((s) => s.addRepositories);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [busy, setBusy] = useState(false);
+  /** how many are being added */
+  const [adding, setAdding] = useState(0);
+  const busy = adding > 0;
   const [failures, setFailures] = useState<string[]>([]);
   const allRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -47,10 +49,10 @@ function OpenDialog({ choice: { path, found, error } }: { choice: Choice }) {
   };
 
   const add = async () => {
-    setBusy(true);
+    setAdding(chosen.length);
     setFailures([]);
     const failed = await addRepositories(chosen);
-    setBusy(false);
+    setAdding(0);
     if (failed.length) setFailures(failed);
     else close();
   };
@@ -84,6 +86,7 @@ function OpenDialog({ choice: { path, found, error } }: { choice: Choice }) {
         </>
       }
     >
+      <div className="visually-hidden" role="status">{busy ? `Adding ${count(adding)}…` : ""}</div>
       {failures.length > 0 && (
         <div ref={failureRef} className="commit-error" role="alert" tabIndex={-1}>
           Couldn't add {count(failures.length)}:

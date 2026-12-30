@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Sidebar } from "./Sidebar";
 import { useStore } from "../state/store";
@@ -28,6 +28,7 @@ beforeEach(() => {
     prs: {},
     terminals: [],
     activeTabId: null,
+    repositoriesLoad: { state: "loaded" },
     deleteWorktree,
   });
 });
@@ -64,6 +65,69 @@ describe("worktree rows", () => {
     expect(remove).toHaveAttribute("title", expect.stringContaining("Remove worktree feat/x in shop-api"));
     await userEvent.click(remove);
     expect(deleteWorktree).toHaveBeenCalledExactlyOnceWith("shop-api", "/shop-api/feat/x");
+  });
+});
+
+describe("while something runs", () => {
+  afterEach(() => useStore.setState({ checkingRemoval: null, addStep: null }));
+
+  it("shows and announces which worktree is checked before its removal, and keeps the focus there", async () => {
+    render(<Sidebar />);
+    const remove = button("Remove worktree feat/x in shop-api");
+    remove.focus();
+    act(() => useStore.setState({ checkingRemoval: "shop-api/feat/x" }));
+    expect(screen.getByRole("status")).toHaveTextContent('Checking what removing worktree "feat/x" would delete…');
+    expect(remove).toHaveAttribute("aria-disabled", "true");
+    expect(remove).toHaveTextContent("…");
+    expect(remove).toHaveFocus();
+    act(() => useStore.setState({ checkingRemoval: null }));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(remove).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("shows and announces that a folder is searched", () => {
+    render(<Sidebar />);
+    act(() => useStore.setState({ addStep: "choose" }));
+    expect(button("Add")).not.toHaveAttribute("aria-disabled");
+    act(() => useStore.setState({ addStep: "search" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Looking for repositories in the folder…");
+    expect(button("Searching…")).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("before the repositories are known", () => {
+  const loadRepositories = vi.fn();
+  const real = useStore.getState().loadRepositories;
+  beforeEach(() => {
+    loadRepositories.mockReset();
+    useStore.setState({ repositories: [], worktrees: {}, loadRepositories, repositoriesLoad: { state: "loading" } });
+  });
+  afterEach(() => useStore.setState({ loadRepositories: real, repositoriesLoad: { state: "loaded" } }));
+
+  it("says that they load, and welcomes only someone who has none", () => {
+    render(<Sidebar />);
+    expect(screen.getByText("Loading repositories…")).toBeInTheDocument();
+    expect(screen.queryByText("Run AI coding agents in parallel.")).toBeNull();
+    act(() => useStore.setState({ repositoriesLoad: { state: "loaded" } }));
+    expect(screen.queryByText("Loading repositories…")).toBeNull();
+    expect(screen.getByText("Run AI coding agents in parallel.")).toBeInTheDocument();
+  });
+
+  it("says why they couldn't be loaded, and tries again without losing the focus", async () => {
+    useStore.setState({ repositoriesLoad: { state: "failed", error: "disk error" } });
+    render(<Sidebar />);
+    expect(screen.getByText("Couldn't load your repositories: disk error")).toHaveAttribute("role", "status");
+    expect(screen.queryByText("Run AI coding agents in parallel.")).toBeNull();
+    loadRepositories.mockImplementation(async () => {
+      useStore.setState({ repositoriesLoad: { state: "loading", error: "disk error" } });
+    });
+    await userEvent.click(button("Try again"));
+    expect(screen.getByText("Loading repositories…")).toBeInTheDocument();
+    expect(button("Try again")).toHaveFocus();
+    await userEvent.click(button("Try again"));
+    expect(loadRepositories).toHaveBeenCalledTimes(1);
+    act(() => useStore.setState({ repositories: [repo("shop-api")], repositoriesLoad: { state: "loaded" } }));
+    await waitFor(() => expect(document.querySelector(".sidebar")).toContainElement(document.activeElement as HTMLElement));
   });
 });
 

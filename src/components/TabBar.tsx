@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useStore, selectActiveWorktreeId, sessionName, worktreeLabels } from "../state/store";
-import { agentStateLabel, sessionState, sessionStatusText } from "../state/activity";
+import { sessionState, sessionStatusText } from "../state/activity";
 import { focusActiveTerminal, keepFocusWhenShown } from "../lib/focusRegions";
 import { IS_MAC } from "../lib/platform";
 import { ariaShortcut, formatShortcut, settingsTitle, withShortcut } from "../lib/shortcuts";
@@ -395,7 +395,7 @@ export function TabBar({
                 data-tabid={t.id}
                 className={`tab ${t.id === activeTabId ? "active" : ""}`}
                 style={t.color ? { boxShadow: `inset 3px 0 0 0 ${t.color}` } : undefined}
-                title={t.cwd + (tabState ? ` — ${agentStateLabel(tabState)}` : "") + `  ·  right-click or press ${formatShortcut("F2", IS_MAC)} to rename / color`}
+                title={t.cwd + (tabState ? ` — ${sessionStatusText(tabState)}` : "") + `  ·  right-click or press ${formatShortcut("F2", IS_MAC)} to rename / color`}
                 onMouseDown={(e) => e.preventDefault()} // a click leads to the terminal, not to the tab
                 onClick={() => onClickTab(t.id)}
                 onContextMenu={(e) => {

@@ -71,13 +71,25 @@ describe("expanded repositories across starts", () => {
     expect(saved()).toEqual({ r1: true, r2: true });
   });
 
-  it("keeps what is saved when the repositories can't be loaded", async () => {
+  it("keeps what is saved when the repositories can't be loaded, until trying again works", async () => {
     save({ r1: true });
-    const store = await start(async () => { throw "disk error"; });
-    await expect(store.getState().loadRepositories()).rejects.toBe("disk error");
+    localStorage.setItem("agentpanel.session", '{"tabs":[{"worktreeId":"/r1","cwd":"/r1","title":"a","paneIds":["p1"]}],"activeIndex":0}');
+    let list = async (): Promise<unknown> => { throw "disk error"; };
+    const store = await start(() => list());
+    expect(store.getState().repositoriesLoad).toEqual({ state: "loading" });
+    await store.getState().loadRepositories();
+    expect(store.getState().repositoriesLoad).toEqual({ state: "failed", error: "disk error" });
     await store.getState().toggleExpand("r2");
     hide();
     expect(saved()).toEqual({ r1: true });
+    expect(localStorage.getItem("agentpanel.session")).toContain('"p1"');
+
+    list = async () => [repo("r1")];
+    const again = store.getState().loadRepositories();
+    expect(store.getState().repositoriesLoad).toEqual({ state: "loading", error: "disk error" });
+    await again;
+    expect(store.getState().repositoriesLoad).toEqual({ state: "loaded" });
+    expect(store.getState().expanded).toMatchObject({ r1: true });
   });
 
   it("starts with everything collapsed when nothing is saved", async () => {

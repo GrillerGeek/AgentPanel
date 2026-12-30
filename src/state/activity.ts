@@ -168,7 +168,7 @@ export function sessionState(
   return other ?? "finished";
 }
 
-/** What a session row says about its agent. */
+/** The name of a state, wherever the app shows one: rows, tabs, tooltips and the legend. */
 export function sessionStatusText(state: SessionState | null): string {
   switch (state) {
     case "finished": return "Finished";
@@ -180,24 +180,6 @@ export function sessionStatusText(state: SessionState | null): string {
     case "disconnected": return "Disconnected";
     case "unknown":
     case null: return "No status";
-  }
-}
-
-/** Short human label for tooltips. */
-export function agentStateLabel(state: SessionState): string {
-  switch (state) {
-    case "finished": return "finished";
-    case "unknown": return "status not reported";
-    case "disconnected": return "disconnected — reconnect to inspect";
-    case "failed": return "agent reported an error";
-    case "awaiting":
-      return "waiting for input";
-    case "running":
-      return "running";
-    case "exited":
-      return "exited";
-    case "idle":
-      return "idle";
   }
 }
 

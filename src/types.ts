@@ -250,7 +250,7 @@ export interface WorktreeRemoval {
   error?: string;
   /** the commit that was just made */
   committed?: string;
-  /** its folder no longer exists */
+  /** its folder no longer exists, or git no longer lists it: there is no worktree left to work in */
   gone?: boolean;
 }
 

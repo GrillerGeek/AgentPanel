@@ -15,13 +15,16 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
 1. Install AgentPanel using the [platform instructions](../README.md#install). Install Git and
    any agent CLIs you want to use separately.
 2. Click **Add** in the sidebar and choose a local folder. Git repositories show their
-   worktrees; ordinary folders can also have terminals. Adding a folder that is already in
-   your list expands it in the sidebar and tells you so. To add several repositories at once,
-   choose the folder they are in; see [Add several repositories](#add-several-repositories).
+   worktrees; ordinary folders can also have terminals. If you choose a repository or folder that
+   is already in your list, it isn't added twice: AgentPanel expands it in the sidebar and tells you
+   so. To add several repositories at once, choose the folder they are in; see
+   [Add several repositories](#add-several-repositories). While AgentPanel looks through the folder,
+   the button says **Searching…**, and you can't add another one.
 3. Select a worktree to open a terminal. While no terminal is open, the middle of the window offers
    up to five worktrees to open: those whose terminals you closed last since AgentPanel started,
    then others in the order of the sidebar. Before you have added anything, it offers
-   **Add repository** instead. Use **+** in the tab bar for another terminal or the
+   **Add repository** instead. If your list of repositories can't be loaded, AgentPanel says why and
+   offers **Try again**. Use **+** in the tab bar for another terminal or the
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
    buttons run their configured command in the open terminal if it is a Local PTY one that is
@@ -313,6 +316,7 @@ under **Details**.
 Click **Add** and choose a folder that is not a git repository itself but has some directly
 inside it, such as your `code` folder. AgentPanel lists them, sorted by name. Tick the ones
 you want, or **Select all**, and click **Add**; the button says how many will be added.
+You also get this list for such a folder that you have added before.
 Repositories already in your list are ticked and marked **Already added**. If some can't be
 added, the others still are, and the dialog says which failed and why.
 
@@ -443,7 +447,8 @@ no terminals:
 
 AgentPanel looks again right before it deletes the folder, and never forces git. If other files have
 turned up by then, nothing is deleted and you see the new list; terminals that were stopped stay
-stopped.
+stopped. If git can't delete all of the folder, it can take the worktree off its list anyway. The
+dialog then says so, and you delete what is left yourself.
 
 Some worktrees can't be removed here at all, and the dialog says why before anything is stopped or
 committed: one that is locked, with the reason if git has one; one with submodules that are set up;

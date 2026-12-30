@@ -15,6 +15,7 @@ beforeEach(() => {
   useStore.setState({
     worktrees: { "/repo": [wt] }, notes: { [wt.id]: "keep notes" },
     diffComments: { [wt.id]: [] }, diffDrafts: {}, repositories: [], toasts: [], confirmState: null, removal: null,
+    checkingRemoval: null, repositoryErrors: {},
     terminals: [{ id: "t1", worktreeId: wt.id, cwd: wt.path, title: "agent", panes: [{ id: "p1" }] }],
     activeTabId: "t1", paneSessions: { p1: 42 },
   });
@@ -109,7 +110,7 @@ describe("safe worktree removal", () => {
     const checks = [clean, withIgnored];
     vi.mocked(invoke).mockImplementation(async (cmd) => {
       if (cmd === "delete_worktree") throw "changed since preflight";
-      return (cmd === "check_worktree_removal" ? checks.shift() : undefined) as never;
+      return (cmd === "check_worktree_removal" ? checks.shift() : cmd === "list_worktrees" ? [wt] : undefined) as never;
     });
     const removal = useStore.getState().deleteWorktree("/repo", wt.path);
     await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
@@ -133,7 +134,7 @@ describe("safe worktree removal", () => {
     try {
       vi.mocked(invoke).mockImplementation(async (cmd) => {
         if (cmd === "pty_close") throw "cannot stop process";
-        return clean as never;
+        return (cmd === "list_worktrees" ? [wt] : clean) as never;
       });
       const removal = useStore.getState().deleteWorktree("/repo", wt.path);
       await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
@@ -196,6 +197,63 @@ describe("safe worktree removal", () => {
       'Worktree "feature" was not removed, because AgentPanel is still busy with worktree "other". Try again when that is done.',
     );
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  /** Agree to the removal, whose `delete_worktree` fails; git then lists `left`, or fails to. */
+  const failToRemove = async (left: Worktree[] | string, check: RemovalCheck | string) => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "delete_worktree") throw "failed to delete '/repo-wt': Directory not empty";
+      if (cmd === "check_worktree_removal" && typeof check === "string") throw check;
+      if (cmd === "list_worktrees" && typeof left === "string") throw left;
+      return (cmd === "list_worktrees" ? left : cmd === "check_worktree_removal" ? check : undefined) as never;
+    });
+    await useStore.getState().finishRemoval(wt, []);
+    errorLog.mockRestore();
+    return useStore.getState().removal!;
+  };
+
+  it("says what is left when git took the worktree off its list but couldn't delete its folder", async () => {
+    const removal = await failToRemove([], "This directory is not a registered worktree of this repository.");
+    expect(useStore.getState().worktrees["/repo"]).toEqual([]);
+    expect(removal).toMatchObject({ worktree: wt, check: null, gone: true });
+    expect(removal.busy).toBeUndefined();
+    expect(removal.error).toContain("no longer lists this worktree");
+    expect(removal.error).toContain("/repo-wt");
+    expect(removal.error).toContain("Directory not empty");
+    expect(useStore.getState().notes[wt.id]).toBe("keep notes");
+  });
+
+  it("reads the list again after any failure, and asks again if the worktree is still in it", async () => {
+    const removal = await failToRemove([{ ...wt, branch: "other" }], withIgnored);
+    expect(useStore.getState().worktrees["/repo"]).toEqual([{ ...wt, branch: "other" }]);
+    expect(removal).toEqual({ worktree: wt, check: withIgnored, error: "failed to delete '/repo-wt': Directory not empty" });
+  });
+
+  it("doesn't claim that git dropped the worktree when its list can't be read", async () => {
+    const removal = await failToRemove("git is busy", clean);
+    expect(removal.gone).toBeUndefined();
+    expect(removal.error).toBe("failed to delete '/repo-wt': Directory not empty");
+  });
+
+  it("looks at one worktree at a time, so that a second removal can't take the place of the first one's question", async () => {
+    const other = { ...wt, id: "/other", path: "/other", name: "other" };
+    useStore.setState({ worktrees: { "/repo": [wt, other] } });
+    let answer!: (check: RemovalCheck) => void;
+    vi.mocked(invoke).mockImplementation(() => new Promise((resolve) => { answer = resolve as typeof answer; }));
+    const first = useStore.getState().deleteWorktree("/repo", wt.path);
+    expect(useStore.getState().checkingRemoval).toBe(wt.id);
+    await useStore.getState().deleteWorktree("/repo", other.path);
+    await useStore.getState().deleteWorktree("/repo", wt.path);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    answer(clean);
+    await vi.waitFor(() => expect(useStore.getState().confirmState?.message).toBe('Remove worktree "feature"?'));
+    expect(useStore.getState().checkingRemoval).toBeNull();
+    await useStore.getState().deleteWorktree("/repo", other.path); // nor while it is open
+    expect(useStore.getState().confirmState?.message).toBe('Remove worktree "feature"?');
+    expect(invoke).toHaveBeenCalledTimes(1);
+    useStore.getState().resolveConfirm(false);
+    await first;
   });
 
   it("says so and reads the list again when the folder is already gone", async () => {

@@ -37,7 +37,7 @@ beforeEach(() => {
       return repo(path);
     }
   });
-  useStore.setState({ repositories: [repo("/code/site")], worktrees: {}, expanded: {}, terminals: [], toasts: [], repositoryChoice: null });
+  useStore.setState({ repositories: [repo("/code/site")], worktrees: {}, expanded: {}, terminals: [], toasts: [], repositoryChoice: null, addStep: null });
 });
 
 afterEach(cleanup);
@@ -144,4 +144,76 @@ it("shows the first 200 and says so", async () => {
   expect(screen.queryByRole("checkbox", { name: "r200" })).toBeNull();
   await click(box("Select all"));
   button("Add 200 repositories");
+});
+
+it("reads the worktrees of a few at a time, and then the statuses", async () => {
+  const names = Array.from({ length: 30 }, (_, i) => `r${i}`);
+  search = async () => names.map((name) => found(name));
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  let loading = 0;
+  let most = 0;
+  let loaded = 0;
+  const statusAfter: number[] = [];
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "worktree_status") statusAfter.push(loaded);
+    if (cmd !== "list_worktrees") return answer(cmd, args);
+    most = Math.max(most, ++loading);
+    await new Promise((r) => setTimeout(r));
+    loading--;
+    loaded++;
+    const { repoId } = args as { repoId: string };
+    return [{ id: repoId, repoId, path: repoId, name: "main", branch: "main", isPrimary: true }];
+  });
+  await pick();
+  await click(box("Select all"));
+  await click(button("Add 30 repositories"));
+  await vi.waitFor(() => expect(statusAfter).toHaveLength(30));
+  expect(statusAfter).toEqual(names.map(() => 30));
+  expect(most).toBeGreaterThan(1);
+  expect(most).toBeLessThanOrEqual(4);
+});
+
+it("searches one folder at a time, and a second Add does nothing meanwhile", async () => {
+  let finish!: (found: FoundRepo[]) => void;
+  search = () => new Promise((resolve) => { finish = resolve; });
+  vi.mocked(open).mockClear();
+  render(<AddRepositoriesDialog />);
+  const { addRepository } = useStore.getState();
+  const first = addRepository();
+  expect(useStore.getState().addStep).toBe("choose");
+  await addRepository();
+  await vi.waitFor(() => expect(useStore.getState().addStep).toBe("search"));
+  await addRepository();
+  expect(open).toHaveBeenCalledTimes(1);
+  await act(async () => { finish([found("api")]); await first; });
+  expect(useStore.getState().addStep).toBeNull();
+  await addRepository(); // nor while the person chooses among them
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+it("can add again after choosing no folder, or after the search failed", async () => {
+  vi.mocked(open).mockResolvedValueOnce(null);
+  await useStore.getState().addRepository();
+  expect(useStore.getState().addStep).toBeNull();
+  search = async () => { throw "denied"; };
+  await useStore.getState().addRepository();
+  expect(useStore.getState().addStep).toBeNull();
+});
+
+it("announces that they are being added", async () => {
+  await pick();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("");
+  let finish!: () => void;
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "add_repository") await new Promise<void>((resolve) => { finish = resolve; });
+    return answer(cmd, args);
+  });
+  await click(box("web"));
+  await click(button("Add 1 repository"));
+  expect(status.textContent).toBe("Adding 1 repository…");
+  await act(async () => finish());
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

@@ -8,9 +8,11 @@ import {
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { needsAttention, panesNeedAttention, sortWorktrees } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
+import { AddRepositoryButton } from "./AddRepositoryButton";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { PrLink } from "./PrLink";
+import { RepositoriesLoad } from "./RepositoriesLoad";
 import { CheckIcon } from "./StatusIcon";
 import { normalizeBranchName } from "../lib/branchName";
 import { prStateLabel } from "../lib/prState";
@@ -269,6 +271,7 @@ function RepoRow({
   const openWorktreeTerminal = useStore((s) => s.openWorktreeTerminal);
   const removeRepository = useStore((s) => s.removeRepository);
   const deleteWorktree = useStore((s) => s.deleteWorktree);
+  const checkingRemoval = useStore((s) => s.checkingRemoval);
   const requestConfirm = useStore((s) => s.requestConfirm);
 
   const repoLabel = repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
@@ -356,12 +359,13 @@ function RepoRow({
                 )}
                 {!wt.isPrimary && (
                   <button
-                    className="icon-btn row-action"
+                    className={`icon-btn row-action ${checkingRemoval === wt.id ? "checking" : ""}`}
                     aria-label={`Remove worktree ${wt.name} in ${repoLabel}`}
+                    aria-disabled={checkingRemoval !== null || undefined}
                     title={`Remove worktree ${wt.name} in ${repoLabel} (deletes its folder, keeps the branch)`}
                     onClick={() => void deleteWorktree(repo.id, wt.path)}
                   >
-                    <Icon name="close" />
+                    {checkingRemoval === wt.id ? "…" : <Icon name="close" />}
                   </button>
                 )}
               </li>
@@ -437,7 +441,10 @@ function useRepoDrag(): RepoDragHandlers {
 
 export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?: () => void; onShowSymbols?: () => void } = {}) {
   const repositories = useStore((s) => s.repositories);
-  const addRepository = useStore((s) => s.addRepository);
+  const repositoriesLoad = useStore((s) => s.repositoriesLoad);
+  const searchingFolder = useStore((s) => s.addStep === "search");
+  const checkedName = useStore((s) => s.checkingRemoval
+    && Object.values(s.worktrees).flat().find((w) => w.id === s.checkingRemoval)?.name);
   const setAllExpanded = useStore((s) => s.setAllExpanded);
   const toggleExpand = useStore((s) => s.toggleExpand);
   const sortRepositoriesByName = useStore((s) => s.sortRepositoriesByName);
@@ -531,10 +538,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
           >
             <Icon name="help" />
           </button>
-          <Button title="Add a repository or folder" onClick={() => addRepository()}>
-            <Icon name="plus" />
-            Add
-          </Button>
+          <AddRepositoryButton title="Add a repository or folder">Add</AddRepositoryButton>
         </span>
       </div>
       {repositories.length > 0 && (
@@ -566,7 +570,10 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
         </div>
       )}
       <div className="repo-list">
-        {repositories.length === 0 && (
+        {repositoriesLoad.state !== "loaded" && (repositories.length === 0 || repositoriesLoad.error !== undefined) && (
+          <div className="repositories-load"><RepositoriesLoad announce /></div>
+        )}
+        {repositoriesLoad.state === "loaded" && repositories.length === 0 && (
           <div className="first-run">
             <img className="first-run-logo" src={logoIcon} alt="AgentPanel" />
             <p className="first-run-title">Run AI coding agents in parallel.</p>
@@ -586,10 +593,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
                 Start an agent with the <strong>claude</strong> or <strong>codex</strong> button above the terminal.
               </li>
             </ol>
-            <Button variant="primary" onClick={() => addRepository()}>
-              <Icon name="plus" />
-              Add your first repository
-            </Button>
+            <AddRepositoryButton variant="primary">Add your first repository</AddRepositoryButton>
           </div>
         )}
         {results.some((r) => !r.hidden) && (
@@ -619,6 +623,10 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
         <Icon name="machine" />
         Machines &amp; terminals
       </button>
+      <div className="visually-hidden" role="status">
+        {searchingFolder ? "Looking for repositories in the folder…"
+          : checkedName ? `Checking what removing worktree "${checkedName}" would delete…` : ""}
+      </div>
     </aside>
   );
 }

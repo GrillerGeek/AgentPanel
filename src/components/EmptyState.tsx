@@ -2,8 +2,8 @@ import { useId } from "react";
 import { useStore } from "../state/store";
 import { sortWorktrees } from "../state/activity";
 import { useShortcuts } from "../lib/useShortcuts";
-import { Button } from "./Button";
-import { Icon } from "./Icon";
+import { AddRepositoryButton } from "./AddRepositoryButton";
+import { RepositoriesLoad } from "./RepositoriesLoad";
 import { Shortcut } from "./Shortcut";
 import type { Worktree } from "../types";
 
@@ -16,7 +16,6 @@ export function EmptyState({ repositories, worktrees = [], note }: {
   worktrees?: Worktree[];
   note?: string;
 }) {
-  const addRepository = useStore((s) => s.addRepository);
   const openWorktreeTerminal = useStore((s) => s.openWorktreeTerminal);
   const repos = useStore((s) => s.repositories);
   const statuses = useStore((s) => s.statuses);
@@ -29,35 +28,44 @@ export function EmptyState({ repositories, worktrees = [], note }: {
       <div className="empty-state">
         <h2>Nothing to open yet</h2>
         <p>Add a repository or folder to run terminals and agents in it.</p>
-        <Button variant="primary" onClick={() => void addRepository()}>
-          <Icon name="plus" />
-          Add repository
-        </Button>
+        <AddRepositoryButton variant="primary">Add repository</AddRepositoryButton>
       </div>
     );
   }
+
+  const listed = worktrees.slice(0, LISTED);
+  const repoLabel = (wt: Worktree) => {
+    const repo = repos.find((r) => r.id === wt.repoId);
+    return repo && repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
+  };
+  /** With the repository, or if need be the folder, when another one here has the same name. */
+  const openLabel = (wt: Worktree) => {
+    const same = listed.filter((w) => w !== wt && w.name === wt.name);
+    if (!same.length) return `Open ${wt.name}`;
+    const repo = repoLabel(wt);
+    return `Open ${wt.name} in ${repo && !same.some((w) => repoLabel(w) === repo) ? repo : wt.path}`;
+  };
 
   return (
     <div className="empty-state">
       <h2>Open a worktree</h2>
       <p>Select a worktree to open a terminal.</p>
-      {worktrees.length > 0 && (
+      {listed.length > 0 && (
         <ul className="row-list" role="list" aria-label="Worktrees to open">
-          {worktrees.slice(0, LISTED).map((wt, i) => {
-            const repo = repos.find((r) => r.id === wt.repoId);
+          {listed.map((wt, i) => {
             const detail = worktreeErrors[wt.id] ? "Status unavailable" : statuses[wt.id]?.lastCommit;
             return (
               <li key={wt.id}>
                 <button
                   className="empty-worktree"
-                  aria-label={`Open ${wt.name}`}
+                  aria-label={openLabel(wt)}
                   aria-describedby={`${id}${i}`}
                   onClick={() => openWorktreeTerminal(wt)}
                 >
                   <span className="empty-worktree-name">{wt.name}</span>
                   <span id={`${id}${i}`}>
                     <span className="empty-worktree-detail">
-                      {[wt.branch, repo && repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "")].filter(Boolean).join(" · ")}
+                      {[wt.branch, repoLabel(wt)].filter(Boolean).join(" · ")}
                     </span>{" "}
                     {detail && <span className="empty-worktree-detail">{detail}</span>}
                   </span>
@@ -81,9 +89,12 @@ export function EmptyState({ repositories, worktrees = [], note }: {
  *  first, then the rest in the sidebar's order. */
 export function StoreEmptyState() {
   const repositories = useStore((s) => s.repositories);
+  const known = useStore((s) => s.repositoriesLoad.state === "loaded");
   const worktrees = useStore((s) => s.worktrees);
   const repositoryErrors = useStore((s) => s.repositoryErrors);
   const closedTabs = useStore((s) => s.closedTabs);
+
+  if (!known && repositories.length === 0) return <div className="empty-state"><RepositoriesLoad /></div>;
 
   const all = repositories.flatMap((r) => sortWorktrees(worktrees[r.id] ?? []));
   const closed = [...closedTabs].reverse().map((t) => t.worktreeId);

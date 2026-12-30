@@ -202,7 +202,7 @@ body {
   white-space: nowrap;
   cursor: pointer;
 }
-.btn:disabled {
+.btn:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   cursor: default;
 }
@@ -212,7 +212,7 @@ body {
 .btn-quiet {
   color: var(--fg-muted);
 }
-:is(.btn-standard, .btn-quiet):hover:not(:disabled) {
+:is(.btn-standard, .btn-quiet):hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
@@ -221,7 +221,7 @@ body {
   color: var(--accent-fg);
   font-weight: 600;
 }
-.btn-primary:hover:not(:disabled) {
+.btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--accent), var(--fg-strong) 15%);
 }
 .btn-danger {
@@ -916,6 +916,11 @@ kbd {
   color: var(--fg-muted);
   line-height: 1.4;
 }
+.symbols p {
+  margin: 6px 0 0;
+  color: var(--fg-muted);
+  line-height: 1.4;
+}
 .symbols strong {
   font-weight: 500;
   color: var(--fg);
@@ -973,9 +978,15 @@ kbd {
     opacity: 1;
   }
 }
-.row-action:hover {
+.row-action:hover:not([aria-disabled="true"]) {
   background: var(--bg-elevated);
   color: var(--fg-strong);
+}
+.row-action[aria-disabled="true"] {
+  cursor: default;
+}
+.row-action.checking {
+  opacity: 1;
 }
 
 .worktrees {
@@ -1171,6 +1182,16 @@ kbd {
   background: var(--accent);
   color: var(--accent-fg);
   border-color: var(--accent);
+}
+.repositories-load {
+  padding: 8px 12px;
+  color: var(--fg-muted);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.repositories-load p {
+  margin: 0 0 8px;
 }
 .first-run {
   padding: 12px;
