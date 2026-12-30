@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
-import { fuzzyScore, rankCommand } from "../lib/fuzzy";
+import { compareRanks, fuzzyScore, rankCommand } from "../lib/fuzzy";
 import { openInEditor } from "../lib/openInEditor";
 import { panesNeedAttention, sortActiveSessions } from "../state/activity";
 import type { ActionId } from "../lib/shortcuts";
@@ -19,6 +19,8 @@ interface Command {
   group: (typeof GROUPS)[number];
   title: string;
   subtitle?: string;
+  /** the branch or terminal that the title names */
+  name?: string;
   /** what its shortcut is for */
   action?: ActionId;
   run: () => void | Promise<void>;
@@ -127,6 +129,7 @@ export function CommandPalette({
         group: "Sessions",
         id: `session:${wtId}`,
         title: `Go to ${attachment?.title ?? l?.branch ?? "session"}`,
+        name: attachment?.title ?? l?.branch,
         subtitle: attachment ? `${attachment.attachment!.machine} · ${attachment.cwd}` : l?.repo ? `session · ${l.repo}` : "session",
         run: () => setActiveWorktree(wtId),
       });
@@ -134,7 +137,7 @@ export function CommandPalette({
     // Open any worktree (creates/focuses a terminal).
     for (const repo of repositories) {
       for (const wt of worktrees[repo.id] ?? []) {
-        cmds.push({ group: "Worktrees", id: `wt:${wt.id}`, title: `Open ${wt.name}`, subtitle: repo.name, run: () => openWorktreeTerminal(wt) });
+        cmds.push({ group: "Worktrees", id: `wt:${wt.id}`, title: `Open ${wt.name}`, name: wt.name, subtitle: repo.name, run: () => openWorktreeTerminal(wt) });
       }
     }
     // Switch theme.
@@ -186,25 +189,22 @@ export function CommandPalette({
     };
   }, [mode, activeWorktree, remoteActive]);
 
-  // The groups in their order, except that with a query, those with a stronger match
-  // come first (see `rankCommand`): a title before a subtitle before scattered letters.
+  // With a query, the group with the best command comes first (see `rankCommand`).
+  // Without one, or between equals, the groups keep their order.
   const groups = useMemo(() => {
     const ranked = commands
       .flatMap((c) => {
-        const rank = rankCommand(query, c.title, c.subtitle);
-        return rank ? [{ c, ...rank }] : [];
+        const rank = rankCommand(query, c.title, c.subtitle, c.name);
+        return rank ? [{ c, rank }] : [];
       })
-      .sort((a, b) => {
-        const i = a.key.findIndex((n, k) => n !== b.key[k]);
-        return i < 0 ? 0 : b.key[i] - a.key[i];
-      });
+      .sort((a, b) => compareRanks(a.rank, b.rank));
     return GROUPS
       .map((name) => {
         const found = ranked.filter((x) => x.c.group === name);
-        return { name, items: found.map((x) => x.c), strength: Math.max(0, ...found.map((x) => x.strength)) };
+        return { name, items: found.map((x) => x.c), best: found[0]?.rank };
       })
       .filter((g) => g.items.length > 0)
-      .sort((a, b) => b.strength - a.strength);
+      .sort((a, b) => compareRanks(a.best, b.best));
   }, [commands, query]);
   const filtered = groups.flatMap((g) => g.items);
 

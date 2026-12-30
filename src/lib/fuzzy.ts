@@ -21,8 +21,13 @@ export function fuzzyScore(query: string, text: string): number | null {
   return qi === q.length ? score : null;
 }
 
-/** Parts of a name such as "feat/ux-flows" or "Theme:", which can be typed on their own. */
-const parts = (token: string) => [token, ...token.split(/[^\p{L}\p{N}]+/u).filter(Boolean)];
+/** Parts of a name such as "feat/ux-flows" or "Theme:", which can be typed on their own:
+ *  each part, and the name from each part on, as in "ux-flows". */
+const parts = (token: string) => [
+  token,
+  ...token.split(/[^\p{L}\p{N}]+/u).filter(Boolean),
+  ...Array.from(token.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu), (m) => token.slice(m.index)),
+];
 const split = (s: string) => s.toLowerCase().split(/\s+/).filter(Boolean);
 
 /** How well one word of the query matches one of `tokens`: whole above a prefix,
@@ -63,41 +68,52 @@ export function isWordMatch(query: string, text: string): boolean {
 
 const pieces = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
-/** How closely the words of the query stand together in `title`: 3 in order at its
- *  start, 2 in order further on, 1 side by side in another order, else 0. */
-function togetherness(query: string, title: string): number {
+/** How closely the words of the query stand together in `title`, then how near its
+ *  start, both higher the better. Closeness is 2 side by side in order, 1 side by side
+ *  in another order, else 0. In a title that ends in `name`, the words before the
+ *  name count as one, so that "Go to x" and "Open x" are equally near. */
+function placing(query: string, title: string, name?: string): [closeness: number, nearness: number] {
   const words = pieces(query);
   const all = pieces(title);
-  let best = 0;
+  const verb = name === undefined ? 0 : Math.max(0, all.length - pieces(name).length - 1);
+  let best: [number, number] = [0, -all.length];
   for (let i = 0; words.length > 0 && i + words.length <= all.length; i++) {
     const beside = all.slice(i, i + words.length);
-    if (words.every((word, k) => beside[k].startsWith(word))) return i === 0 ? 3 : 2;
-    if (words.every((word) => {
+    const nearness = -Math.max(0, i - verb);
+    if (words.every((word, k) => beside[k].startsWith(word))) return [2, nearness];
+    if (best[0] === 0 && words.every((word) => {
       const at = beside.findIndex((t) => t.startsWith(word));
       return at >= 0 && beside.splice(at, 1).length > 0;
-    })) best = 1;
+    })) best = [1, nearness];
   }
-  return best;
+  return best[0] === 0 ? [0, 0] : best;
 }
 
 /**
  * How a command with this title and subtitle ranks for `query`, or null when it
  * doesn't match (see `matchWords`; the words may be split between the two).
- * `key` is compared number by number, higher first. `strength` is 2 when every
- * word is, or starts, a word of the title, 1 when that takes the subtitle too, and
- * 0 when some letters are scattered.
+ * `name` is what the title calls the thing it goes to, such as a branch.
+ * Compare two results with `compareRanks`.
  */
-export function rankCommand(query: string, title: string, subtitle = ""): { key: number[]; strength: number } | null {
+export function rankCommand(query: string, title: string, subtitle = "", name?: string): number[] | null {
   const text = `${title} ${subtitle}`;
   const score = matchWords(query, text);
   if (score === null) return null;
+  // Typing all of a name asks for that thing, even if it is called "split".
+  const named = Number(query.trim().toLowerCase() === name?.toLowerCase());
   const tier = isWordMatch(query, title) ? 3
     : isWordMatch(query, text) ? 2
     : matchWords(query, title) !== null ? 1 : 0;
-  const inTitle = split(query).filter((word) => isWordMatch(word, title)).length;
   // A word on its own counts for more than the same as part of a name: "settings"
   // means "Open settings…" rather than a repository called settings-service.
   const alone = split(title).map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""));
   const onTheirOwn = split(query).filter((word) => alone.includes(word)).length;
-  return { key: [tier, onTheirOwn, togetherness(query, title), inTitle, score], strength: Math.max(0, tier - 1) };
+  const inTitle = split(query).filter((word) => isWordMatch(word, title)).length;
+  return [named, tier, ...placing(query, title, name), onTheirOwn, inTitle, score];
+}
+
+/** For `sort`: negative when the rank `a` comes before `b`, 0 when they are equal. */
+export function compareRanks(a: number[], b: number[]): number {
+  const i = a.findIndex((n, k) => n !== b[k]);
+  return i < 0 ? 0 : b[i] - a[i];
 }

@@ -204,9 +204,9 @@ describe("new worktree", () => {
 });
 
 describe("what Enter runs", () => {
-  const actions = ["runAgentInActive", "duplicateActiveTerminal", "splitActiveTab"] as const;
+  const actions = ["runAgentInActive", "duplicateActiveTerminal", "splitActiveTab", "setActiveWorktree"] as const;
   const real = Object.fromEntries(actions.map((n) => [n, useStore.getState()[n]]));
-  const run = { runAgentInActive: vi.fn(), duplicateActiveTerminal: vi.fn(), splitActiveTab: vi.fn(), openSettings: vi.fn() };
+  const run = { runAgentInActive: vi.fn(), duplicateActiveTerminal: vi.fn(), splitActiveTab: vi.fn(), setActiveWorktree: vi.fn(), openSettings: vi.fn() };
 
   beforeEach(() => {
     for (const fn of Object.values(run)) fn.mockReset();
@@ -253,5 +253,43 @@ describe("what Enter runs", () => {
   it.each(["shop-api", "settings-service"])("opens settings for settings, with a repository named %s", async (name) => {
     await enter("settings", name);
     expect(run.openSettings).toHaveBeenCalledOnce();
+  });
+
+  describe("with branches named like commands", () => {
+    const branches = ["feat/worktree-new", "fix/terminal-new-tab", "feat/settings-page", "split"];
+    async function enterAmong(query: string) {
+      setSessions(Object.fromEntries(["main", ...branches].map((n) => [n, "idle"])));
+      render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={run.openSettings} onOpenPrDashboard={noop} />);
+      await type(`${query}{Enter}`);
+    }
+
+    it.each([
+      ["new worktree", () => expect(useStore.getState().newWorktreeRequest).toBe("r1")],
+      ["new terminal", () => expect(run.duplicateActiveTerminal).toHaveBeenCalledOnce()],
+      ["new term", () => expect(run.duplicateActiveTerminal).toHaveBeenCalledOnce()],
+      ["settings", () => expect(run.openSettings).toHaveBeenCalledOnce()],
+      ["sett", () => expect(run.openSettings).toHaveBeenCalledOnce()],
+    ])("runs the command for %j", async (query, ran) => {
+      await enterAmong(query);
+      ran();
+      expect(run.setActiveWorktree).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ...branches.map((b) => [b, b]),
+      ["settings-page", "feat/settings-page"],
+      ["worktree-new", "feat/worktree-new"],
+      ["terminal-new", "fix/terminal-new-tab"],
+    ])("goes to the session for %j", async (query, branch) => {
+      await enterAmong(query);
+      expect(run.setActiveWorktree).toHaveBeenCalledWith(`/wt/${branch}`);
+    });
+
+    it("keeps the fixed order without a query", () => {
+      setSessions({ main: "idle", "feat/settings-page": "awaiting" });
+      render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
+      expect(groupHeadings()).toEqual(["Sessions", "Actions", "Worktrees", "Themes"]);
+      expect(titles("Sessions")[0]).toBe("Go to feat/settings-page");
+    });
   });
 });

@@ -177,10 +177,10 @@ and puts you in the branch name field. Shortcuts are shown on the right.
 
 Type any words of what you want, in any order, such as `light github`; all of them have to match.
 A word may leave out letters, as `gthb` does. A single word may also skip from one word to the next,
-as `newterm` does. Under each heading, matches in a name come before those that need the smaller
-text beside it, and words that stand together come before words apart. Headings keep their order,
-except that one where every word you typed is, or starts, a word of a name moves to the top, then
-one where that takes the smaller text too.
+as `newterm` does. The best match is selected first, and its heading moves to the top. A match in a
+name counts for more than one that needs the smaller text beside it, and words side by side, near the
+start, for more than words apart. Type the whole name of a branch to go to it. Between matches that
+are equally good, and before you type, the headings keep the order above.
 
 ### Change settings
 

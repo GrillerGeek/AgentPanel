@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fuzzyScore, isWordMatch, matchWords, rankCommand } from "./fuzzy";
+import { fuzzyScore, compareRanks, isWordMatch, matchWords, rankCommand } from "./fuzzy";
 
 describe("fuzzyScore", () => {
   it("returns 0 for an empty query (matches everything)", () => {
@@ -70,12 +70,10 @@ describe("isWordMatch", () => {
 });
 
 describe("rankCommand", () => {
+  type Named = [title: string, subtitle?: string, name?: string];
   /** Whether the first ranks above the second. */
-  const above = (query: string, a: [string, string?], b: [string, string?]) => {
-    const [x, y] = [a, b].map(([title, subtitle]) => rankCommand(query, title, subtitle)!.key);
-    const i = x.findIndex((n, k) => n !== y[k]);
-    return i >= 0 && x[i] > y[i];
-  };
+  const above = (query: string, a: Named, b: Named) =>
+    compareRanks(rankCommand(query, ...a)!, rankCommand(query, ...b)!) < 0;
 
   it("ranks a title match above a subtitle match", () => {
     expect(above("new terminal", ["New terminal (current worktree)"], ["Start claude", "in a new terminal"])).toBe(true);
@@ -90,16 +88,24 @@ describe("rankCommand", () => {
     expect(above("new worktree", ["New worktree in shop-api…"], ["New terminal (current worktree)"])).toBe(true);
     expect(above("new work", ["New worktree"], ["Worktree, new"])).toBe(true);
     expect(above("new work", ["New worktree"], ["A new worktree"])).toBe(true);
+    expect(above("close term", ["Close terminals"], ["Close the other term"])).toBe(true);
+  });
+
+  it("counts the words before a branch's name as one", () => {
+    const session: Named = ["Go to feat/login", "", "feat/login"];
+    const worktree: Named = ["Open feat/login", "", "feat/login"];
+    expect(compareRanks(rankCommand("log", ...session)!, rankCommand("log", ...worktree)!)).toBe(0);
+  });
+
+  it("ranks the command that is named exactly what was typed first", () => {
+    expect(above("split", ["Go to split", "", "split"], ["Split: second terminal"])).toBe(true);
   });
 
   it("ranks a word on its own above the same as part of a name", () => {
     expect(above("settings", ["Open settings…"], ["New worktree in settings-service…"])).toBe(true);
   });
 
-  it("gives how strong a match is, for the order of the groups", () => {
-    expect(rankCommand("main", "Go to main")!.strength).toBe(2);
-    expect(rankCommand("shop", "Go to main", "shop-api")!.strength).toBe(1);
-    expect(rankCommand("mn", "Go to main")!.strength).toBe(0);
+  it("is null when a word is missing", () => {
     expect(rankCommand("zz", "Go to main")).toBeNull();
   });
 });
