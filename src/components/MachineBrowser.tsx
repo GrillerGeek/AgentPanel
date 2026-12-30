@@ -60,9 +60,11 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
       <form onSubmit={(e) => { e.preventDefault(); void refresh(); }} className="machine-endpoint">
         <HerdrExecutableField label="Herdr executable" value={endpoint.executable}
           onChange={(executable) => setEndpoint((current) => ({ ...current, executable }))} />
-        <label>Local core session<input className="settings-input" value={endpoint.session}
-          onChange={(e) => setEndpoint({ ...endpoint, session: e.target.value })} /></label>
-        <Button variant="primary" type="submit" disabled={busy || adding}>{busy ? "Loading…" : "Refresh terminals"}</Button>
+        <div className="machine-session">
+          <label>Local core session<input className="settings-input" value={endpoint.session}
+            onChange={(e) => setEndpoint({ ...endpoint, session: e.target.value })} /></label>
+          <Button variant="primary" type="submit" disabled={busy || adding}>{busy ? "Loading…" : "Refresh terminals"}</Button>
+        </div>
       </form>
       <p className="machine-help">Configure machines and sign in through Herdr/OpenSSH, then refresh here. Remote files, worktrees, and editor actions are unavailable for attachments.</p>
       {error && <p role="alert">Could not refresh: {error}. Any inventory below is stale.</p>}

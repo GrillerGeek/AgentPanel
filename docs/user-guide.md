@@ -135,7 +135,8 @@ added or removed worktrees or branches, choose **Refresh repositories** (the cir
 list). It reads every repository's worktrees again, then their statuses and pull requests. What is
 expanded, the order and the filters stay as they are, and so do open terminals, notes and review
 comments, also those of a worktree that is gone. A repository that can't be read keeps what was
-listed and says why. A worktree whose folder you deleted by hand stays listed until you run
+listed and says why; with nothing listed, it shows only the reason, and **New worktree** comes back once
+it can be read. A worktree whose folder you deleted by hand stays listed until you run
 `git worktree prune` in the repository, then choose **Refresh repositories** again.
 
 Type in **Filter repositories** to find a repository or branch by name. If nothing matches, the list
@@ -482,8 +483,8 @@ no terminals:
   them elsewhere, or let git see them again, in a terminal first.
 - **Files that git ignores**, such as `.env` or `node_modules`: choose **Delete these files and
   remove** only if you don't need them, as they can't be restored. An ignored folder is listed once,
-  and everything in it is deleted. If there are more than 20, **Show all** lists the rest. After a
-  commit, AgentPanel asks about these files separately.
+  and everything in it is deleted. If there are more than 20, **Show all** makes the list longer and
+  goes to the first of the rest. After a commit, AgentPanel asks about these files separately.
 - **Open terminal** goes to the worktree's terminal, to sort it out yourself. **Cancel** keeps
   everything. While a commit runs, **Cancel** keeps the worktree, but the commit still finishes.
 

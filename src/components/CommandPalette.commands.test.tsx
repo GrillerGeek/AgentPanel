@@ -167,6 +167,16 @@ describe("new worktree", () => {
     expect(screen.queryByText("New worktree in docs…")).toBeNull();
   });
 
+  it("is not offered while the repository's worktrees can't be read, as in the sidebar", () => {
+    useStore.setState({ worktrees: { r1: [] }, repositoryErrors: { r1: "fatal: made up" } });
+    const { rerender } = render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
+    expect(screen.queryByText("New worktree in shop-api…")).toBeNull();
+    act(() => useStore.setState({ worktrees: { r1: [worktree("main")] } }));
+    rerender(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
+    expect(screen.getByText("New worktree in shop-api…")).toBeInTheDocument();
+    useStore.setState({ repositoryErrors: {} });
+  });
+
   it("expands the repository and focuses the branch name", async () => {
     render(<Harness />);
     await choose();

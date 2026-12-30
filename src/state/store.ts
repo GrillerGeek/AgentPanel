@@ -1713,6 +1713,10 @@ export const useStore = create<AppState>((set, get) => ({
   },
 }));
 
+/** Whether a repository's worktrees couldn't be read and none are listed from before. */
+export const worktreesUnread = (s: Pick<AppState, "repositoryErrors" | "worktrees">, repoId: string) =>
+  !!s.repositoryErrors[repoId] && !s.worktrees[repoId]?.length;
+
 const isRemoteRepo = (s: AppState, repoId: string) => !!s.repositories.find((r) => r.id === repoId)?.remote;
 
 /** Look at what removing a worktree would lose. Never fails: `error` then says why it
