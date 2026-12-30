@@ -9,12 +9,9 @@ import { CheckSetting, Field, Group, SelectSetting } from "./fields";
 const schemes = (variant: "dark" | "light") =>
   SCHEMES.filter((s) => s.variant === variant).map((s) => <option key={s.slug} value={s.slug}>{s.name}</option>);
 
-const FONT_SIZE = { min: 8, max: 32 };
-
 export function Appearance() {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
-  const pushToast = useStore((s) => s.pushToast);
   const [fonts, setFonts] = useState<string[]>([]);
   const fontsId = useId();
 
@@ -51,10 +48,10 @@ export function Appearance() {
       <NumberField
         label="Font size"
         value={settings.fontSize}
-        {...FONT_SIZE}
+        min={8}
+        max={32}
         hint="Size of the text in terminals, 8 to 32 px."
         onCommit={(fontSize) => updateSettings({ fontSize })}
-        onDiscard={() => pushToast(`Font size stays at ${settings.fontSize}. Enter ${FONT_SIZE.min} to ${FONT_SIZE.max}.`)}
       />
       <CheckSetting label="Wrap long lines in Review" checked={settings.wrapDiff}
         onChange={(wrapDiff) => updateSettings({ wrapDiff })} help="With this off, long lines scroll sideways." />

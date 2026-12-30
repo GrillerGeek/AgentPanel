@@ -339,6 +339,7 @@ pub fn run() {
             commands::updater_supported,
             watcher::set_watched_paths,
             shells::list_shells,
+            shells::check_shell,
             fonts::list_fonts,
             bench_requested,
             write_bench,

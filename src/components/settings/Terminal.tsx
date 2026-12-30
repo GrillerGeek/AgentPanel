@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { parseInjectedEnv } from "../../lib/env";
 import { useStore } from "../../state/store";
 import type { ShellInfo } from "../../types";
 import { Button } from "../Button";
 import { EnvironmentSetting } from "./EnvironmentSetting";
 import { HerdrSettings } from "./HerdrSettings";
-import { CheckSetting, Group, SelectSetting, TextSetting } from "./fields";
+import { CheckSetting, dropDraft, Group, SelectSetting, TextSetting } from "./fields";
 
 const CUSTOM = "__custom__";
 /** Empty shell = let the backend pick the platform default (PowerShell on
@@ -19,6 +20,15 @@ function shellMatches(detectedPath: string, saved: string): boolean {
   if (norm(detectedPath) === norm(saved)) return true;
   const base = detectedPath.split(/[\\/]/).pop() ?? detectedPath;
   return norm(base) === norm(saved);
+}
+
+const PATH_LABEL = "Path to the shell";
+
+/** Why a new terminal couldn't start this shell, or null. The app only looks for it, and doesn't run it. */
+function checkShell(text: string): Promise<string | null> | null {
+  const shell = text.trim();
+  const { env } = parseInjectedEnv(useStore.getState().settings.terminalEnv);
+  return shell === SYSTEM_DEFAULT ? null : invoke<string | null>("check_shell", { shell, env });
 }
 
 function ShellSetting() {
@@ -47,7 +57,9 @@ function ShellSetting() {
         value={custom ? CUSTOM : shell === SYSTEM_DEFAULT ? SYSTEM_DEFAULT : detected?.path ?? CUSTOM}
         onChange={(value) => {
           setChoseCustom(value === CUSTOM);
-          if (value !== CUSTOM) updateSettings({ shell: value });
+          if (value === CUSTOM) return;
+          dropDraft(PATH_LABEL);
+          updateSettings({ shell: value });
         }}
         help="Only new terminals use it."
       >
@@ -56,7 +68,7 @@ function ShellSetting() {
         <option value={CUSTOM}>Custom…</option>
       </SelectSetting>
       {custom && (
-        <TextSetting label="Path to the shell" value={shell} placeholder="full path to a shell executable"
+        <TextSetting label={PATH_LABEL} value={shell} placeholder="full path to a shell executable" check={checkShell}
           onCommit={(v) => updateSettings({ shell: v.trim() })} help="Leave this empty to use the system default." />
       )}
     </>

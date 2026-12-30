@@ -22,14 +22,38 @@ describe("SettingsDialog font size", () => {
     expect(useStore.getState().settings.fontSize).toBe(20);
   });
 
-  it("says so when Escape closes Settings with a size that can't be used", async () => {
-    useStore.setState((s) => ({ settings: { ...s.settings, fontSize: 14 }, toasts: [] }));
-    render(<SettingsDialog onClose={vi.fn()} />);
-    const field = screen.getByRole("spinbutton", { name: "Font size" });
-    await userEvent.clear(field);
-    await userEvent.type(field, "2{Escape}");
-    expect(useStore.getState().settings.fontSize).toBe(14);
-    expect(useStore.getState().toasts.map((t) => t.message)).toEqual(["Font size stays at 14. Enter 8 to 32."]);
+  describe.each([["2"], ["99"], ["100"], [""]])("typed as '%s'", (text) => {
+    const size = () => useStore.getState().settings.fontSize;
+    const toasts = () => useStore.getState().toasts.map((t) => t.message);
+    const type = async () => {
+      useStore.setState((s) => ({ settings: { ...s.settings, fontSize: 14 }, toasts: [] }));
+      const { unmount } = render(<SettingsDialog onClose={() => unmount()} />);
+      const field = screen.getByRole("spinbutton", { name: "Font size" });
+      await userEvent.clear(field);
+      if (text) await userEvent.type(field, text);
+      return field;
+    };
+
+    it.each([["blur", () => userEvent.tab()], ["Enter", () => userEvent.keyboard("{Enter}")]])("keeps the size on %s, and says why in place", async (_, finish) => {
+      const field = await type();
+      await finish();
+      expect(size()).toBe(14);
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a number from 8 to 32.");
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(/^Enter a number from 8 to 32\./);
+      expect(toasts()).toEqual([]);
+    });
+
+    it.each([
+      ["Escape", () => userEvent.keyboard("{Escape}")],
+      ["Done", () => userEvent.click(screen.getByRole("button", { name: "Done" }))],
+      ["another section", () => userEvent.click(screen.getByRole("tab", { name: "About" }))],
+    ])("keeps the size after %s, and a message names the field", async (_, leave) => {
+      await type();
+      await leave();
+      expect(size()).toBe(14);
+      expect(toasts()).toEqual(["Font size wasn't changed. Enter a number from 8 to 32."]);
+    });
   });
 });
 

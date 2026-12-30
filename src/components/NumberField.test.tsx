@@ -38,14 +38,21 @@ describe("NumberField", () => {
     expect(onCommit).not.toHaveBeenCalledWith(2);
   });
 
-  it("limits out-of-range values and restores empty ones on blur", async () => {
-    render(element(14));
-    await type("99");
+  it.each(["99", "2", ""])("keeps the value when '%s' is left in it, and says why", async (text) => {
+    render(<Stored />);
+    await type(text);
     await userEvent.tab();
-    expect(onCommit).toHaveBeenLastCalledWith(32);
-    await type("");
-    await userEvent.tab();
-    expect(field()).toHaveValue(14);
+    expect(onCommit.mock.lastCall?.[0] ?? 14).toBe(14); // "99" passes through 9
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a number from 8 to 32.");
+    await type("20");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onCommit).toHaveBeenLastCalledWith(20);
+  });
+
+  it("goes back to the value from before when a number in range is typed on into one that isn't", async () => {
+    render(<Stored />);
+    await type("100");
+    expect(onCommit.mock.calls).toEqual([[10], [14]]);
   });
 
   it("commits an in-range value while typing", async () => {
@@ -54,20 +61,12 @@ describe("NumberField", () => {
     expect(onCommit).toHaveBeenLastCalledWith(20);
   });
 
-  it.each([["99", 32], ["2", 8]])("shows the limited value after typing %s", async (text, limited) => {
+  it("finishes on Enter without leaving the field", async () => {
     render(<Stored />);
-    await type(text);
-    await userEvent.tab();
-    expect(onCommit).toHaveBeenLastCalledWith(limited);
-    expect(field()).toHaveValue(limited);
-  });
-
-  it("commits on Enter without leaving the field", async () => {
-    render(<Stored />);
-    await type("99");
+    await type("17.6");
     await userEvent.keyboard("{Enter}");
-    expect(onCommit).toHaveBeenLastCalledWith(32);
-    expect(field()).toHaveValue(32);
+    expect(onCommit).toHaveBeenLastCalledWith(18);
+    expect(field()).toHaveValue(18);
     expect(field()).toHaveFocus();
   });
 
@@ -80,25 +79,15 @@ describe("NumberField", () => {
     expect(field()).toHaveValue(18);
   });
 
-  it("restores the current value when the text is not a number", async () => {
-    render(element(14));
-    fireEvent.change(field(), { target: { value: "abc" } });
-    fireEvent.blur(field());
-    expect(field()).toHaveValue(14);
-    expect(onCommit).not.toHaveBeenCalled();
-  });
-
-  it("restores the current value on Escape and lets the key through", async () => {
+  it("lets Escape through", async () => {
     const onWindowKey = vi.fn<(e: KeyboardEvent) => void>();
     window.addEventListener("keydown", onWindowKey);
     render(element(14));
     await type("2");
     await userEvent.keyboard("{Escape}");
     window.removeEventListener("keydown", onWindowKey);
-    expect(field()).toHaveValue(14);
     const escape = onWindowKey.mock.calls.map(([e]) => e).find((e) => e.key === "Escape");
     expect(escape?.defaultPrevented).toBe(false);
-    await userEvent.tab();
     expect(onCommit).not.toHaveBeenCalled();
   });
 

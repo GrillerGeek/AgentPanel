@@ -1,52 +1,101 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useStore } from "../../state/store";
 
-/**
- * Text that is saved when its field is left, on blur or as Settings or its section closes.
- * Text that `validate` gives a reason against is not saved: it stays in the field with that
- * reason in `error`, or, if the field has gone, a message names the field.
- */
-export function useDraft({ label, value, validate, onCommit }: {
+const CHECK_MS = 10_000;
+
+/** The last edit of each field, by label. It outlives the field, whose check can end after it has gone. */
+const lastEdit = new Map<string, symbol>();
+
+/** Call this when the value of a field was chosen elsewhere: what was typed there before is dropped. */
+export function dropDraft(label: string) {
+  lastEdit.set(label, Symbol());
+}
+
+/** `checking`, or a reason if it fails or takes too long. */
+async function answerOf(checking: Promise<string | null>): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(`no answer after ${CHECK_MS / 1000} seconds`), CHECK_MS);
+  });
+  try {
+    return await Promise.race([checking, late]);
+  } catch (err) {
+    return `It couldn't be checked: ${err}`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface Draft {
   label: string;
   value: string;
   /** why the text can't be saved, or null */
   validate?: (v: string) => string | null;
+  /** The same for what takes time to find out. Null at once if there is nothing to find out. */
+  check?: (v: string) => Promise<string | null> | null;
   onCommit: (v: string) => void;
-}) {
+}
+
+/**
+ * Text that is saved when its field is left, on blur or as Settings or its section closes.
+ * Text that `validate` or `check` gives a reason against is not saved: it stays in the field
+ * with that reason in `error`, or, if the field has gone, a message names the field. A check
+ * goes on without the field, but its answer counts only if nothing newer was typed or chosen.
+ */
+export function useDraft({ label, value, validate, check, onCommit }: Draft) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The latest text, for callers that change and save it before the next render.
   const latest = useRef<string | null>(null);
+  const lastEditHere = useRef<symbol>(undefined);
+  const checking = useRef<symbol>(undefined);
+  const mounted = useRef(false);
 
   const edit = (text: string) => {
     latest.current = text;
+    lastEditHere.current = Symbol();
+    lastEdit.set(label, lastEditHere.current);
     setDraft(text);
     if (error) setError(validate?.(text) ?? null);
   };
-  /** Save the text, or return why not. */
-  const save = (): string | null => {
-    const text = latest.current;
-    if (text === null) return null;
-    const reason = validate?.(text) ?? null;
-    if (reason) return reason;
+  const refuse = (reason: string) => {
+    if (mounted.current) setError(reason);
+    else useStore.getState().pushToast(`${label} wasn't changed. ${reason}`);
+  };
+  const save = (text: string) => {
     latest.current = null;
-    if (text !== value) onCommit(text);
-    return null;
+    onCommit(text);
+    setDraft(null);
+    setError(null);
   };
   const finish = () => {
-    const reason = save();
-    setError(reason);
-    if (!reason) setDraft(null);
+    const text = latest.current;
+    const current = lastEditHere.current;
+    const isLast = () => lastEdit.get(label) === current;
+    if (text === null || !isLast() || checking.current === current) return;
+    const reason = validate?.(text);
+    if (reason) return refuse(reason);
+    const answer = text === value ? null : check?.(text);
+    if (!answer) return save(text);
+    checking.current = current;
+    void answerOf(answer).then((reason) => {
+      if (checking.current === current) checking.current = undefined;
+      if (!isLast()) return;
+      if (reason) refuse(reason);
+      else save(text);
+    });
   };
 
-  const leave = useRef(() => {});
-  leave.current = () => {
-    const reason = save();
-    latest.current = null;
-    if (reason) useStore.getState().pushToast(`${label} wasn't changed. ${reason}`);
-  };
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
   // React reports no blur for a field that it removes.
-  useLayoutEffect(() => () => leave.current(), []);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      finishRef.current();
+    };
+  }, []);
 
   /** What is typed and not saved yet, or null. */
   const unsaved = () => latest.current;
@@ -77,14 +126,7 @@ export function Field({ label, help, error, note, children }: {
 }
 
 /** One line of text, saved on blur, on Enter and when Settings closes. */
-export function TextSetting({ help, placeholder, ...draftOf }: {
-  label: string;
-  value: string;
-  validate?: (v: string) => string | null;
-  onCommit: (v: string) => void;
-  help?: string;
-  placeholder?: string;
-}) {
+export function TextSetting({ help, placeholder, ...draftOf }: Draft & { help?: string; placeholder?: string }) {
   const { text, error, edit, finish } = useDraft(draftOf);
   return (
     <Field label={draftOf.label} help={help} error={error}>

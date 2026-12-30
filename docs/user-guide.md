@@ -174,7 +174,7 @@ sections are on the left; with the keyboard, go to them with **Tab** and move wi
 
 Everything saves as you go, so there is nothing to confirm: **Done** and **Escape** both just close
 Settings. Text is saved when you leave its field, press **Enter** or close Settings. If it can't be used, you
-see why and the last value that worked stays. If you close Settings anyway, a message names the field.
+see why and the value from before stays. If you close Settings anyway, a message names the field.
 
 - **Appearance** has the theme, the font and size of terminal text, and the size of the whole interface.
   A Nerd Font, such as FiraCode Nerd Font or CaskaydiaCove Nerd Font, has the icons that some prompts use.
@@ -183,6 +183,8 @@ see why and the last value that worked stays. If you close Settings anyway, a me
   agent tabs are named after their session. A tab that you rename keeps your name.
 - **Terminal** has what new local terminals start with; open ones keep what they have.
   - **Shell**: the system default is PowerShell on Windows and your login shell on macOS and Linux.
+    For **Custom…**, enter a full path, or the name of a program on your PATH. AgentPanel checks that the
+    program is there, without running it, before it saves the path.
   - **Environment variables**: one `KEY=VALUE` on each line. Lines that start with `#` are notes. Other
     lines are ignored, and Settings says which. Set `PATH` here if terminals can't find tools like
     `starship` or `fnm`, or choose **Import PATH from login shell** on macOS to fill it in.
