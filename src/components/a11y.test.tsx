@@ -6,6 +6,7 @@ import { computeAccessibleName } from "dom-accessibility-api";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import App from "../App";
 import { forgetPane, markAgentPane, noteOutput } from "../state/agentRuntime";
+import { tabStops } from "../lib/tabStops";
 import { useStore } from "../state/store";
 import type { TerminalTab } from "../types";
 
@@ -599,6 +600,30 @@ describe("an open dialog keeps the focus", () => {
     expect(settings).toContainElement(document.activeElement as HTMLElement);
     await userEvent.keyboard("{Escape}");
     expect(pane("p3")).toHaveFocus();
+  });
+});
+
+describe("closing a session that asks, by keyboard", () => {
+  const closeSession = async (name: RegExp) => {
+    focus(button(name));
+    await userEvent.keyboard("{Enter}");
+    focus(within(screen.getByRole("dialog", { name: /^Close all terminals in/ })).getByRole("button", { name: "Close" }));
+    await userEvent.keyboard("{Enter}");
+    await nextFrames();
+  };
+
+  it("leads to the active terminal", async () => {
+    await renderWholeApp({ tabs: [terminal(1), terminal(3, { worktreeId: "/api", cwd: "/api", title: "main" })] });
+    await closeSession(/^Close main in/);
+    expect(s().terminals.map((t) => t.id)).toEqual(["t1"]);
+    expect(pane("p1")).toHaveFocus();
+  });
+
+  it("leads to the first control of the sidebar after the last one", async () => {
+    await renderWholeApp({ tabs: [terminal(1)] });
+    await closeSession(/^Close feat\/search in/);
+    expect(s().terminals).toEqual([]);
+    expect(tabStops(document.querySelector<HTMLElement>(".sidebar")!)[0]).toHaveFocus();
   });
 });
 

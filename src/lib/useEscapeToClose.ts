@@ -29,15 +29,15 @@ export const topTrap = () => topOf([...openModals].filter((modal) => modal.trap)
 /** Whether a dialog or menu is open, over the terminals and tabs. */
 export const isModalOpen = () => openModals.size > 0;
 
-/** Call this when the terminal should get the focus. While a dialog is open, that keeps the
- *  focus, and closing it leads to its fallback, the terminal, not to what had the focus
- *  before. False if none is open. */
-export function keepFocusInDialog(): boolean {
+/** Call this when something behind should get the focus. While a dialog is open, that keeps
+ *  the focus, and closing it leads to the first of `next` that can take it, or else to its
+ *  fallback, the terminal, not to what had the focus before. False if none is open. */
+export function keepFocusInDialog(next: HTMLElement[] = []): boolean {
   const top = topTrap()?.dialog;
   if (!top) return false;
   const traps = [...openModals].flatMap((modal) => modal.trap ?? []);
   for (const trap of traps) {
-    trap.returnTo = trap.returnTo.filter((el) => traps.some(({ dialog }) => dialog.contains(el)));
+    trap.returnTo = [...trap.returnTo.filter((el) => traps.some(({ dialog }) => dialog.contains(el))), ...next];
   }
   if (!top.contains(document.activeElement)) top.focus();
   return true;

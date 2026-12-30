@@ -21,7 +21,6 @@ export function Dialog({ title, onClose, footer, width = 480, describedBy, initi
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, { initial: initialFocus, fallback: focusFallback });
   return (
-    // App.tsx finds an open dialog by the backdrop's class.
     <div ref={backdropRef} className="palette-backdrop" onClick={onClose}>
       <div
         ref={dialogRef}

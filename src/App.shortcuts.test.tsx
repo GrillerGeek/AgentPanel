@@ -346,6 +346,31 @@ describe("Review and Notes in a window too narrow for them and the terminal", ()
     expect(button()).toHaveAttribute("aria-pressed", "true");
   });
 
+  it.each([["opened", false], ["brought to the front", true]])("waits for Settings to close when it is %s from the palette over that", async (_, isOpen) => {
+    if (isOpen) await userEvent.click(button());
+    act(() => pane().focus());
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await userEvent.keyboard("toggle notes{Enter}");
+    expect(note()).toBeInTheDocument();
+    expect(settings).toContainElement(document.activeElement as HTMLElement);
+    await userEvent.keyboard("{Escape}");
+    expect(settings).not.toBeInTheDocument();
+    expect(note()).toHaveFocus();
+    expect(row()).not.toHaveAttribute("data-panel-behind");
+  });
+
+  it("comes to the front when Tab reaches it behind the terminal", async () => {
+    await userEvent.click(button());
+    act(() => pane().focus());
+    expect(row()).toHaveAttribute("data-panel-behind");
+    for (let i = 0; i < 10 && document.activeElement !== note(); i++) await userEvent.tab();
+    expect(note()).toHaveFocus();
+    expect(row()).not.toHaveAttribute("data-panel-behind");
+  });
+
   it("shows both again when there is room", async () => {
     await userEvent.click(button());
     act(() => pane().focus());
