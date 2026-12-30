@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::UNIX_EPOCH;
 
@@ -216,11 +216,33 @@ fn half_rename<'a>(path: &str, changes: &'a [(String, String)], chosen: &HashSet
         .find(|(old, new)| chosen.contains(old) != chosen.contains(new) && on_disk(path, old) == OnDisk::OtherCase)
 }
 
+/// Without that setting, which the user can turn off, git only looks at the time of a file.
+const COMPARE: [&str; 6] = ["-c", "diff.autoRefreshIndex=true", "diff", "--quiet", "--no-ext-diff", "--no-textconv"];
+
+/// Whether a file on disk is what HEAD has. An index with only that file lets git compare
+/// them by its own rules, for links, line endings and permissions too.
 fn is_as_committed(path: &str, file: &str, env: &HashMap<String, String>) -> Result<bool, String> {
-    let now = run(path, &["hash-object", "--", file], env, "")?;
-    check(&now, "hash-object")?;
-    let committed = diff::run_git(path, &["rev-parse", &format!("HEAD:./{file}")])?;
-    Ok(String::from_utf8_lossy(&now.stdout).trim() == committed.trim())
+    let entry = diff::run_git(path, &["ls-tree", "-z", "--full-name", "HEAD", "--", file])?;
+    let index = own_index(path, "compare")?;
+    let mut own_env = env.clone();
+    own_env.insert("GIT_INDEX_FILE".into(), index.to_string_lossy().into_owned());
+
+    let _ = fs::remove_file(&index);
+    let compared = run(path, &["update-index", "-z", "--index-info"], &own_env, &entry)
+        .and_then(|out| check(&out, "update-index"))
+        .and_then(|()| run(path, &COMPARE, &own_env, ""));
+    let _ = fs::remove_file(&index);
+    let compared = compared?;
+    if compared.status.code() == Some(1) {
+        return Ok(false);
+    }
+    check(&compared, "diff").map(|()| true)
+}
+
+/// Where to keep an index apart from the real one. The caller removes it.
+fn own_index(path: &str, name: &str) -> Result<PathBuf, String> {
+    let git_dir = diff::run_git(path, &["rev-parse", "--absolute-git-dir"])?;
+    Ok(Path::new(git_dir.trim_end_matches(['\r', '\n'])).join(format!("agentpanel-{name}-index")))
 }
 
 fn commit_paths(path: &str, files: &[String], untracked: &HashSet<&str>, message: &str, env: &HashMap<String, String>) -> Result<(), String> {
@@ -256,14 +278,13 @@ fn commit_renames(path: &str, old_names: &HashSet<&str>, chosen: &HashSet<&str>,
     if ["MERGE_HEAD", "CHERRY_PICK_HEAD"].iter().any(|head| diff::try_git(path, &["rev-parse", "--verify", "--quiet", head]).is_some()) {
         return Err("Git can't commit only some files during a merge or cherry-pick.".into());
     }
-    let git_dir = diff::run_git(path, &["rev-parse", "--absolute-git-dir"])?;
-    let index = Path::new(git_dir.trim_end_matches(['\r', '\n'])).join("agentpanel-commit-index");
-    let mut own_index = env.clone();
-    own_index.insert("GIT_INDEX_FILE".into(), index.to_string_lossy().into_owned());
+    let index = own_index(path, "commit")?;
+    let mut own_env = env.clone();
+    own_env.insert("GIT_INDEX_FILE".into(), index.to_string_lossy().into_owned());
     let others = lines(chosen.difference(old_names).copied());
 
     let _ = fs::remove_file(&index);
-    let git = |args: &[&str], input: &str| check(&run(path, args, &own_index, input)?, args[0]);
+    let git = |args: &[&str], input: &str| check(&run(path, args, &own_env, input)?, args[0]);
     let committed = git(&["read-tree", "HEAD"], "")
         .and_then(|()| git(&UNSTAGE, &lines(old_names.iter().copied())))
         .and_then(|()| git(&STAGE, &others))
@@ -363,7 +384,6 @@ pub fn push_branch(path: &str, target: &PushTarget, env: &HashMap<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// A repository on `main` with `a.ts`, `b.ts` and `gone.ts` committed.
     struct Repo {
@@ -486,6 +506,56 @@ mod tests {
         commit_files(&repo.path, &files, "- Many", &no_env()).unwrap();
         assert_eq!(status(&repo.path), " M a.ts");
         assert_eq!(repo.committed(), "A -dash.ts\nA [ab].ts\nD b.ts\nD gone.ts\nA staged.ts\nA with space é.ts");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_removed_from_git_but_kept_is_compared_by_its_target() {
+        use std::os::unix::fs::symlink;
+        let repo = Repo::new("links");
+        symlink("a.ts", repo.dir.join("link")).unwrap();
+        symlink("missing", repo.dir.join("broken")).unwrap();
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-m", "links"]);
+        repo.git(&["rm", "--cached", "link", "broken"]);
+        for name in ["link", "broken"] {
+            let error = commit_files(&repo.path, &[name.into()], "Again", &no_env()).unwrap_err();
+            assert!(error.contains("still in the folder"), "{name}: {error}");
+        }
+        // One that leads elsewhere now is a change, also if that doesn't exist.
+        fs::remove_file(repo.dir.join("broken")).unwrap();
+        symlink("missing too", repo.dir.join("broken")).unwrap();
+        commit_files(&repo.path, &["broken".into()], "New target", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "M broken");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_removed_from_git_but_kept_is_compared_by_its_kind_and_exact_target() {
+        use std::ffi::OsStr;
+        use std::os::unix::{ffi::OsStrExt, fs::{symlink, PermissionsExt}};
+        let repo = Repo::new("kinds");
+        // Its text is also the target of the link that replaces it.
+        repo.write("text", "a.ts");
+        repo.write("script [1].sh", "one\n");
+        symlink(OsStr::from_bytes(b"caf\xe9"), repo.dir.join("latin")).unwrap();
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-m", "kinds"]);
+        repo.git(&["config", "diff.autoRefreshIndex", "false"]);
+        repo.git(&["rm", "--cached", "text", "latin", ":(literal)script [1].sh"]);
+        for name in ["text", "latin", "script [1].sh"] {
+            let error = commit_files(&repo.path, &[name.into()], "Again", &no_env()).unwrap_err();
+            assert!(error.contains("still in the folder"), "{name}: {error}");
+        }
+        fs::remove_file(repo.dir.join("text")).unwrap();
+        symlink("a.ts", repo.dir.join("text")).unwrap();
+        commit_files(&repo.path, &["text".into()], "Now a link", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "T text");
+        fs::set_permissions(repo.dir.join("script [1].sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        commit_files(&repo.path, &["script [1].sh".into()], "Can run", &no_env()).unwrap();
+        assert_eq!(repo.committed(), "M script [1].sh");
+        let left = fs::read_dir(repo.dir.join(".git")).unwrap().flatten();
+        assert!(!left.map(|e| e.file_name()).any(|name| name.to_string_lossy().starts_with("agentpanel-")));
     }
 
     /// The files that can be committed, with "kept" after those still in the folder.
