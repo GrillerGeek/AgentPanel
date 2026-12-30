@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undef
 
 /** The answers for a worktree without files to lose. */
 const answerRemoval = (cmd: string) =>
-  ({ delete_worktree: [], check_worktree_removal: { blockers: [], files: [], noCommit: null, branch: "b" } })[cmd];
+  ({ delete_worktree: [], check_worktree_removal: { blockers: [], files: [], noCommit: null, branch: "b", refused: null } })[cmd];
 
 beforeEach(() => {
   vi.useFakeTimers();

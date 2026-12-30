@@ -395,15 +395,17 @@ pub async fn commit_files(
         .map_err(|e| e.to_string())?
 }
 
-/// `commit_files` for everything there is to commit, if that is still `listed`.
+/// `commit_files` for everything there is to commit, if that is still `listed` and
+/// `branch` is still checked out.
 #[tauri::command]
 pub async fn commit_all_files(
     path: String,
+    branch: String,
     listed: Vec<UncommittedFile>,
     message: String,
     env: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || publish::commit_all(&path, &listed, &message, &env.unwrap_or_default()))
+    tauri::async_runtime::spawn_blocking(move || publish::commit_all(&path, &branch, &listed, &message, &env.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }

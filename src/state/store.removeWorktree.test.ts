@@ -7,7 +7,7 @@ import type { RemoteTarget, RemovalCheck, Worktree } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const wt: Worktree = { id: "/repo-wt", repoId: "/repo", path: "/repo-wt", name: "feature", branch: "feature", isPrimary: false };
-const clean: RemovalCheck = { blockers: [], files: [], noCommit: null, branch: "feature" };
+const clean: RemovalCheck = { blockers: [], files: [], noCommit: null, branch: "feature", refused: null };
 const withIgnored: RemovalCheck = { ...clean, blockers: [{ path: ".env", kind: "ignored" }] };
 
 beforeEach(() => {
@@ -85,7 +85,7 @@ describe("safe worktree removal", () => {
   it("adds nothing when no notes or comments would be lost", async () => {
     useStore.setState({ notes: { [wt.id]: " \n" } });
     expect((await askToRemove()).detail).toBe(
-      "Stops all terminals in this worktree and deletes its directory. The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.",
+      "Stops all terminals in this worktree and deletes its directory. The branch is kept. If files that are in no commit turn up before that, nothing is deleted and AgentPanel asks again.",
     );
   });
 
@@ -181,6 +181,21 @@ describe("safe worktree removal", () => {
     finish();
     await first;
     expect(useStore.getState().removal).toBeNull();
+  });
+
+  it("says why nothing happened when another worktree is busy after the person agreed", async () => {
+    vi.mocked(invoke).mockResolvedValue(clean);
+    const removal = useStore.getState().deleteWorktree("/repo", wt.path);
+    await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
+    const other = { worktree: { ...wt, id: "/other", path: "/other", name: "other" }, check: clean, busy: "commit" as const };
+    useStore.setState({ removal: other });
+    useStore.getState().resolveConfirm(true);
+    await removal;
+    expect(useStore.getState().removal).toBe(other);
+    expect(useStore.getState().toasts[0].message).toBe(
+      'Worktree "feature" was not removed, because AgentPanel is still busy with worktree "other". Try again when that is done.',
+    );
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 
   it("says so and reads the list again when the folder is already gone", async () => {

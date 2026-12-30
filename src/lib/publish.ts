@@ -48,7 +48,7 @@ export async function commitAndRemove(message: string): Promise<void> {
   useStore.setState({ removal: running });
   let committed: string | undefined;
   const error = await run(id, "commit", async (env) => {
-    committed = await invoke<string>("commit_all_files", { path, listed: check.files, message, env });
+    committed = await invoke<string>("commit_all_files", { path, branch: check.branch, listed: check.files, message, env });
     return { message: "", done: { committed } };
   });
   // Cancelled: the commit stays, and so does the worktree.
@@ -57,7 +57,7 @@ export async function commitAndRemove(message: string): Promise<void> {
   const next = await checkRemoval(worktree, { error, committed });
   if (cancelled()) return;
   useStore.setState({ removal: next });
-  if (next.error || !next.check || next.check.blockers.length) return;
+  if (next.error || !next.check || next.check.refused || next.check.blockers.length) return;
   await useStore.getState().finishRemoval(worktree, []);
   const { removal: left, pushToast } = useStore.getState();
   if (!left) pushToast(`Committed as ${committed} on ${check.branch} and removed the worktree.`, "info");

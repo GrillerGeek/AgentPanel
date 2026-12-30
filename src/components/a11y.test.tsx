@@ -21,7 +21,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "worktree_file_patch") return PATCH;
     if (cmd === "worktree_uncommitted") return { files: [{ path: "src/a.ts", kept: false, stamp: "1" }], nested: [] };
     if (cmd === "check_worktree_removal") {
-      return { blockers: [{ path: ".env", kind: "ignored" }], files: [], noCommit: null, branch: "feat/search" };
+      return { blockers: [{ path: ".env", kind: "ignored" }], files: [], noCommit: null, branch: "feat/search", refused: null };
     }
     if (cmd === "herdr_terminate") return mocks.terminate();
     if (cmd === "worktree_files") return mocks.files();

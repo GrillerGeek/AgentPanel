@@ -215,7 +215,8 @@ export interface UncommittedFile {
 export interface Blocker {
   /** ends in "/" for an ignored folder, or a repository inside the worktree */
   path: string;
-  kind: "changed" | "untracked" | "ignored";
+  /** hidden: git was told to ignore the change */
+  kind: "changed" | "untracked" | "ignored" | "hidden";
 }
 
 /** What stands in the way of removing a worktree (mirrors Rust `RemovalCheck`). */
@@ -225,8 +226,10 @@ export interface RemovalCheck {
   files: UncommittedFile[];
   /** why they can't be committed here; `files` is then empty */
   noCommit: string | null;
-  /** the branch that a commit would go to */
+  /** the branch that a commit would go to, and that stays; null if none is checked out */
   branch: string | null;
+  /** why the worktree can't be removed, whatever its files are */
+  refused: string | null;
 }
 
 /** A worktree that is being removed, or can't be without another answer. */

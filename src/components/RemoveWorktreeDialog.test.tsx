@@ -18,6 +18,7 @@ const check = (work: string[], ignored: string[] = [], noCommit: string | null =
   files: noCommit ? [] : work.map((path) => ({ path, kept: false, stamp: `stamp of ${path}` })),
   noCommit,
   branch: noCommit ? null : "feat/live",
+  refused: null,
 });
 
 /** What each command answers, one after the other, the last one again and again; an Error is thrown as its text. */
@@ -75,7 +76,7 @@ describe("changed files", () => {
     await userEvent.type(message(), "Save work");
     await click("Commit and remove");
     expect(calls("commit_all_files")).toEqual([
-      expect.objectContaining({ path: "/wt", listed: check(["a.ts"]).files, message: "Save work" }),
+      expect.objectContaining({ path: "/wt", branch: "feat/live", listed: check(["a.ts"]).files, message: "Save work" }),
     ]);
     expect(order()).toEqual(["check_worktree_removal", "commit_all_files", "check_worktree_removal", "pty_close", "delete_worktree"]);
     expect(calls("delete_worktree")).toEqual([{ repoId: "r", worktreePath: "/wt", acceptIgnored: [] }]);
@@ -182,6 +183,45 @@ describe("ignored files only", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls("delete_worktree")).toHaveLength(1);
   });
+});
+
+it("names edits that git was told to ignore, and offers only a terminal", async () => {
+  const why = "Git was told to ignore changes in local.conf, so a commit would leave them out.";
+  await remove({ ...check([], [], why), blockers: blockers("hidden", "local.conf") });
+  expect(screen.getByText(new RegExp(why))).toBeVisible();
+  expect(files()).toEqual(["local.conf hidden from git"]);
+  expect(screen.queryByRole("button", { name: /remove/ })).toBeNull();
+});
+
+it("shows what makes removal impossible before it asks, commits or stops anything", async () => {
+  const refused = 'This worktree is locked, with the reason "on a disk". To remove it, run "git worktree unlock" in a terminal first.';
+  await remove({ ...check(["a.ts"], [".env"]), refused });
+  expect(screen.getByRole("dialog", { name: 'Couldn\'t remove worktree "feature"' })).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent(refused);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Close", "Open terminal"]);
+  expect(order()).toEqual(["check_worktree_removal"]);
+});
+
+it("does not go on to remove when that became impossible during the commit", async () => {
+  await remove(check(["a.ts"]), { ...check([]), refused: "This worktree is locked." });
+  await userEvent.type(message(), "Save work");
+  await click("Commit and remove");
+  expect(screen.getByRole("status")).toHaveTextContent("Committed as abc1234.");
+  expect(screen.getByRole("alert")).toHaveTextContent("This worktree is locked.");
+  expect(calls("pty_close")).toEqual([]);
+  expect(calls("delete_worktree")).toEqual([]);
+});
+
+it("claims that a branch is kept only if one is checked out", async () => {
+  await remove({ ...check([]), branch: null });
+  const question = screen.getByRole("dialog", { name: 'Remove worktree "feature"?' });
+  expect(question).toHaveTextContent("No branch is checked out here, but a branch or tag has all its commits.");
+  expect(question).not.toHaveTextContent("The branch is kept");
+  await click("Cancel");
+  answers.check_worktree_removal = [{ ...check([], [".env"]), branch: null }];
+  await act(async () => { void state().deleteWorktree("r", "/wt"); });
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("The branch is kept");
+  expect(screen.getByRole("dialog")).toHaveTextContent("a branch or tag has all its commits");
 });
 
 it("opens the worktree's terminal and focuses it", async () => {

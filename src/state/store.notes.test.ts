@@ -72,7 +72,7 @@ describe("notes store", () => {
   it("deleteWorktree prunes the removed worktree's note, keeping others", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "delete_worktree") return []; // wt1 removed; none remain
-      if (cmd === "check_worktree_removal") return { blockers: [], files: [], noCommit: null, branch: "b" };
+      if (cmd === "check_worktree_removal") return { blockers: [], files: [], noCommit: null, branch: "b", refused: null };
       return undefined; // pty_close etc.
     });
     useStore.setState({

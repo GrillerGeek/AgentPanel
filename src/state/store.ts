@@ -35,7 +35,7 @@ import { locateComments, readCommentedHunks, reviewSource } from "../lib/reviewD
 import { displayLabels } from "../lib/tabLabels";
 import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
 import { nearestZoom, nextZoom } from "../lib/uiZoom";
-import { alsoDeletesText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
+import { alsoDeletesText, localRemovalText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
 export interface ClosedTab {
@@ -802,16 +802,16 @@ export const useStore = create<AppState>((set, get) => ({
     const remote = isRemoteRepo(get(), repoId);
     const removal = await checkRemoval(wt);
     if (get().removal) return; // the button was pressed twice
-    if (removal.error || removal.check?.blockers.length) {
+    if (removal.error || removal.check?.refused || removal.check?.blockers.length) {
       set({ removal });
       return;
     }
-    const alsoDeletes = alsoDeletesText(reviewCounts(get(), [wt.id]));
+    const counts = reviewCounts(get(), [wt.id]);
     if (!await get().requestConfirm({
       message: `Remove worktree "${wt.name}"${remote ? ` on ${wt.remote?.machine}` : ""}?`,
       detail: remote
-        ? `Deletes the remote directory ${worktreePath}.${alsoDeletes} The branch is kept. All programs in this machine's selected Herdr session must have exited; closing tabs only detaches. Modified, untracked, ignored files, locked and detached worktrees block removal. Stop other tools using this checkout before continuing.`
-        : `Stops all terminals in this worktree and deletes its directory.${alsoDeletes} The branch is kept. Removal is blocked if modified, untracked, or ignored files are present.`,
+        ? `Deletes the remote directory ${worktreePath}.${alsoDeletesText(counts)} The branch is kept. All programs in this machine's selected Herdr session must have exited; closing tabs only detaches. Modified, untracked, ignored files, locked and detached worktrees block removal. Stop other tools using this checkout before continuing.`
+        : `${localRemovalText(counts, removal.check?.branch)} If files that are in no commit turn up before that, nothing is deleted and AgentPanel asks again.`,
       confirmLabel: remote ? "Remove remote worktree" : "Stop terminals and remove",
       danger: true,
     })) return;
@@ -819,7 +819,14 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   finishRemoval: async (wt, acceptIgnored) => {
-    if (get().removal?.busy) return;
+    const running = get().removal;
+    if (running?.busy) {
+      // Not if it is this one, as after a second click.
+      if (running.worktree.id !== wt.id) {
+        get().pushToast(`Worktree "${wt.name}" was not removed, because AgentPanel is still busy with worktree "${running.worktree.name}". Try again when that is done.`);
+      }
+      return;
+    }
     set({ removal: { worktree: wt, check: null, busy: "remove" } });
     const { repoId, path: worktreePath } = wt;
     const prev = get().worktrees[repoId] ?? [];

@@ -400,8 +400,13 @@ no terminals:
 - **Changed and new files**: type a commit message and choose **Commit and remove**. This commits
   every listed file to the worktree's branch, then removes the worktree. If a file has changed since
   it was listed, or git or a hook refuses, the reason is shown and nothing is removed. A commit is
-  not offered during a merge, with merge conflicts, without a branch checked out, or for a
-  repository inside the worktree and other changes that can't be committed here; the dialog says why.
+  not offered during a merge, with merge conflicts, without a branch checked out, when staged content
+  differs from the file on disk, or for a repository inside the worktree and other changes that
+  can't be committed here; the dialog says why. If another branch has been checked out since the list
+  was made, nothing is committed.
+- **Changes that git was told to ignore**, with `git update-index --assume-unchanged` or
+  `--skip-worktree`: these files are listed too if they are on disk and differ from what git has. Save
+  them elsewhere, or let git see them again, in a terminal first.
 - **Files that git ignores**, such as `.env` or `node_modules`: choose **Delete these files and
   remove** only if you don't need them, as they can't be restored. An ignored folder is listed once,
   and everything in it is deleted. If there are more than 20, **Show all** lists the rest. After a
@@ -411,9 +416,12 @@ no terminals:
 
 AgentPanel looks again right before it deletes the folder, and never forces git. If other files have
 turned up by then, nothing is deleted and you see the new list; terminals that were stopped stay
-stopped. If git itself refuses, as for a locked worktree or one with submodules, the dialog shows
-its reason. Changes that you told git to overlook, with `git update-index --assume-unchanged` or
-`--skip-worktree`, are not listed and are deleted with the folder.
+stopped.
+
+Some worktrees can't be removed here at all, and the dialog says why before anything is stopped or
+committed: one that is locked, with the reason if git has one; one with submodules that are set up;
+and one without a branch checked out whose commits are on no branch or tag, since they would be lost.
+Create a branch for those commits first. If a branch or tag has them, the worktree can be removed.
 
 ## Connect a remote machine
 

@@ -120,7 +120,7 @@ pub struct Uncommitted {
 pub struct Blocker {
     /// Ends in "/" for an ignored folder, or a repository inside the worktree.
     pub path: String,
-    /// `changed`, `untracked` or `ignored`.
+    /// `changed`, `untracked`, `ignored`, or `hidden` if git was told to ignore the change.
     pub kind: String,
 }
 
@@ -137,8 +137,10 @@ pub struct RemovalCheck {
     pub files: Vec<UncommittedFile>,
     /// Why they can't be committed here; `files` is then empty.
     pub no_commit: Option<String>,
-    /// The branch that a commit would go to.
+    /// The branch that a commit would go to, and that stays; none if HEAD is detached.
     pub branch: Option<String>,
+    /// Why the worktree can't be removed, whatever its files are.
+    pub refused: Option<String>,
 }
 
 /// Where pushing a worktree's branch would take it.

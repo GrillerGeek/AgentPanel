@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::model::{Blocker, Worktree, WorktreeStatus};
+use crate::publish;
 
 /// On Windows, prevent a console window from flashing for each git subprocess.
 #[cfg(windows)]
@@ -179,7 +180,7 @@ pub const WORKTREE_GONE: &str = "worktree-gone";
 
 /// Never trust a frontend-supplied path without verifying that it is a linked
 /// checkout of this repository.
-fn check_linked(repo_path: &str, worktree_path: &str) -> Result<(), String> {
+pub fn check_linked(repo_path: &str, worktree_path: &str) -> Result<(), String> {
     let target = std::fs::canonicalize(worktree_path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => WORKTREE_GONE.to_string(),
         _ => e.to_string(),
@@ -194,50 +195,56 @@ fn check_linked(repo_path: &str, worktree_path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The files that removing a linked worktree would lose. An ignored folder is listed
-/// once, with "/" at the end; other folders file by file.
-pub fn worktree_blockers(repo_path: &str, worktree_path: &str) -> Result<Vec<Blocker>, String> {
-    check_linked(repo_path, worktree_path)?;
-    // Include ignored files: ordinary Git removal can delete those even without
-    // --force (for example a local .env or generated artifact worth keeping).
-    let args = [
-        "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
-    ];
-    let output = output_of(git_command(worktree_path, &args))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+/// Why a worktree can't be removed, whatever its files are. Git finds the first two by
+/// itself, but only when terminals have been stopped for it.
+pub fn removal_refusal(worktree_path: &str) -> Result<Option<String>, String> {
+    let git_dir = run_git(worktree_path, &["rev-parse", "--absolute-git-dir"])?;
+    let git_dir = Path::new(git_dir.trim_end_matches(['\r', '\n']));
+    match std::fs::read(git_dir.join("locked")) {
+        Ok(reason) => {
+            let reason = String::from_utf8_lossy(&reason).trim().to_string();
+            let because = if reason.is_empty() { String::new() } else { format!(", with the reason \"{reason}\"") };
+            return Ok(Some(format!("This worktree is locked{because}. To remove it, run \"git worktree unlock\" in a terminal first.")));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Couldn't check whether this worktree is locked: {e}")),
     }
-    parse_blockers(&output.stdout)
-}
 
-/// Reads `git status --porcelain -z`: two letters, a space and a path for each file.
-fn parse_blockers(status: &[u8]) -> Result<Vec<Blocker>, String> {
-    // With replacement characters, two names could look the same, and agreeing to lose
-    // one would cover the other.
-    let status = std::str::from_utf8(status)
-        .map_err(|_| "A file here has a name that AgentPanel can't read. Rename or remove it in a terminal first.")?;
-    let entries = status.split('\0').filter(|entry| !entry.is_empty());
-    entries
-        .map(|entry| {
-            let (letters, path) = entry.split_at_checked(3).ok_or("git status gave an unexpected answer.")?;
-            let kind = match letters {
-                "!! " => Blocker::IGNORED,
-                "?? " => "untracked",
-                _ => "changed",
-            };
-            Ok(Blocker { path: path.to_string(), kind: kind.to_string() })
-        })
-        .collect()
+    // As git does it: a submodule that was never set up here is no obstacle.
+    let index = run_git(worktree_path, &["ls-files", "-s", "-z"])?;
+    let mut links = index.split('\0').filter(|entry| entry.starts_with("160000 ")).filter_map(|entry| entry.split_once('\t'));
+    if git_dir.join("modules").is_dir() || links.any(|(_, path)| Path::new(worktree_path).join(path).join(".git").exists()) {
+        return Ok(Some("This worktree has submodules, so git refuses to remove it. Remove it in a terminal instead.".into()));
+    }
+
+    let head = output_of(git_command(worktree_path, &["symbolic-ref", "--quiet", "HEAD"]))?;
+    match head.status.code() {
+        Some(0) => return Ok(None),
+        Some(1) => {}
+        _ => return Err(String::from_utf8_lossy(&head.stderr).trim().to_string()),
+    }
+    let lost = run_git(worktree_path, &["rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes"])?;
+    Ok(match lost.trim() {
+        "0" => None,
+        lost => Some(format!(
+            "No branch is checked out here, and removing the worktree would lose {lost} {} that no branch or tag has. Create a branch in a terminal first.",
+            if lost == "1" { "commit" } else { "commits" }
+        )),
+    })
 }
 
 /// Recheck at execution, then let Git enforce safe removal. Only ignored files can be
-/// lost, and only if `accept_ignored` has the path of every one as `worktree_blockers`
+/// lost, and only if `accept_ignored` has the path of every one as `check_removal`
 /// lists it. A Git failure must never become permission to recursively delete the
 /// checkout or prune it.
 pub fn remove_worktree(repo_path: &str, worktree_path: &str, accept_ignored: &[String]) -> Result<(), String> {
     let accept: HashSet<&str> = accept_ignored.iter().map(String::as_str).collect();
     let accepted = |b: &Blocker| b.kind == Blocker::IGNORED && accept.contains(b.path.as_str());
-    if !worktree_blockers(repo_path, worktree_path)?.iter().all(accepted) {
+    let now = publish::check_removal(repo_path, worktree_path)?;
+    if let Some(why) = now.refused {
+        return Err(why);
+    }
+    if !now.blockers.iter().all(accepted) {
         return Err("The files in this worktree have changed, so nothing was deleted. Check the list again.".into());
     }
     run_git(repo_path, &["worktree", "remove", "--", worktree_path]).map(|_| ())
@@ -479,7 +486,7 @@ mod tests {
 
     fn listed(repo: &str, wt: &Path) -> Vec<(String, String)> {
         let mut found: Vec<_> =
-            worktree_blockers(repo, &wt.to_string_lossy()).unwrap().into_iter().map(|b| (b.kind, b.path)).collect();
+            publish::check_removal(repo, &wt.to_string_lossy()).unwrap().blockers.into_iter().map(|b| (b.kind, b.path)).collect();
         found.sort();
         found
     }
@@ -555,17 +562,11 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_is_not_text_is_refused_rather_than_guessed() {
-        assert_eq!(parse_blockers(b"!! a.log\0 M b\0").unwrap().len(), 2);
-        assert!(parse_blockers(b"!! a\xff.log\0").is_err(), "two such names would look the same");
-    }
-
-    #[test]
     fn a_folder_that_is_gone_is_told_apart() {
         let (base, repo, wt) = linked("gone");
         fs::remove_dir_all(&wt).unwrap();
         let path = wt.to_string_lossy();
-        assert_eq!(worktree_blockers(&repo, &path).unwrap_err(), WORKTREE_GONE);
+        assert_eq!(publish::check_removal(&repo, &path).unwrap_err(), WORKTREE_GONE);
         assert_eq!(remove_worktree(&repo, &path, &[]).unwrap_err(), WORKTREE_GONE);
         let _ = fs::remove_dir_all(base);
     }

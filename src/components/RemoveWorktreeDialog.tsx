@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { focusActiveTerminal } from "../lib/focusRegions";
 import { commitAndRemove } from "../lib/publish";
-import { alsoDeletesText, reviewCounts } from "../lib/repoRemoval";
+import { localRemovalText, reviewCounts } from "../lib/repoRemoval";
 import { NOT_PUBLISHED, useStore } from "../state/store";
 import type { Blocker, WorktreeRemoval } from "../types";
 import { Button } from "./Button";
@@ -24,6 +24,7 @@ function BlockerList({ title, blockers }: { title: string; blockers: Blocker[] }
             <li key={`${kind} ${path}`}>
               {path}
               {kind === "untracked" && <span className="commit-note"> new</span>}
+              {kind === "hidden" && <span className="commit-note"> hidden from git</span>}
             </li>
           ))}
         </ul>
@@ -73,12 +74,14 @@ function OpenDialog({ removal }: { removal: WorktreeRemoval }) {
     );
   }
 
-  const ignored = check?.blockers.filter((b) => b.kind === "ignored") ?? [];
-  const work = check?.blockers.filter((b) => b.kind !== "ignored") ?? [];
+  // If it can't be removed at all, there is nothing to ask about its files.
+  const refused = check?.refused;
+  const blockers = refused ? [] : check?.blockers ?? [];
+  const ignored = blockers.filter((b) => b.kind === "ignored");
+  const work = blockers.filter((b) => b.kind !== "ignored");
   const blocked = work.length + ignored.length > 0;
   const canCommit = work.length > 0 && !check?.noCommit;
-  const consequences = `Stops all terminals in this worktree and deletes its directory.${
-    alsoDeletesText(reviewCounts(useStore.getState(), [id]))} The branch is kept.`;
+  const consequences = localRemovalText(reviewCounts(useStore.getState(), [id]), check?.branch);
 
   return (
     <Dialog
@@ -118,6 +121,7 @@ function OpenDialog({ removal }: { removal: WorktreeRemoval }) {
       <div className="removal">
         {committed && <p role="status">Committed as {committed}.</p>}
         {error && <p role="alert" className="commit-error">{error}</p>}
+        {refused && refused !== error && <p role="alert" className="commit-error">{refused}</p>}
         {blocked && (
           <div id={aboutId}>
             {work.length === 0 ? (
