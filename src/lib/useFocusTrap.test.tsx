@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEscapeToClose } from "./useEscapeToClose";
-import { useFocusTrap } from "./useFocusTrap";
+import { focusWhenGone, useFocusTrap } from "./useFocusTrap";
 
 const fallback = vi.fn();
 
@@ -125,6 +125,36 @@ describe("returning the focus", () => {
     opener.blur();
     rerender(page(null));
     await waitFor(() => expect(fallback).toHaveBeenCalledOnce());
+  });
+
+  it("still restores after a confirmation dialog took the focus", async () => {
+    function Row({ ask, gone }: { ask: boolean; gone: boolean }) {
+      const next = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button ref={next}>Keep</button>
+          {!gone && (
+            <button
+              onClick={(e) => {
+                focusWhenGone(e.currentTarget, () => next.current);
+              }}
+            >
+              Close
+            </button>
+          )}
+          {ask && <Modal name="Question"><button>Cancel</button></Modal>}
+        </>
+      );
+    }
+    const { rerender } = render(<Row ask={false} gone={false} />);
+    act(() => button("Close").focus());
+    await userEvent.keyboard("{Enter}");
+    rerender(<Row ask={true} gone={false} />);
+    expect(dialog("Question")).toHaveFocus();
+    rerender(<Row ask={false} gone={false} />);
+    expect(button("Close")).toHaveFocus();
+    rerender(<Row ask={false} gone={true} />);
+    await waitFor(() => expect(button("Keep")).toHaveFocus());
   });
 
   it("survives a lazy modal and effects that run twice", async () => {
@@ -267,6 +297,26 @@ describe("Tab", () => {
     await userEvent.tab();
     const field = screen.getByRole<HTMLInputElement>("textbox");
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, 4]);
+  });
+
+  it("does not call select on a checkbox or radio", async () => {
+    render(<Modal name="Toggles">
+      <button>Before</button>
+      <input type="checkbox" aria-label="on" />
+      <input type="radio" name="g" aria-label="a" defaultChecked />
+      <button>After</button>
+    </Modal>);
+    const box = screen.getByLabelText("on") as HTMLInputElement;
+    const radio = screen.getByLabelText("a") as HTMLInputElement;
+    const selectBox = vi.spyOn(box, "select");
+    const selectRadio = vi.spyOn(radio, "select");
+    act(() => button("Before").focus());
+    await userEvent.tab();
+    expect(box).toHaveFocus();
+    await userEvent.tab();
+    expect(radio).toHaveFocus();
+    expect(selectBox).not.toHaveBeenCalled();
+    expect(selectRadio).not.toHaveBeenCalled();
   });
 
   it("brings the focus back when it is outside, and stays put with nothing to visit", async () => {

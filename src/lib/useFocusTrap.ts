@@ -24,14 +24,25 @@ export function moveFocus(e: KeyboardEvent, dialog: HTMLElement) {
     : beyond(Node.DOCUMENT_POSITION_FOLLOWING)[0] ?? stops[0]) ?? dialog;
   if (next === from) return;
   next.focus();
-  if (next instanceof HTMLInputElement) next.select(); // as the browser does
+  // Checkboxes, radios and others throw if select() is called; text fields do not.
+  if (next instanceof HTMLInputElement && next.selectionStart != null) next.select();
 }
 
 let stopWatching = () => {};
+let watching: Element | null = null;
 
-/** Call `then` if `el` is removed while it has the focus. */
+function inTopDialog(node: EventTarget | Node | null): boolean {
+  const dialog = topTrap()?.dialog;
+  return !!(dialog && node instanceof Node && dialog.contains(node));
+}
+
+/** Call `then` if `el` is removed while it has the focus, or after a dialog that
+ *  took the focus from it closes and `el` then goes. A later watch of the same
+ *  node is ignored so a nested dialog does not replace the original restore. */
 function whenRemoved(el: Element, then: () => void) {
+  if (watching === el) return;
   stopWatching();
+  watching = el;
   const observer = new MutationObserver(() => {
     if (el.isConnected) return;
     stopWatching();
@@ -39,11 +50,12 @@ function whenRemoved(el: Element, then: () => void) {
   });
   // Only the lists of children that `el` depends on, so terminal output costs nothing.
   for (let node = el.parentNode; node; node = node.parentNode) observer.observe(node, { childList: true });
-  const onFocusIn = (e: FocusEvent) => { if (e.target !== el) stopWatching(); };
+  const stillHere = (active: Element | null) => active === el || inTopDialog(active);
+  const onFocusIn = (e: FocusEvent) => { if (!stillHere(e.target as Element | null)) stopWatching(); };
   // Also stop once `el` has lost the focus to the page. Some browsers report that
   // just before they remove `el` too, so look again when the removal is done.
   const onFocusOut = () => queueMicrotask(() => {
-    if (stopWatching === stop && el.isConnected && document.activeElement !== el) stop();
+    if (stopWatching === stop && el.isConnected && !stillHere(document.activeElement)) stop();
   });
   document.addEventListener("focusin", onFocusIn);
   el.addEventListener("focusout", onFocusOut);
@@ -51,6 +63,7 @@ function whenRemoved(el: Element, then: () => void) {
     observer.disconnect();
     document.removeEventListener("focusin", onFocusIn);
     el.removeEventListener("focusout", onFocusOut);
+    watching = null;
     stopWatching = () => {};
   };
   stopWatching = stop;
