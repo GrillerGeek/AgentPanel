@@ -138,6 +138,19 @@ describe("environment variables", () => {
     expect(screen.getByText("Lines 3, 4 and 5 aren't KEY=VALUE, so they're ignored.")).toBeInTheDocument();
   });
 
+  it("says to leave out export, beside the lines that are ignored", async () => {
+    await openSection("Terminal");
+    await userEvent.type(env(), "export A=1");
+    await userEvent.tab();
+    expect(env()).toHaveAccessibleDescription(/^Leave out "export" in line 1, or terminals don't get that variable\./);
+    expect(s().settings.terminalEnv).toBe("export A=1");
+    await userEvent.type(env(), "\nFOO\nexport B=2");
+    await userEvent.tab();
+    expect(env()).toHaveAccessibleDescription(
+      /^Line 2 isn't KEY=VALUE, so it's ignored\. Leave out "export" in lines 1 and 3, or terminals don't get those variables\./,
+    );
+  });
+
   it("gets PATH from the login shell, in place of the one that was there", async () => {
     s().updateSettings({ terminalEnv: "PATH=/old\nA=1" });
     await openSection("Terminal");

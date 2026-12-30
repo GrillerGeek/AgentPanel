@@ -1,14 +1,22 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { parseInjectedEnv } from "../../lib/env";
+import { exportLines, parseInjectedEnv } from "../../lib/env";
 import { useStore } from "../../state/store";
 import { Button } from "../Button";
 import { Field, useDraft } from "./fields";
 
+const several = (lines: number[]) => `${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}`;
+
 function ignoredLines(lines: number[]): string {
   if (lines.length === 0) return "";
   if (lines.length === 1) return `Line ${lines[0]} isn't KEY=VALUE, so it's ignored.`;
-  return `Lines ${lines.slice(0, -1).join(", ")} and ${lines.at(-1)} aren't KEY=VALUE, so they're ignored.`;
+  return `Lines ${several(lines)} aren't KEY=VALUE, so they're ignored.`;
+}
+
+function exportedLines(lines: number[]): string {
+  if (lines.length === 0) return "";
+  if (lines.length === 1) return `Leave out "export" in line ${lines[0]}, or terminals don't get that variable.`;
+  return `Leave out "export" in lines ${several(lines)}, or terminals don't get those variables.`;
 }
 
 export function EnvironmentSetting() {
@@ -39,9 +47,12 @@ export function EnvironmentSetting() {
     }
   };
 
+  const note = [ignoredLines(parseInjectedEnv(terminalEnv).invalid), exportedLines(exportLines(terminalEnv))]
+    .filter(Boolean).join(" ");
+
   return (
     <>
-      <Field label={label} note={ignoredLines(parseInjectedEnv(terminalEnv).invalid)}
+      <Field label={label} note={note}
         help="Each new local terminal gets these, one KEY=VALUE on each line.">
         {(props) => (
           <textarea

@@ -69,7 +69,12 @@ function ShellSetting() {
       </SelectSetting>
       {custom && (
         <TextSetting label={PATH_LABEL} value={shell} placeholder="full path to a shell executable" check={checkShell}
-          onCommit={(v) => updateSettings({ shell: v.trim() })} help="Leave this empty to use the system default." />
+          onCommit={(v) => {
+            // Also for a shell in the list: the field stays while it is open, and keeps the focus.
+            setChoseCustom(true);
+            updateSettings({ shell: v.trim() });
+          }}
+          help="Leave this empty to use the system default." />
       )}
     </>
   );

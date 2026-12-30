@@ -1,3 +1,4 @@
+import { IS_WINDOWS } from "../../lib/platform";
 import { useStore } from "../../state/store";
 import { HerdrExecutableField } from "../HerdrExecutableField";
 import { SelectSetting, TextSetting, useDraft } from "./fields";
@@ -35,7 +36,7 @@ export function HerdrSettings() {
   return (
     <>
       <SelectSetting label="Runtime for new local terminals" value={terminalRuntime} onChange={setRuntime}
-        help="Terminals that are already open keep theirs.">
+        help={`Terminals that are already open keep theirs.${IS_WINDOWS ? " Herdr core isn't available on Windows." : ""}`}>
         <option value="local">Local PTY (default)</option>
         <option value="herdr">Herdr core (experimental)</option>
       </SelectSetting>

@@ -210,6 +210,17 @@ describe("a typed path to the shell", () => {
     expect(checked()).toEqual([]);
   });
 
+  it.each([["that is in the list", "/bin/zsh"], ["that is empty", ""]])("keeps the focus in the field after Enter on one %s", async (_, path) => {
+    mockCheck(async () => null);
+    await start();
+    await userEvent.clear(field());
+    await userEvent.type(field(), `${path}{Enter}`);
+    await waitFor(() => expect(shell()).toBe(path));
+    await flush();
+    expect(field()).toHaveFocus();
+    expect(field()).toHaveValue(path);
+  });
+
   it("does not replace a newer one that was typed meanwhile", async () => {
     const answer = slowCheck();
     await start();

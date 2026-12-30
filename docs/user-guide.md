@@ -211,7 +211,8 @@ see why and the value from before stays. If you close Settings anyway, a message
     For **Custom…**, enter a full path, or the name of a program on your PATH. AgentPanel checks that the
     program is there, without running it, before it saves the path.
   - **Environment variables**: one `KEY=VALUE` on each line. Lines that start with `#` are notes. Other
-    lines are ignored, and Settings says which. Set `PATH` here if terminals can't find tools like
+    lines are ignored, and Settings says which. It also points out lines such as `export FOO=bar`: leave
+    out `export`, or terminals don't get `FOO`. Set `PATH` here if terminals can't find tools like
     `starship` or `fnm`, or choose **Import PATH from login shell** on macOS to fill it in.
   - **Use PATH from your login shell** does the same for each new terminal on macOS, where an app
     started from Finder doesn't get the PATH that Terminal.app has. A `PATH` you set yourself wins.

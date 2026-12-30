@@ -56,7 +56,7 @@ export function HerdrExecutableField({ value, onChange, onDone, error, label = "
   return <div className="settings-field herdr-executable-field">
     <label htmlFor={id}>{label}</label>
     <input id={id} className="settings-input" value={value} onChange={(event) => edit(event.currentTarget.value)}
-      onBlur={onDone} onKeyDown={(event) => { if (event.key === "Enter") onDone?.(); }}
+      onBlur={onDone} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) onDone?.(); }}
       aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} />
     {error && <div id={`${id}-error`} className="wt-error" role="alert">{error}</div>}
     <div className="herdr-executable-actions">
