@@ -46,7 +46,7 @@ describe("worktree rows", () => {
     render(<Sidebar />);
     expect(button(/^feat\/x/)).toHaveAttribute(
       "title",
-      "feat/x\n/shop-api/feat/x\nabc fix search\n2 ahead of upstream, 1 behind upstream",
+      "feat/x\n/shop-api/feat/x\nabc fix search\n2 commits to push, 1 commit to pull",
     );
   });
 

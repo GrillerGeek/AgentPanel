@@ -54,6 +54,8 @@ export function MachineBrowser({ onClose }: { onClose: () => void }) {
 
   return <div className="machine-browser">
     <Dialog title="Machines & terminals" onClose={onClose} width={780} footer={<Button onClick={onClose}>Close</Button>}>
+      <p>Herdr, a separate program for macOS and Linux, keeps terminals running on this or other computers,
+        even when AgentPanel is closed. You don't need it to work with local repositories.</p>
       <p>Attach to a running terminal in a Herdr core session. Closing an attached tab leaves its program running.</p>
       <form onSubmit={(e) => { e.preventDefault(); void refresh(); }} className="machine-endpoint">
         <HerdrExecutableField label="Herdr executable" value={endpoint.executable}

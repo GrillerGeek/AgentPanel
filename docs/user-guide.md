@@ -108,8 +108,8 @@ of any agent that is killed instead of quitting; one killed while it waits for y
 **Needs your input**. Other programs, such as a build, show **Idle** even while they print.
 
 **Repositories** lists each repository with its worktrees, its own folder first and the rest by
-name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
-upstream, ● counts changed files, and # is the pull request. Before it, a tick means
+name. **primary** marks the repository's own folder. ↑ counts commits to push and ↓ commits to
+pull, ● counts uncommitted files, and # is the pull request. Before it, a tick means
 that its checks passed, a cross that some failed, and a filled circle that they still run; without a
 symbol it has none. The **?** button above the list shows every symbol with its meaning.
 **Unavailable** means Git's status could not be read; point at it for the reason. A narrow sidebar

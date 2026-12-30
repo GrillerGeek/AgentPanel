@@ -472,7 +472,7 @@ describe("sidebar lists", () => {
     const [repo] = within(list).getAllByRole("listitem");
     const nested = within(repo).getByRole("list", { name: "Worktrees of shop-api" });
     expect(within(nested).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(nested).getByRole("button", { name: /^feat\/search 2 ahead of upstream 3 changed files$/ })).toBeInTheDocument();
+    expect(within(nested).getByRole("button", { name: /^feat\/search 2 commits to push 3 uncommitted files$/ })).toBeInTheDocument();
     const toggle = within(repo).getByRole("button", { name: "shop-api" });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(toggle);

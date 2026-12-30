@@ -314,9 +314,10 @@ function RepoRow({
           {worktrees?.length === 0 && <div className="muted">No worktrees</div>}
           {rows.length > 0 && <ul className="row-list" role="list" aria-label={`Worktrees of ${repoLabel}`}>{rows.map((wt) => {
             const { ahead = 0, behind = 0, dirty = 0, lastCommit } = statuses[wt.id] ?? {};
-            const sync = [ahead > 0 && `${ahead} ahead of upstream`, behind > 0 && `${behind} behind upstream`]
+            const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+            const sync = [ahead > 0 && `${commits(ahead)} to push`, behind > 0 && `${commits(behind)} to pull`]
               .filter(Boolean).join(", ");
-            const changed = `${dirty} changed file${dirty === 1 ? "" : "s"}`;
+            const changed = `${dirty} uncommitted file${dirty === 1 ? "" : "s"}`;
             const pr = prs[wt.id];
             return (
               <li key={wt.id} className={`worktree-row ${activeWorktreeId === wt.id ? "selected" : ""}`}>
@@ -326,7 +327,7 @@ function RepoRow({
                   title={[wt.name + (wt.isPrimary ? " (primary)" : ""), wt.path, lastCommit, sync].filter(Boolean).join("\n")}
                 >
                   <Icon name={repo.isGit ? "branch" : "folder"} />
-                  {/* In a narrow row the ahead and behind counts go first, then the badge,
+                  {/* In a narrow row the counts to push and pull go first, then the badge,
                       then the end of the name (App.css). The tooltip has all of them. */}
                   <span className="wt-label">
                     <span className="wt-name">{wt.name}</span>{" "}

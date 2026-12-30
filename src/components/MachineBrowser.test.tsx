@@ -21,6 +21,15 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it("says first what Herdr is for and that local repositories don't need it", () => {
+  render(<MachineBrowser onClose={vi.fn()} />);
+  const first = screen.getByRole("dialog", { name: "Machines & terminals" }).querySelector(".dialog-body > p");
+  expect(first).toHaveTextContent(
+    "Herdr, a separate program for macOS and Linux, keeps terminals running on this or other computers, " +
+    "even when AgentPanel is closed. You don't need it to work with local repositories.",
+  );
+});
+
 it("discovers the default executable without refreshing inventory or saving an endpoint", async () => {
   useStore.getState().updateSettings({ herdrExecutable: "herdr-core", herdrBrowserEndpoint: undefined });
   render(<MachineBrowser onClose={vi.fn()} />);
