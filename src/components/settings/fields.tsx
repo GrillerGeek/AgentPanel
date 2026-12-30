@@ -72,7 +72,8 @@ export function useDraft({ label, value, validate, check, onCommit }: Draft) {
     const text = latest.current;
     const current = lastEditHere.current;
     const isLast = () => lastEdit.get(label) === current;
-    if (text === null || !isLast() || checking.current === current) return;
+    if (text === null) return setError(null); // a paste was refused, and what is there is saved
+    if (!isLast() || checking.current === current) return;
     const reason = validate?.(text);
     if (reason) return refuse(reason);
     const answer = text === value ? null : check?.(text);
@@ -103,7 +104,7 @@ export function useDraft({ label, value, validate, check, onCommit }: Draft) {
 
   /** What is typed and not saved yet, or null. */
   const unsaved = () => latest.current;
-  return { text: draft ?? value, error, edit, finish, unsaved };
+  return { text: draft ?? value, error, edit, refuse, finish, unsaved };
 }
 
 /** A label, the control that `children` returns, and what a screen reader reads after it. */
@@ -131,7 +132,7 @@ export function Field({ label, help, error, note, children }: {
 
 /** One line of text, saved on blur, on Enter and when Settings closes. */
 export function TextSetting({ help, placeholder, ...draftOf }: Draft & { help?: string; placeholder?: string }) {
-  const { text, error, edit, finish } = useDraft(draftOf);
+  const { text, error, edit, refuse, finish } = useDraft(draftOf);
   return (
     <Field label={draftOf.label} help={help} error={error}>
       {(props) => (
@@ -141,6 +142,14 @@ export function TextSetting({ help, placeholder, ...draftOf }: Draft & { help?: 
           value={text}
           placeholder={placeholder}
           onChange={(e) => edit(e.currentTarget.value)}
+          onPaste={(e) => {
+            // The field would join the lines without a word, before `validate` sees them.
+            const pasted = e.clipboardData.getData("text").trim();
+            const reason = /[\r\n]/.test(pasted) ? draftOf.validate?.(pasted) : null;
+            if (!reason) return;
+            e.preventDefault();
+            refuse(reason);
+          }}
           onBlur={finish}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) finish();

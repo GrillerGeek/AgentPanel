@@ -14,7 +14,7 @@ import {
   type ClipboardDeps,
 } from "./lib/terminalClipboard";
 import { useStore } from "./state/store";
-import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteCommandRun, noteProgramReport, noteShellConnected, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
+import { noteOutput, noteExit, noteInput, forgetPane, markAgentPane, noteCommandRun, noteProgramReport, noteShellConnected, noteStartupCommand, noteReconnect, noteRuntimeState, noteHerdrState } from "./state/agentRuntime";
 import { parseProgramReport, PROGRAM_STATUS_QUERY, PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { focusShownTab, registerPaneFocus, waitForDialog } from "./lib/focusRegions";
 import { swallowHeldKey } from "./lib/useEscapeToClose";
@@ -85,6 +85,7 @@ export function TerminalPane({
   cwd,
   paneId,
   initialCommand,
+  startupCommand,
   autoFocus,
   active = true,
   runtime,
@@ -95,6 +96,7 @@ export function TerminalPane({
   locationLabel?: string;
   paneId?: string;
   initialCommand?: string;
+  startupCommand?: string;
   autoFocus?: boolean;
   /** True when this pane's tab is the visible one. Background panes keep their
    *  PTY + scrollback but detach the GPU renderer to avoid WebGL-context churn. */
@@ -119,7 +121,6 @@ export function TerminalPane({
   const shell = useStore((s) => s.settings.shell);
   const terminalEnv = useStore((s) => s.settings.terminalEnv);
   const syncLoginPath = useStore((s) => s.settings.syncLoginPath);
-  const pathSyncHintShown = useStore((s) => s.settings.pathSyncHintShown);
   const themeSlug = useStore((s) => s.settings.theme);
   const webglEnabled = useStore((s) => s.settings.webgl);
   const fontFamily = useStore((s) => s.settings.fontFamily);
@@ -144,7 +145,8 @@ export function TerminalPane({
     const container = containerRef.current;
     if (!container) return;
 
-    if (shouldShowMacPathOnboardingHint(terminalEnv, syncLoginPath, pathSyncHintShown)) {
+    // Read now, since the other pane of a tab can have shown it just before.
+    if (shouldShowMacPathOnboardingHint(terminalEnv, syncLoginPath, useStore.getState().settings.pathSyncHintShown)) {
       pushToast(
         'If commands are missing, open Settings, go to Terminal and turn on "Use PATH from your login shell".',
         "info",
@@ -344,7 +346,7 @@ export function TerminalPane({
       if (ready) retried.current = false;
       if (paneId) setPaneSession(paneId, opened.id);
       if (paneId && !runtime && ready) {
-        noteShellConnected(paneId, restoredText || !!initialCommand);
+        noteShellConnected(paneId, restoredText || !!initialCommand || !!startupCommand);
         registerPaneShell(paneId, (command) => {
           noteCommandRun(paneId);
           void opened.write(command + "\r").catch(failedInput);
@@ -352,12 +354,14 @@ export function TerminalPane({
         });
         setShellConnected(true);
       }
+      // A pane has at most one of the two commands.
+      if (ready && opened.created && startupCommand && paneId) noteStartupCommand(paneId);
       // Only a newly created terminal receives quick launch; reconnect never
       // replays a command into an existing shell/agent/approval dialog.
-      const started = ready && await startInitialCommand(opened, initialCommand);
-      // The command always comes from an agent button. After unmount the pane is
+      const started = ready && await startInitialCommand(opened, startupCommand ?? initialCommand);
+      // `initialCommand` always comes from an agent button. After unmount the pane is
       // already forgotten, so don't add it back.
-      if (started && !disposed && paneId && initialCommand) markAgentPane(paneId, initialCommand);
+      if (started && !startupCommand && !disposed && paneId && initialCommand) markAgentPane(paneId, initialCommand);
     };
     void restoreThenSpawn().catch((err) => {
       if (!disposed) { term.write(`\r\n[terminal connection error] ${err}\r\n`); if (runtime) disconnected(String(err)); }

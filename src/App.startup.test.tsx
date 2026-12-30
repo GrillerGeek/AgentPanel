@@ -13,10 +13,11 @@ vi.mock("./lib/telemetry", () => ({
   getTelemetryConsent: vi.fn().mockResolvedValue({ consent: "denied" }),
 }));
 vi.mock("./components/TelemetryBanner", () => ({ TelemetryBanner: () => null }));
-const panes = vi.hoisted(() => ({ log: [] as string[] }));
+const panes = vi.hoisted(() => ({ log: [] as string[], commands: [] as string[] }));
 vi.mock("./Terminal", () => ({
-  TerminalPane: ({ paneId }: { paneId: string }) => {
+  TerminalPane: ({ paneId, startupCommand }: { paneId: string; startupCommand?: string }) => {
     useEffect(() => {
+      if (startupCommand) panes.commands.push(`${paneId} ${startupCommand}`);
       panes.log.push(`opened ${paneId}`);
       return () => void panes.log.push(`closed ${paneId}`);
     }, []);
@@ -57,6 +58,7 @@ const paneIds = (s: Awaited<ReturnType<typeof start>>) => s().terminals.map((t) 
 beforeEach(() => {
   localStorage.clear();
   panes.log = [];
+  panes.commands = [];
   calls = [];
 });
 afterEach(() => {
@@ -216,4 +218,32 @@ it("keeps several tabs of one local or remote worktree", async () => {
   const s = await start();
   await act(async () => slow([]));
   expect(paneIds(s)).toEqual(["p1", "p2", "p3", "p4"]);
+});
+
+it("runs the side pane's command when a worktree is opened, and again after a restart", async () => {
+  localStorage.setItem("agentpanel.settings", JSON.stringify({ sidePaneCommand: "quest-watch" }));
+  let s = await start();
+  await act(async () => slow([]));
+  act(() => s().openWorktreeTerminal(wt("quick", "quick")));
+  await screen.findByText("terminal p2");
+  expect(panes.commands).toEqual(["p2 quest-watch"]);
+  act(() => s().setSplitRatio(s().terminals[0].id, 0.7));
+
+  cleanup();
+  window.dispatchEvent(new Event("beforeunload"));
+  s = await start();
+  await act(async () => slow([]));
+  await screen.findByText("terminal p2");
+  expect(paneIds(s)).toEqual(["p1+p2"]);
+  expect(panes.commands).toEqual(["p2 quest-watch", "p2 quest-watch"]);
+  expect(s().terminals[0].splitRatio).toBe(0.7);
+});
+
+it("adds no side pane during startup to a worktree whose saved tabs are still to come", async () => {
+  localStorage.setItem("agentpanel.settings", JSON.stringify({ sidePaneCommand: "quest-watch" }));
+  save({ ...tab("quick", "p1", "p2"), startupCommands: { p2: "quest-watch" } });
+  const s = await start();
+  act(() => s().openWorktreeTerminal(wt("quick", "quick")));
+  await act(async () => slow([]));
+  expect(paneIds(s)).toEqual(["p1+p2", "p3"]);
 });

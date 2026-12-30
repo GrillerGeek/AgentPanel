@@ -130,6 +130,8 @@ interface SavedSession {
     color?: string;
     titlePinned?: boolean;
     agentCommands?: Record<string, string>;
+    startupCommands?: Record<string, string>;
+    splitRatio?: number;
   }>;
   activeIndex: number;
 }
@@ -163,6 +165,19 @@ try {
   // restoreSession reports it.
 }
 
+/** Whether a tab of this worktree was saved and is not back yet. */
+function willBeRestored(worktreeId: string): boolean {
+  try {
+    return !hydrated && !!readSession()?.tabs.some((t) => t.worktreeId === worktreeId);
+  } catch {
+    return false;
+  }
+}
+
+/** The part of the width that the left pane of a split can have. */
+export const SPLIT_MIN = 0.15;
+export const SPLIT_MAX = 0.85;
+
 const SETTINGS_KEY = "agentpanel.settings";
 const DEFAULT_SETTINGS: Settings = {
   terminalRuntime: "local",
@@ -174,6 +189,7 @@ const DEFAULT_SETTINGS: Settings = {
   shell: "",
   terminalEnv: "",
   syncLoginPath: true,
+  sidePaneCommand: "",
   pathSyncHintShown: false,
   agentCommands: ["claude", "codex"],
   editorCommand: "code",
@@ -197,7 +213,8 @@ function readSettings(): Settings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const settings: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-    return { ...settings, uiZoom: nearestZoom(settings.uiZoom) };
+    const sidePaneCommand = typeof settings.sidePaneCommand === "string" ? settings.sidePaneCommand : "";
+    return { ...settings, sidePaneCommand, uiZoom: nearestZoom(settings.uiZoom) };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -411,17 +428,19 @@ interface AppState {
   /** Keep the worktree. Does nothing while it is being removed. */
   closeRemoval: () => void;
 
-  /** open (or focus the existing) terminal for a worktree */
+  /** open (or focus the existing) terminal for a worktree. The first one in a local worktree
+   *  gets a side pane if `sidePaneCommand` is set. */
   openWorktreeTerminal: (wt: Worktree) => void;
   attachHerdrTerminal: (endpoint: HerdrEndpoint, inventory: HerdrInventory, terminal: HerdrTerminal) => void;
   /** open an additional terminal (separate tab) for the active tab's worktree */
   duplicateActiveTerminal: () => void;
-  /** run `command` in the active terminal if that is local, not split and still
-   *  untouched, and otherwise in a new terminal in the same worktree. Always a new
-   *  one if new terminals open in Herdr. With `worktreeId`, always in that worktree. */
+  /** run `command` in the active terminal if that is local, still untouched and not split
+   *  (a startup command on the right doesn't count), and otherwise in a new terminal in the
+   *  same worktree. Always a new one if new terminals open in Herdr. With `worktreeId`,
+   *  always in that worktree. */
   runAgentInActive: (command: string, worktreeId?: string) => void;
-  /** add a second pane to the active tab (split) */
-  splitActiveTab: () => void;
+  /** add a second pane to the active tab (split); in a local tab it can run a command */
+  splitActiveTab: (startupCommand?: string) => void;
   /** close one pane; if it was the tab's last pane, close the tab */
   closePane: (tabId: string, paneId: string) => void;
   closeTab: (id: string) => void;
@@ -560,8 +579,18 @@ function interruptedBy(panes: Pane[]): { busy: number; agents: AgentState[] } {
 
 const OTHER_PROGRAM_ENDS = "Something here is still running — closing ends it.";
 
-/** What a restored pane knows about the agent that ran in it, if one did. */
-const stoppedAgent = (command?: string): Partial<Pane> => (command ? { lastAgentCommand: command, stopped: true } : {});
+/** What a restored pane knows about what ran in it: its startup command, which runs
+ *  again, or else the agent that stopped. */
+function lastRun(tab: SavedSession["tabs"][number], paneId: string): Partial<Pane> {
+  const startupCommand: unknown = tab.remote || tab.attachment ? undefined : tab.startupCommands?.[paneId];
+  if (startupCommand && typeof startupCommand === "string") return { startupCommand };
+  const command = tab.agentCommands?.[paneId];
+  return command ? { lastAgentCommand: command, stopped: true } : {};
+}
+
+/** A split ratio as it was saved, unless that is no ratio a split can have. */
+const savedRatio = (ratio: unknown) =>
+  typeof ratio === "number" && ratio >= SPLIT_MIN && ratio <= SPLIT_MAX ? ratio : undefined;
 
 /** Build a fresh single-pane tab for a worktree. */
 function newPane(initialCommand?: string, remote?: RemoteTarget): Pane {
@@ -921,7 +950,7 @@ export const useStore = create<AppState>((set, get) => ({
             // Sessions written by v0.6.x stored only a count; mint ids for those.
             const panes: Pane[] =
               saved.length > 0
-                ? saved.map((id) => ({ id, ...stoppedAgent(t.agentCommands?.[id]), runtime: t.runtimeByPane?.[id] ? { ...t.runtimeByPane[id],
+                ? saved.map((id) => ({ id, ...lastRun(t, id), runtime: t.runtimeByPane?.[id] ? { ...t.runtimeByPane[id],
                     ...(t.runtimeByPane[id].target ? { existingOnly: true } : {}) } : undefined }))
                 : Array.from({ length: count }, () => ({ id: nextPaneId() }));
             return {
@@ -935,6 +964,7 @@ export const useStore = create<AppState>((set, get) => ({
               remote: t.remote,
               color: t.color,
               titlePinned: t.titlePinned,
+              splitRatio: savedRatio(t.splitRatio),
             };
           });
           const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
@@ -1078,6 +1108,8 @@ export const useStore = create<AppState>((set, get) => ({
       return;
     }
     const tab = newTab(wt.id, wt.path, wt.name, undefined, undefined, wt.remote, wt.repoId);
+    const startupCommand = get().settings.sidePaneCommand;
+    if (startupCommand && !wt.remote && !willBeRestored(wt.id)) tab.panes.push({ ...newPane(), startupCommand });
     set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
@@ -1120,17 +1152,18 @@ export const useStore = create<AppState>((set, get) => ({
     const title = `${active.title} · ${command}`;
     const [pane, second] = active.panes;
     // With Herdr chosen for new terminals, the agent is meant to outlive the app.
-    const reuse = !active.remote && !second && get().settings.terminalRuntime !== "herdr" && isUntouched(pane.id);
+    const reuse = !active.remote && (!second || second.startupCommand) && get().settings.terminalRuntime !== "herdr" && isUntouched(pane.id);
     if (reuse && startAgentIn(pane.id, command, title)) return;
     const tab = newTab(active.worktreeId, active.cwd, title, command, true, active.remote, active.repoId);
     set((s) => ({ terminals: [...s.terminals, tab], activeTabId: tab.id }));
   },
 
-  splitActiveTab: () =>
+  splitActiveTab: (startupCommand) =>
     set((s) => {
       const tab = s.terminals.find((t) => t.id === s.activeTabId);
       if (!tab || tab.attachment || tab.panes.length >= 2) return s;
-      const panes = [...tab.panes, newPane(undefined, tab.remote)];
+      const pane = newPane(undefined, tab.remote);
+      const panes = [...tab.panes, startupCommand && !tab.remote ? { ...pane, startupCommand } : pane];
       return { terminals: s.terminals.map((t) => (t.id === tab.id ? { ...t, panes } : t)) };
     }),
 
@@ -1484,8 +1517,9 @@ export const useStore = create<AppState>((set, get) => ({
       const next = title.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
       if (!next) return s;
       // Only the first pane propagates: quick-launch puts the agent in pane 0,
-      // so a shell in a later split pane can't clobber the session title.
-      const tab = s.terminals.find((t) => t.agent && !t.titlePinned && t.panes[0]?.id === paneId);
+      // so a shell in a later split pane can't clobber the session title. Nor can a
+      // startup command, which comes first once the left pane is closed.
+      const tab = s.terminals.find((t) => t.agent && !t.titlePinned && t.panes[0]?.id === paneId && !t.panes[0].startupCommand);
       if (!tab || tab.title === next) return s;
       return { terminals: s.terminals.map((t) => (t.id === tab.id ? { ...t, title: next } : t)) };
     }),
@@ -1859,6 +1893,8 @@ useStore.subscribe((s) => {
       titlePinned: t.titlePinned,
       // Whatever ran is stopped by the time this is read, so `stopped` is implied.
       agentCommands: Object.fromEntries(t.panes.filter((p) => p.lastAgentCommand).map((p) => [p.id, p.lastAgentCommand])),
+      startupCommands: Object.fromEntries(t.panes.filter((p) => p.startupCommand).map((p) => [p.id, p.startupCommand])),
+      splitRatio: t.splitRatio,
     })),
     activeIndex: s.terminals.findIndex((t) => t.id === s.activeTabId),
   });

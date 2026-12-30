@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentCommand, agentName, echoOf, exitedAgent, forgetPane, isAgentPane, isPaneBusy, isUntouched, markAgentPane, noteCommandRun, noteExit,
-  noteHerdrState, noteInput, noteOutput, noteProgramReport, noteReconnect, noteRuntimeState, noteShellConnected, snapshotStates, submittedAt,
+  noteHerdrState, noteInput, noteOutput, noteProgramReport, noteReconnect, noteRuntimeState, noteShellConnected, noteStartupCommand, snapshotStates, submittedAt,
   programName, takeReportedDone,
 } from "./agentRuntime";
 
@@ -513,5 +513,62 @@ describe("noteProgramReport", () => {
     expect(stateOf("p1", NOW + 600_000)).toBe("running");
     noteRuntimeState("p1", "idle");
     expect(takeReportedDone("p1")).toBeUndefined();
+  });
+});
+
+describe("a pane with a startup command", () => {
+  const redraw = () => noteOutput("p1", "\x1b[H\x1b[2Jquest 3/7\r\nDo you want to continue? (y/n)");
+  beforeEach(() => {
+    noteShellConnected("p1", true);
+    noteStartupCommand("p1");
+    redraw();
+  });
+
+  it("is idle, no agent and not busy, whatever the command prints or reports", () => {
+    for (const state of ["working", "blocked", "error", "done"] as const) {
+      noteProgramReport("p1", { state, app: "quest-watch" });
+      for (const later of [0, 1000, 5000]) {
+        expect(stateOf("p1", NOW + later)).toBe("idle");
+        expect(isPaneBusy("p1", NOW + later)).toBe(false);
+      }
+    }
+    expect(isAgentPane("p1")).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
+    expect(isUntouched("p1")).toBe(false);
+  });
+
+  it("has no agent for Herdr either, also after a reconnect", () => {
+    noteHerdrState("p1", "working");
+    noteStartupCommand("p1"); // the first state can come before the command is typed
+    expect(stateOf("p1")).toBe("unknown");
+    noteReconnect("p1");
+    noteHerdrState("p1", "blocked");
+    noteHerdrState("p1", "done");
+    expect(stateOf("p1")).toBe("unknown");
+    expect(isPaneBusy("p1", NOW)).toBe(false);
+    expect(takeReportedDone("p1")).toBeUndefined();
+    noteExit("p1", 0);
+    expect(exitedAgent("p1")).toBeUndefined();
+  });
+
+  it("stays one when xterm replies or the pane gets the focus", () => {
+    type("p1", "\x1b[I", "\x1b[?1;2c", "\x1b[<0;5;5M");
+    expect(isPaneBusy("p1", NOW)).toBe(false);
+  });
+
+  it.each([
+    ["the user types", () => type("p1", "q")],
+    ["the app runs a command there", () => noteCommandRun("p1")],
+  ])("follows the usual rules once %s", (_, act) => {
+    act();
+    redraw();
+    expect(isPaneBusy("p1", NOW)).toBe(true);
+    noteProgramReport("p1", { state: "working", app: "claude" });
+    expect(stateOf("p1")).toBe("running");
+  });
+
+  it("knows an agent the user starts there", () => {
+    type("p1", "\x03", "claude\r");
+    expect(agentCommand("p1")).toBe("claude");
   });
 });

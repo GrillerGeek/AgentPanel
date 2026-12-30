@@ -293,3 +293,33 @@ describe("what Enter runs", () => {
     });
   });
 });
+
+describe("Split and run", () => {
+  const title = "Split and run quest-watch";
+  const actions = () => titles("Actions");
+  const change = (over: object) => act(() => useStore.setState((st) => ({ terminals: st.terminals.map((t) => ({ ...t, ...over })) })));
+  beforeEach(() => useStore.getState().updateSettings({ sidePaneCommand: "quest-watch" }));
+  afterEach(() => useStore.getState().updateSettings({ sidePaneCommand: "" }));
+
+  it("splits the terminal and runs the command there, while a plain split stays the first for split", async () => {
+    openPalette();
+    await type("split");
+    expect(actions().slice(0, 2)).toEqual(["Split: second terminal beside this one", title]);
+    await userEvent.click(screen.getByText(title));
+    expect(useStore.getState().terminals[0].panes[1].startupCommand).toBe("quest-watch");
+  });
+
+  it("is there only with a command, for a local terminal that isn't split", () => {
+    openPalette();
+    expect(actions()).toContain(title);
+    change({ panes: [{ id: "a" }, { id: "b" }] });
+    expect(actions()).not.toContain(title);
+    const endpoint = { executable: "hc", session: "work" };
+    change({ panes: [{ id: "a" }], remote: { endpoint, coreId: "c", machine: "box", machineId: "m", session: null } });
+    expect(actions()).not.toContain(title);
+    change({ remote: undefined });
+    expect(actions()).toContain(title);
+    act(() => useStore.getState().updateSettings({ sidePaneCommand: "" }));
+    expect(actions().join()).not.toContain("Split and run");
+  });
+});

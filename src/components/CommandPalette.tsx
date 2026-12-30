@@ -48,6 +48,7 @@ export function CommandPalette({
   const remoteActive = useStore((s) => !!s.terminals.find((t) => t.id === s.activeTabId)?.remote);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
   const agentCommands = useStore((s) => s.settings.agentCommands);
+  const sidePaneCommand = useStore((s) => s.settings.sidePaneCommand);
   const addRepository = useStore((s) => s.addRepository);
   const openWorktreeTerminal = useStore((s) => s.openWorktreeTerminal);
   const duplicateActiveTerminal = useStore((s) => s.duplicateActiveTerminal);
@@ -88,7 +89,10 @@ export function CommandPalette({
         action({ id: `agent:${cmd}`, title: `Start ${cmd}`, subtitle: "in a new terminal, or in this one if it can be reused", run: () => runAgentInActive(cmd) });
       }
       action({ id: "new-term", title: "New terminal (current worktree)", action: "newTerminal", run: duplicateActiveTerminal });
-      action({ id: "split", title: "Split: second terminal beside this one", run: splitActiveTab });
+      action({ id: "split", title: "Split: second terminal beside this one", run: () => splitActiveTab() });
+      if (sidePaneCommand && !remoteActive && terminals.find((t) => t.id === activeTabId)?.panes.length === 1) {
+        action({ id: "split-run", title: `Split and run ${sidePaneCommand}`, run: () => splitActiveTab(sidePaneCommand) });
+      }
     }
     // The same rule as the tab bar's button: local worktrees only.
     if (activeWorktree && !activeWorktree.remote && !remoteActive) {
@@ -153,6 +157,7 @@ export function CommandPalette({
     attached,
     activeWorktreeId,
     agentCommands,
+    sidePaneCommand,
     addRepository,
     onOpenSettings,
     onOpenPrDashboard,

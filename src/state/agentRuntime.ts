@@ -56,7 +56,23 @@ export function noteShellConnected(paneId: string, used: boolean): void {
 
 /** Record that the app ran a command in the pane's shell. */
 export function noteCommandRun(paneId: string): void {
-  entry(paneId).used = true;
+  const r = entry(paneId);
+  r.used = true;
+  r.startup = undefined;
+}
+
+/**
+ * Record that the pane's startup command is typed into its new shell. Until something
+ * else is typed or run there, whatever it prints or reports is neither an agent nor
+ * work that closing the pane would interrupt.
+ */
+export function noteStartupCommand(paneId: string): void {
+  const r = entry(paneId);
+  r.used = true;
+  r.startup = true;
+  // Herdr can say something before the command is typed.
+  if (r.externalState) r.externalState = "unknown";
+  r.herdrState = undefined;
 }
 
 /**
@@ -227,6 +243,7 @@ export function noteInput(paneId: string, data: string, agentCommands: string[],
   if (byUser) {
     r.inputAt = now;
     r.used = true;
+    r.startup = undefined;
   }
   // A line break inside a bracketed paste is text; it doesn't submit the line.
   // Alt+Backspace deletes a word, as Ctrl+W does.
@@ -290,6 +307,10 @@ const finishNow = (paneId: string): Finish => ({ name: agentName(paneId), seen: 
  *  the state at the first attachment is not a change. */
 export function noteHerdrState(paneId: string, state: string | null): void {
   const r = entry(paneId);
+  if (r.startup) {
+    r.externalState = "unknown";
+    return;
+  }
   if (state === "done") {
     if (r.herdrState !== undefined && r.herdrState !== "done") r.reportedDone = finishNow(paneId);
   } else if (state !== "idle") r.reportedDone = undefined;
@@ -319,7 +340,7 @@ function forgetAgent(r: PaneRuntime): void {
  */
 export function noteProgramReport(paneId: string, { state, app }: ProgramReport): void {
   const r = entry(paneId);
-  if (r.exited) return;
+  if (r.exited || r.startup) return;
   r.used = true;
   if (state === "clear") {
     forgetAgent(r);
@@ -409,6 +430,7 @@ export function noteReconnect(paneId: string): void {
   r.agent = old.agent;
   r.command = old.command;
   r.submittedAt = old.submittedAt;
+  r.startup = old.startup;
 }
 
 /** Drop a pane when its terminal unmounts. */
@@ -424,11 +446,12 @@ const isBusyState = (state?: AgentState): state is BusyState => state === "runni
  * pane is busy when it is reported as working or waiting, and otherwise when it
  * printed recently or waits at a question: the agent that reported idle may have
  * been killed, and something else started. Herdr only reports agents that way, so
- * such a pane has an agent even if nobody saw it start.
+ * such a pane has an agent even if nobody saw it start. A startup command by itself
+ * is nothing to interrupt.
  */
 export function paneBusy(paneId: string, now: number): { state: BusyState; agent: boolean } | null {
   const r = runtime.get(paneId);
-  if (!r || r.exited) return null;
+  if (!r || r.exited || r.startup) return null;
   if (isBusyState(r.externalState)) return { state: r.externalState, agent: true };
   const local = { ...r, externalState: undefined };
   const state = [local, { ...local, reported: undefined }].map((p) => detectAgentState(p, now)).find(isBusyState);

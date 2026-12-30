@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notify } from "../lib/notify";
 import type { TerminalTab } from "../types";
 import {
-  forgetPane, markAgentPane, noteExit, noteHerdrState, noteInput, noteOutput, noteProgramReport, noteRuntimeState,
+  forgetPane, markAgentPane, noteExit, noteHerdrState, noteInput, noteOutput, noteProgramReport, noteRuntimeState, noteStartupCommand,
 } from "./agentRuntime";
+import { panesNeedAttention } from "./activity";
 import { tickAgents } from "./agentTicker";
 import { useStore } from "./store";
 
@@ -631,4 +632,27 @@ describe("the agent command saved with the session", () => {
     expect(pane(0)).toMatchObject({ lastAgentCommand: "claude", stopped: undefined });
     expect(pane(1)).toMatchObject({ lastAgentCommand: undefined, stopped: undefined });
   });
+});
+
+it("says nothing about a startup command that redraws, asks, reports and ends out of view", () => {
+  useStore.setState({ terminals: [{ ...tab(1), panes: [{ id: "p1" }, { id: "p2", startupCommand: "quest-watch" }] }, tab(3)] });
+  noteStartupCommand("p2");
+  const quiet = () => {
+    expect(s().agentStatus.p2).toBe("idle");
+    expect(panesNeedAttention(["p1", "p2"], s().agentStatus, s().unseenFinished)).toBe(false);
+    expect(s().terminals[0].panes[1].lastAgentCommand).toBeUndefined();
+  };
+  pass(5, { during: () => noteOutput("p2", "\x1b[H\x1b[2Jquest 3/7. Continue? (y/n)") });
+  quiet();
+  pass(6);
+  quiet();
+  for (const state of ["working", "blocked", "done"] as const) {
+    noteProgramReport("p2", { state, app: "quest-watch" });
+    pass(2);
+    quiet();
+  }
+  noteExit("p2", 0);
+  pass(2);
+  expect(alerts()).toEqual([]);
+  expect(unseen()).toEqual([]);
 });

@@ -28,7 +28,8 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
    buttons run their configured command in the open terminal if it is a Local PTY one that is
-   not split and has not been used: nothing was typed, run or restored in it. Otherwise, or while
+   not split and has not been used: nothing was typed, run or restored in it. A pane on the right that
+   [runs a command by itself](#run-a-command-beside-each-worktree) doesn't count as a split. Otherwise, or while
    its shell is still starting or asks a question, they open a new terminal for the active
    worktree. They always open a new one if Settings has new local terminals run in Herdr core.
 4. For a separate task, expand the repository and choose **New worktree**. Enter a branch
@@ -189,6 +190,32 @@ then use the arrow keys, **Home** and **End**.
 Messages in the corner go away by themselves after 6 seconds, but not while you point at one or are in
 one with the keyboard. Each has a button to dismiss it, which shows when you do either.
 
+### Run a command beside each worktree
+
+AgentPanel can open worktrees with a second pane on the right that runs a command of yours, such as
+`quest-watch` to follow an agent's progress. In **Settings**, under **Terminal**, enter `quest-watch` in
+**Command for a side pane**. It has to be one line.
+
+From then on, the first terminal you open in a local worktree, also a new one, is split. You start in
+the shell on the left. The right pane opens your usual shell in the worktree's folder and types the command
+there, so functions and aliases from files such as `~/.zshrc` work. When the command ends, or if it isn't
+found, the shell stays open for you to use. More terminals in the same worktree, remote worktrees and
+imported terminals get no such pane.
+
+The pane, its command and the width you gave it come back when you restart AgentPanel, and the command runs
+again in the new shell. If the pane runs in Herdr core and its program is still there, AgentPanel
+reconnects to it and doesn't type the command again.
+
+The command never counts as an agent: its pane shows no status, sends no alerts and doesn't name the tab.
+Closing it doesn't ask first either, until you type something in that pane. Then the
+[usual rules](#closing-terminals-and-the-app) apply, as they do after AgentPanel has reconnected to a
+Herdr program that kept running while AgentPanel was closed. If you start an agent there yourself,
+AgentPanel doesn't offer to start it again after a restart, because the command runs there then.
+
+A change to the setting, or clearing it, affects only terminals you open later. To get the pane in a
+terminal that is open and not split, run **Split and run quest-watch** from the command palette. The command
+only ever comes from your settings, never from a file in a repository.
+
 ### Command palette
 
 The palette lists what you can do under four headings: **Sessions** (those that need you come first),
@@ -228,6 +255,8 @@ see why and the value from before stays. If you close Settings anyway, a message
     `starship` or `fnm`, or choose **Import PATH from login shell** on macOS to fill it in.
   - **Use PATH from your login shell** does the same for each new terminal on macOS, where an app
     started from Finder doesn't get the PATH that Terminal.app has. A `PATH` you set yourself wins.
+  - **Command for a side pane** runs beside the first terminal of each local worktree; see
+    [Run a command beside each worktree](#run-a-command-beside-each-worktree).
   - **Remember terminal text between launches** keeps up to 256 KB for each terminal, as plain text in
     AgentPanel's data folder. It is never sent anywhere. Turning it off deletes what was saved. **Clear
     saved scrollback** asks first and deletes it once: terminals that are open save their text again when
@@ -369,8 +398,9 @@ working directory; prefer an absolute path or Browse. Shell expansions such as `
 not applied to custom paths.
 
 Quit and reopen AgentPanel to reconnect to the saved program. This is attachment to the same
-runtime-owned process; AgentPanel does not replay the agent launch command. A missing program
-or changed runtime identity produces an error instead of silently starting a replacement.
+runtime-owned process; AgentPanel does not replay the agent launch command or the command of a
+side pane. A missing program or changed runtime identity produces an error instead of silently
+starting a replacement.
 
 Herdr owns persistent terminal history. **Remember terminal text between launches**
 controls saved text for Local PTY panes, not Herdr's history. Turning it off or clearing
@@ -411,7 +441,8 @@ To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux
 **⇧⌘T** on macOS, or run **Reopen closed terminal** from the command palette. It
 starts a fresh shell in the same worktree with the tab's name and color; it does not restart
 the agent or restore what was on screen. An agent's tab comes back with the worktree's name,
-unless you renamed the tab yourself. A split tab comes back as a single terminal. Press
+unless you renamed the tab yourself. A split tab comes back as a single terminal,
+also if its right pane ran a command by itself. Press
 again to go further back, up to the last 10 tabs. The list is forgotten when you quit, and
 does not include Herdr, imported or remote terminals, or tabs closed by removing a worktree.
 
