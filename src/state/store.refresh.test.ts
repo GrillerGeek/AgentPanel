@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { useStore } from "./store";
+import type { Repository, Worktree } from "../types";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+const repo = (id: string, remote = false): Repository => ({
+  id, path: `/${id}`, name: id, isGit: true, defaultBranch: null,
+  ...(remote ? { remote: { endpoint: { executable: "hc", session: "work" }, coreId: "c", machine: "devbox", machineId: "m", session: null } } : {}),
+});
+const wt = (repoId: string, name: string): Worktree =>
+  ({ id: `${repoId}/${name}`, repoId, path: `/${repoId}/${name}`, name, branch: name, isPrimary: name === "main" });
+const deferred = <T,>() => {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((a, b) => { resolve = a; reject = b; });
+  return { promise, resolve, reject };
+};
+
+type Reply = (args: { repoId: string; path: string; worktreePath: string }) => unknown;
+/** Answers each backend command from `replies`; anything else resolves to nothing. */
+const backend = (replies: Record<string, Reply>) =>
+  vi.mocked(invoke).mockImplementation((async (cmd: string, args: never) => replies[cmd]?.(args) ?? null) as typeof invoke);
+const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter(([c]) => c === cmd);
+const names = (repoId: string) => useStore.getState().worktrees[repoId]?.map((w) => w.name);
+const refresh = () => useStore.getState().refreshRepositories();
+
+beforeEach(() => {
+  vi.mocked(invoke).mockReset().mockResolvedValue(null);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  useStore.setState({
+    repositories: [repo("a"), repo("b")],
+    worktrees: { a: [wt("a", "main"), wt("a", "gone")], b: [wt("b", "main")] },
+    expanded: { a: true }, repositoryErrors: {}, worktreeErrors: {}, statuses: {}, prs: {},
+    notes: { "a/gone": "keep" }, diffComments: { "a/gone": [] }, diffDrafts: {}, toasts: [], confirmState: null,
+    terminals: [{ id: "t1", worktreeId: "a/gone", repoId: "a", cwd: "/a/gone", title: "agent", panes: [{ id: "p1" }] }],
+    activeTabId: "t1", paneSessions: {}, refreshing: false,
+  });
+});
+
+describe("refreshing the repository list", () => {
+  it("reloads every repository, then statuses and pull requests, and leaves the rest alone", async () => {
+    backend({ list_worktrees: ({ repoId }) => [wt(repoId, "main")] });
+    const before = useStore.getState();
+    await refresh();
+    expect(names("a")).toEqual(["main"]);
+    expect(calls("list_worktrees").map(([, a]) => a)).toEqual([{ repoId: "a" }, { repoId: "b" }]);
+    expect(calls("worktree_status")).toHaveLength(2);
+    expect(calls("worktree_pr")).toHaveLength(2);
+    const after = useStore.getState();
+    expect(after.expanded).toBe(before.expanded);
+    expect(after.repositories).toBe(before.repositories);
+    expect(after.terminals).toBe(before.terminals);
+    expect(after.notes).toBe(before.notes);
+    expect(after.diffComments).toBe(before.diffComments);
+  });
+
+  it("keeps the listed worktrees of a repository that fails, and reloads the others", async () => {
+    backend({ list_worktrees: ({ repoId }) => {
+      if (repoId === "a") throw "git failed";
+      return [wt("b", "main"), wt("b", "new")];
+    } });
+    await refresh();
+    expect(names("a")).toEqual(["main", "gone"]);
+    expect(names("b")).toEqual(["main", "new"]);
+    expect(useStore.getState().repositoryErrors).toEqual({ a: "git failed" });
+    expect(useStore.getState().refreshing).toBe(false);
+  });
+
+  it("still empties a local repository whose first load fails", async () => {
+    useStore.setState({ worktrees: {} });
+    backend({ list_worktrees: () => { throw "git failed"; } });
+    await refresh();
+    expect(names("a")).toEqual([]);
+  });
+
+  it("does nothing while a refresh runs", async () => {
+    const list = deferred<Worktree[]>();
+    backend({ list_worktrees: () => list.promise });
+    const first = refresh();
+    expect(useStore.getState().refreshing).toBe(true);
+    await refresh();
+    expect(calls("list_worktrees")).toHaveLength(2);
+    list.resolve([]);
+    await first;
+    expect(useStore.getState().refreshing).toBe(false);
+  });
+
+  it("shows local rows and pull requests before a slow remote repository answers", async () => {
+    useStore.setState({ repositories: [repo("remote", true), repo("a")] });
+    const slow = deferred<Worktree[]>();
+    backend({ list_worktrees: ({ repoId }) => (repoId === "remote" ? slow.promise : [wt("a", "new")]) });
+    const running = refresh();
+    await vi.waitFor(() => expect(calls("worktree_pr")).toHaveLength(1));
+    expect(names("a")).toEqual(["new"]);
+    expect(useStore.getState().refreshing).toBe(true);
+    slow.resolve([]);
+    await running;
+  });
+
+  it.each(["resolves", "fails"])("brings nothing back for a repository removed meanwhile (the load %s)", async (outcome) => {
+    const list = deferred<Worktree[]>();
+    backend({ list_worktrees: ({ repoId }) => (repoId === "a" ? list.promise : [wt("b", "main")]) });
+    const running = refresh();
+    await useStore.getState().removeRepository("a");
+    if (outcome === "resolves") list.resolve([wt("a", "main")]);
+    else list.reject("repository not found");
+    await running;
+    expect(useStore.getState().worktrees).not.toHaveProperty("a");
+    expect(useStore.getState().repositoryErrors).toEqual({});
+  });
+
+  it("doesn't drop a worktree created meanwhile", async () => {
+    const list = deferred<Worktree[]>();
+    backend({
+      list_worktrees: ({ repoId }) => (repoId === "a" ? list.promise : [wt("b", "main")]),
+      create_worktree: () => [wt("a", "main"), wt("a", "new")],
+    });
+    const running = refresh();
+    await useStore.getState().createWorktree("a", "new");
+    list.resolve([wt("a", "main")]);
+    await running;
+    expect(names("a")).toEqual(["main", "new"]);
+  });
+
+  it("doesn't bring back a worktree removed meanwhile", async () => {
+    const list = deferred<Worktree[]>();
+    backend({
+      list_worktrees: ({ repoId }) => (repoId === "a" ? list.promise : [wt("b", "main")]),
+      delete_worktree: () => [wt("a", "main")],
+    });
+    const running = refresh();
+    const removing = useStore.getState().deleteWorktree("a", "/a/gone");
+    await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
+    useStore.getState().resolveConfirm(true);
+    await removing;
+    list.resolve([wt("a", "main"), wt("a", "gone")]);
+    await running;
+    expect(names("a")).toEqual(["main"]);
+  });
+
+  it("doesn't let an older load overwrite a newer one", async () => {
+    const older = deferred<Worktree[]>();
+    let loads = 0;
+    backend({ list_worktrees: () => (++loads === 1 ? older.promise : [wt("a", "main")]) });
+    const first = useStore.getState().loadWorktrees("a");
+    await useStore.getState().loadWorktrees("a");
+    older.resolve([wt("a", "main"), wt("a", "gone")]);
+    await first;
+    expect(names("a")).toEqual(["main"]);
+  });
+});

@@ -447,6 +447,8 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
     && Object.values(s.worktrees).flat().find((w) => w.id === s.checkingRemoval)?.name);
   const setAllExpanded = useStore((s) => s.setAllExpanded);
   const toggleExpand = useStore((s) => s.toggleExpand);
+  const refreshRepositories = useStore((s) => s.refreshRepositories);
+  const refreshing = useStore((s) => s.refreshing);
   const sortRepositoriesByName = useStore((s) => s.sortRepositoriesByName);
   const repoDrag = useRepoDrag();
   const expanded = useStore((s) => s.expanded);
@@ -506,6 +508,19 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
       <div className="sidebar-header">
         <span>Repositories</span>
         <span className="header-actions">
+          {repositories.length > 0 && (
+            // Not `disabled`, which would drop the keyboard focus; the store ignores a second press.
+            <button
+              className="icon-btn"
+              aria-label="Refresh repositories"
+              title="Refresh repositories"
+              aria-disabled={refreshing}
+              aria-busy={refreshing}
+              onClick={() => { if (!refreshing) void refreshRepositories(); }}
+            >
+              <Icon name="refresh" />
+            </button>
+          )}
           {repositories.length > 1 && (
             <button
               className="icon-btn"

@@ -55,6 +55,11 @@ const LOADS_AT_ONCE = 4;
 
 let toastSeq = 0;
 let refreshingStatuses = false;
+// Which worktree list of a repository is the newest, so that a load that was slow
+// to answer can't bring back rows that have changed since it started.
+let worktreeSeq = 0;
+const worktreesAsOf = new Map<string, number>();
+const supersedeWorktrees = (repoId: string) => worktreesAsOf.set(repoId, ++worktreeSeq);
 // Resolver for the in-flight confirmation Promise (kept off-store; not serializable).
 let confirmResolver: ((ok: boolean) => void) | null = null;
 
@@ -347,6 +352,10 @@ interface AppState {
   /** sort repositories A→Z by name and persist */
   sortRepositoriesByName: () => Promise<void>;
   loadWorktrees: (repoId: string) => Promise<void>;
+  /** reload every repository's worktrees, then their statuses and pull requests */
+  refreshRepositories: () => Promise<void>;
+  /** true while refreshRepositories runs */
+  refreshing: boolean;
   toggleExpand: (repoId: string) => Promise<void>;
   /** expand or collapse every repository at once */
   setAllExpanded: (expanded: boolean) => void;
@@ -572,6 +581,7 @@ export const useStore = create<AppState>((set, get) => ({
   statuses: {},
   repositoryErrors: {},
   worktreeErrors: {},
+  refreshing: false,
   prs: {},
   terminals: [],
   activeTabId: null,
@@ -727,6 +737,7 @@ export const useStore = create<AppState>((set, get) => ({
       get().pushToast(`Couldn't remove repository: ${err}`);
       return;
     }
+    supersedeWorktrees(id);
     set((s) => {
       const wtIds = repoWorktreeIds(s, id);
       const worktrees = { ...s.worktrees };
@@ -764,16 +775,41 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   loadWorktrees: async (repoId) => {
+    const started = ++worktreeSeq;
+    const outdated = () => started < (worktreesAsOf.get(repoId) ?? 0);
     try {
       const list = await invoke<Worktree[]>("list_worktrees", { repoId });
+      if (outdated()) return;
+      worktreesAsOf.set(repoId, started);
       set((s) => {
         const repositoryErrors = { ...s.repositoryErrors }; delete repositoryErrors[repoId];
         return { worktrees: { ...s.worktrees, [repoId]: list }, repositoryErrors };
       });
     } catch (err) {
       console.error(`list_worktrees failed for ${repoId}`, err);
-      set((s) => ({ worktrees: s.repositories.find((r) => r.id === repoId)?.remote ? s.worktrees : { ...s.worktrees, [repoId]: [] },
+      if (outdated()) return;
+      // What is listed already stays, possibly stale. A local repository that
+      // never loaded shows as empty rather than loading for ever.
+      set((s) => ({ worktrees: s.worktrees[repoId] || s.repositories.find((r) => r.id === repoId)?.remote ? s.worktrees : { ...s.worktrees, [repoId]: [] },
         repositoryErrors: { ...s.repositoryErrors, [repoId]: String(err) } }));
+    }
+  },
+
+  refreshRepositories: async () => {
+    if (get().refreshing) return;
+    set({ refreshing: true });
+    try {
+      const { repositories } = get();
+      const load = (remote: boolean) =>
+        Promise.all(repositories.filter((r) => !!r.remote === remote).map((r) => get().loadWorktrees(r.id)));
+      // As at startup, an unavailable host must not hold back anything local.
+      const remoteLoads = load(true);
+      await load(false);
+      const prs = get().refreshPrs();
+      await remoteLoads;
+      await Promise.all([get().refreshStatuses(), prs]);
+    } finally {
+      set({ refreshing: false });
     }
   },
 
@@ -920,6 +956,7 @@ export const useStore = create<AppState>((set, get) => ({
     const list = await (remote
       ? invoke<Worktree[]>("remote_create_worktree", { repoId, branch, base })
       : invoke<Worktree[]>("create_worktree", { repoId, branch, base, useExisting }));
+    supersedeWorktrees(repoId);
     set((s) => ({
       worktrees: { ...s.worktrees, [repoId]: list },
       expanded: { ...s.expanded, [repoId]: true },
@@ -981,6 +1018,7 @@ export const useStore = create<AppState>((set, get) => ({
         ? invoke<Worktree[]>("remote_delete_worktree", { repoId, worktreePath })
         : invoke<Worktree[]>("delete_worktree", { repoId, worktreePath, acceptIgnored }));
       if (remote) await get().closeWorktreeTerminals(wt.id);
+      supersedeWorktrees(repoId);
       set((s) => {
         const stillThere = new Set(list.map((w) => w.id));
         const removedIds = prev.filter((w) => !stillThere.has(w.id)).map((w) => w.id);
