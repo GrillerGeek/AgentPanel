@@ -202,3 +202,56 @@ describe("new worktree", () => {
     expect(screen.getByRole("dialog", { name: "Behind" })).toContainElement(document.activeElement as HTMLElement);
   });
 });
+
+describe("what Enter runs", () => {
+  const actions = ["runAgentInActive", "duplicateActiveTerminal", "splitActiveTab"] as const;
+  const real = Object.fromEntries(actions.map((n) => [n, useStore.getState()[n]]));
+  const run = { runAgentInActive: vi.fn(), duplicateActiveTerminal: vi.fn(), splitActiveTab: vi.fn(), openSettings: vi.fn() };
+
+  beforeEach(() => {
+    for (const fn of Object.values(run)) fn.mockReset();
+    const { openSettings: _, ...inStore } = run;
+    useStore.setState(inStore);
+    useStore.getState().updateSettings({ agentCommands: ["claude", "codex"] });
+  });
+  afterEach(() => useStore.setState(real));
+
+  async function enter(query: string, repoName = "shop-api") {
+    setSessions({ main: "idle", feat: "awaiting" });
+    useStore.setState({ repositories: [{ ...repo, name: repoName }, { ...repo, id: "r2", name: "web-app" }] });
+    render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={run.openSettings} onOpenPrDashboard={noop} />);
+    await type(`${query}{Enter}`);
+  }
+
+  it.each(["new terminal", "new term"])("opens a new terminal for %j", async (query) => {
+    await enter(query);
+    expect(run.duplicateActiveTerminal).toHaveBeenCalledOnce();
+    expect(run.runAgentInActive).not.toHaveBeenCalled();
+  });
+
+  it.each(["new worktree", "new work", "worktree new"])("asks for a new worktree for %j", async (query) => {
+    await enter(query);
+    expect(useStore.getState().newWorktreeRequest).toBe("r1");
+    expect(run.duplicateActiveTerminal).not.toHaveBeenCalled();
+  });
+
+  it("takes words from the title and the subtitle", async () => {
+    await enter("web worktree");
+    expect(useStore.getState().newWorktreeRequest).toBe("r2");
+  });
+
+  it("splits for split", async () => {
+    await enter("split");
+    expect(run.splitActiveTab).toHaveBeenCalledOnce();
+  });
+
+  it("starts claude for start claude", async () => {
+    await enter("start claude");
+    expect(run.runAgentInActive).toHaveBeenCalledWith("claude");
+  });
+
+  it.each(["shop-api", "settings-service"])("opens settings for settings, with a repository named %s", async (name) => {
+    await enter("settings", name);
+    expect(run.openSettings).toHaveBeenCalledOnce();
+  });
+});

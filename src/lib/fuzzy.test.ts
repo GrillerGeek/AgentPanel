@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fuzzyScore, isWordMatch, matchWords } from "./fuzzy";
+import { fuzzyScore, isWordMatch, matchWords, rankCommand } from "./fuzzy";
 
 describe("fuzzyScore", () => {
   it("returns 0 for an empty query (matches everything)", () => {
@@ -66,5 +66,40 @@ describe("isWordMatch", () => {
     expect(isWordMatch("shop-api", "Open main shop-api")).toBe(true);
     expect(isWordMatch("lgn", "Go to feat/login")).toBe(false);
     expect(isWordMatch("", "anything")).toBe(false);
+  });
+});
+
+describe("rankCommand", () => {
+  /** Whether the first ranks above the second. */
+  const above = (query: string, a: [string, string?], b: [string, string?]) => {
+    const [x, y] = [a, b].map(([title, subtitle]) => rankCommand(query, title, subtitle)!.key);
+    const i = x.findIndex((n, k) => n !== y[k]);
+    return i >= 0 && x[i] > y[i];
+  };
+
+  it("ranks a title match above a subtitle match", () => {
+    expect(above("new terminal", ["New terminal (current worktree)"], ["Start claude", "in a new terminal"])).toBe(true);
+    expect(above("session", ["Close session"], ["Go to main", "session"])).toBe(true);
+  });
+
+  it("ranks a word of the subtitle above letters scattered over the title", () => {
+    expect(above("dark", ["Theme: Nord", "dark"], ["Do a rework"])).toBe(true);
+  });
+
+  it("ranks words in order and side by side, most at the start, above scattered ones", () => {
+    expect(above("new worktree", ["New worktree in shop-api…"], ["New terminal (current worktree)"])).toBe(true);
+    expect(above("new work", ["New worktree"], ["Worktree, new"])).toBe(true);
+    expect(above("new work", ["New worktree"], ["A new worktree"])).toBe(true);
+  });
+
+  it("ranks a word on its own above the same as part of a name", () => {
+    expect(above("settings", ["Open settings…"], ["New worktree in settings-service…"])).toBe(true);
+  });
+
+  it("gives how strong a match is, for the order of the groups", () => {
+    expect(rankCommand("main", "Go to main")!.strength).toBe(2);
+    expect(rankCommand("shop", "Go to main", "shop-api")!.strength).toBe(1);
+    expect(rankCommand("mn", "Go to main")!.strength).toBe(0);
+    expect(rankCommand("zz", "Go to main")).toBeNull();
   });
 });

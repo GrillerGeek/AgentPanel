@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
-import { fuzzyScore, isWordMatch, matchWords } from "../lib/fuzzy";
+import { fuzzyScore, rankCommand } from "../lib/fuzzy";
 import { openInEditor } from "../lib/openInEditor";
 import { panesNeedAttention, sortActiveSessions } from "../state/activity";
 import type { ActionId } from "../lib/shortcuts";
@@ -186,19 +186,25 @@ export function CommandPalette({
     };
   }, [mode, activeWorktree, remoteActive]);
 
-  // The groups in their order, except that with a query, those in which its words are
-  // words of a command, or start them, come before those with only scattered letters.
+  // The groups in their order, except that with a query, those with a stronger match
+  // come first (see `rankCommand`): a title before a subtitle before scattered letters.
   const groups = useMemo(() => {
-    const text = (c: Command) => `${c.title} ${c.subtitle ?? ""}`;
-    const scored = commands
-      .map((c) => ({ c, score: matchWords(query, text(c)) }))
-      .filter((x): x is { c: Command; score: number } => x.score !== null)
-      .sort((a, b) => b.score - a.score);
-    const shown = GROUPS
-      .map((name) => ({ name, items: scored.filter((x) => x.c.group === name).map((x) => x.c) }))
-      .filter((g) => g.items.length > 0);
-    const strong = (g: (typeof shown)[number]) => Number(g.items.some((c) => isWordMatch(query, text(c))));
-    return shown.sort((a, b) => strong(b) - strong(a));
+    const ranked = commands
+      .flatMap((c) => {
+        const rank = rankCommand(query, c.title, c.subtitle);
+        return rank ? [{ c, ...rank }] : [];
+      })
+      .sort((a, b) => {
+        const i = a.key.findIndex((n, k) => n !== b.key[k]);
+        return i < 0 ? 0 : b.key[i] - a.key[i];
+      });
+    return GROUPS
+      .map((name) => {
+        const found = ranked.filter((x) => x.c.group === name);
+        return { name, items: found.map((x) => x.c), strength: Math.max(0, ...found.map((x) => x.strength)) };
+      })
+      .filter((g) => g.items.length > 0)
+      .sort((a, b) => b.strength - a.strength);
   }, [commands, query]);
   const filtered = groups.flatMap((g) => g.items);
 
