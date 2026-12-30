@@ -71,7 +71,7 @@ const scrolled = vi.fn(function (this: Element) { return this; });
 async function renderWholeApp({ tabs = [terminal(1, { panes: [{ id: "p1" }, { id: "p1b" }] }), terminal(2)] }: { tabs?: TerminalTab[] } = {}) {
   render(<App />);
   // Let startup finish first: it restores the saved session over the tabs.
-  await screen.findByText("Select a worktree to open a terminal.");
+  await screen.findByText("Nothing to open yet");
   await act(() => new Promise((r) => setTimeout(r)));
   act(() => useStore.setState({
     repositories: [{ id: "r", path: "/api", name: "shop-api", isGit: true, defaultBranch: null }],

@@ -30,7 +30,7 @@ beforeEach(async () => {
   Element.prototype.scrollIntoView = vi.fn(); // jsdom has none; the palette calls it
   render(<App />);
   // Let startup finish first: it restores the saved session over the tabs.
-  await waitFor(() => expect(screen.getByText("Select a worktree to open a terminal.")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Nothing to open yet")).toBeInTheDocument());
   await new Promise((r) => setTimeout(r));
   useStore.setState({
     terminals: [{ id: "t1", worktreeId: "/wt1", cwd: "/wt1", title: "feature", panes: [{ id: "p1" }, { id: "p2" }] }],

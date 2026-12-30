@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NewWorktreeForm } from "./Sidebar";
 import { useStore } from "../state/store";
@@ -38,6 +38,32 @@ async function submitBranch(name: string, target?: Repository) {
   await userEvent.type(nameField(), name);
   await userEvent.click(screen.getByRole("button", { name: "Create" }));
 }
+
+describe("cancelling", () => {
+  it.each([
+    ["Cancel", () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],
+    ["Escape", () => userEvent.type(nameField(), "{Escape}")],
+  ])("%s clears the form", async (_, cancel) => {
+    listBranches.mockResolvedValue(["main", "dev"]);
+    createWorktree.mockRejectedValueOnce("branch-exists");
+    await submitBranch("abc");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Base branch" }), "dev");
+    await cancel();
+    await userEvent.click(screen.getByRole("button", { name: "New worktree" }));
+    expect(nameField()).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Base branch" })).toHaveValue("main");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("leaves the form ready to be asked for again", async () => {
+    await openForm();
+    await userEvent.type(nameField(), "abc");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    act(() => useStore.getState().requestNewWorktree(repo.id));
+    expect(nameField()).toHaveFocus();
+    expect(nameField()).toHaveValue("");
+  });
+});
 
 it("puts Cancel before Create", async () => {
   await openForm();

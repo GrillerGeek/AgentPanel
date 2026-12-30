@@ -147,7 +147,7 @@ describe("panel width in the app", () => {
     localStorage.clear();
     useStore.setState({ terminals: [], activeTabId: null });
     render(<App />);
-    await waitFor(() => expect(screen.getByText("Select a worktree to open a terminal.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Nothing to open yet")).toBeInTheDocument());
     await new Promise((r) => setTimeout(r));
     useStore.setState({
       terminals: [{ id: "t1", worktreeId: "/wt1", cwd: "/wt1", title: "feature", panes: [{ id: "p1" }] }],

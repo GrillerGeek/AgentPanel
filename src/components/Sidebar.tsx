@@ -91,8 +91,10 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
   const pathPreview = repo.remote ? `${repo.path}-worktrees/${safeBranch || "<branch>"} · ${repo.remote.machine}`
     : `${repo.name}-worktrees${IS_WINDOWS ? "\\" : "/"}${safeBranch || "<branch>"}`;
 
+  // What Cancel throws away; the base is chosen afresh each time the form opens.
   const close = () => {
     setOpen(false);
+    setBranch("");
     setError(null);
   };
 
@@ -106,7 +108,6 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
     try {
       if (useExisting) await createWorktree(repo.id, name, undefined, true);
       else await createWorktree(repo.id, name, base || undefined);
-      setBranch("");
       close();
     } catch (e) {
       setError(
@@ -462,6 +463,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
   }));
   const emptyText = (): string => {
     if (results.some((r) => r.unsure)) return "Nothing found, but some worktrees have not been checked.";
+    if (searching && !attention && !uncommitted) return `Nothing matches "${query.trim()}".`;
     if (searching || attention === uncommitted) return "No matches.";
     if (uncommitted) return "No uncommitted changes.";
     // With no row to show, what needs you is in no repository here, such as an imported terminal.

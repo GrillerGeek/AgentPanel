@@ -7,6 +7,7 @@ import { TabBar } from "./components/TabBar";
 import { Icon } from "./components/Icon";
 import { Toasts } from "./components/Toasts";
 import { ResizeHandle } from "./components/ResizeHandle";
+import { StoreEmptyState } from "./components/EmptyState";
 import { AddRepositoriesDialog } from "./components/AddRepositoriesDialog";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { RemoveWorktreeDialog } from "./components/RemoveWorktreeDialog";
@@ -470,7 +471,7 @@ function App() {
         <main className="content">
           {terminals.length === 0 ? (
             <div className="placeholder" data-region="terminal" role="region" aria-label="Terminal">
-              <span>Select a worktree to open a terminal.</span>
+              <StoreEmptyState />
               {/* The tab bar (and its Settings button) isn't rendered without terminals, so
                   settings needs a home on the empty screen too. */}
               <button

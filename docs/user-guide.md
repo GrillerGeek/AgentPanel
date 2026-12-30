@@ -18,7 +18,10 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    worktrees; ordinary folders can also have terminals. Adding a folder that is already in
    your list expands it in the sidebar and tells you so. To add several repositories at once,
    choose the folder they are in; see [Add several repositories](#add-several-repositories).
-3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
+3. Select a worktree to open a terminal. While no terminal is open, the middle of the window offers
+   up to five worktrees to open: those whose terminals you closed last since AgentPanel started,
+   then others in the order of the sidebar. Before you have added anything, it offers
+   **Add repository** instead. Use **+** in the tab bar for another terminal or the
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
    buttons run their configured command in the open terminal if it is a Local PTY one that is
@@ -29,7 +32,8 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with
    slashes in the branch name replaced by hyphens. See
-   [Branch names and existing branches](#branch-names-and-existing-branches).
+   [Branch names and existing branches](#branch-names-and-existing-branches). **Cancel** or **Escape**
+   in the name field clears the form.
 5. Use **Review** to inspect changes and leave comments, **Notes** for task notes (its header
    names the branch they belong to), and
    **Open in editor** for a local checkout. Review, Notes and Settings stay at the right end of
@@ -117,7 +121,11 @@ symbol it has none. The **?** button above the list shows every symbol with its 
 hides ↑ and ↓ first. Point at a row to see its full name and those counts, or drag the sidebar's
 edge to widen it.
 
-Type in **Filter repositories** to find a repository or branch by name. **Needs attention** shows
+AgentPanel remembers which repositories you expanded, and expands them again the next time you open
+it.
+
+Type in **Filter repositories** to find a repository or branch by name. If nothing matches, the list
+says so with what you typed. **Needs attention** shows
 only worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks
 fail. **Uncommitted** shows only those with changed files. With both on, a worktree that matches
 either is shown. Collapsed repositories are searched too, and open while a filter is on. Closing one

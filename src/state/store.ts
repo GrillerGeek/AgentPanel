@@ -120,6 +120,24 @@ function readSettings(): Settings {
   }
 }
 
+const EXPANDED_KEY = "agentpanel.expanded";
+/** Set once the saved state is restored. Until then nothing is saved, so that a start in which
+ *  the repositories can't be loaded keeps it. */
+let expandedRestored = false;
+
+/** Which repositories were expanded in the sidebar, of those in `repoIds`. */
+export function loadExpanded(repoIds: string[]): Record<string, boolean> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(([id, open]) => repoIds.includes(id) && typeof open === "boolean"),
+    ) as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
 const NOTES_KEY = "agentpanel.notes";
 const NOTES_OPEN_KEY = "agentpanel.notesOpen";
 
@@ -523,7 +541,10 @@ export const useStore = create<AppState>((set, get) => ({
 
   loadRepositories: async () => {
     const repositories = await invoke<Repository[]>("list_repositories");
-    set({ repositories });
+    const restored = loadExpanded(repositories.map((r) => r.id));
+    expandedRestored = true;
+    // What was expanded or collapsed meanwhile wins.
+    set((s) => ({ repositories, expanded: { ...restored, ...s.expanded } }));
     // Remote discovery must not hold restored viewers behind an unavailable
     // host. Local tabs still need their worktree inventory before hydration.
     const remoteLoads = Promise.all(repositories.filter((r) => r.remote).map((r) => get().loadWorktrees(r.id)));
@@ -1792,6 +1813,7 @@ function persistDebounced(key: string, select: (s: AppState) => unknown, label: 
 const flushDiffComments = persistDebounced(DIFF_COMMENTS_KEY, (s) => s.diffComments, "diff comments");
 const flushDiffDrafts = persistDebounced(DIFF_DRAFTS_KEY, (s) => s.diffDrafts, "diff drafts");
 const flushViewedFiles = persistDebounced(VIEWED_FILES_KEY, (s) => s.viewedFiles, "viewed files");
+const flushExpanded = persistDebounced(EXPANDED_KEY, (s) => (expandedRestored ? s.expanded : undefined), "expanded repositories");
 
 // Flush a pending (debounced) notes write synchronously when the window is
 // hidden or closing, so the last keystrokes aren't lost if the app quits
@@ -1835,6 +1857,7 @@ if (typeof window !== "undefined") {
     flushDiffComments();
     flushDiffDrafts();
     flushViewedFiles();
+    flushExpanded();
     flushSession();
     flushScrollback();
   });
@@ -1844,6 +1867,7 @@ if (typeof window !== "undefined") {
       flushDiffComments();
       flushDiffDrafts();
       flushViewedFiles();
+      flushExpanded();
       flushSession();
       flushScrollback();
     }

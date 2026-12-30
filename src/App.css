@@ -1211,10 +1211,75 @@ kbd {
   flex-direction: column;
   gap: 12px;
   align-items: center;
-  justify-content: center;
+  box-sizing: border-box;
   height: 100%;
+  overflow: auto;
+  padding: 16px;
   color: var(--fg-dim);
   font-size: var(--t-md);
+}
+/* Centred, and still scrolls from the top when there is too little room. */
+.placeholder > * {
+  flex-shrink: 0;
+}
+.placeholder > :first-child {
+  margin-top: auto;
+}
+.placeholder > :last-child {
+  margin-bottom: auto;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.empty-state h2 {
+  margin: 0;
+  font-size: var(--t-md);
+  color: var(--fg-strong);
+}
+.empty-state p {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+}
+.empty-state ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.empty-worktree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 10px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.empty-worktree:hover {
+  background: var(--bg-hover);
+}
+.empty-worktree-name {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+.empty-worktree-detail {
+  display: block;
+  color: var(--fg-muted);
+  font-size: var(--t-sm);
 }
 
 .placeholder-settings {

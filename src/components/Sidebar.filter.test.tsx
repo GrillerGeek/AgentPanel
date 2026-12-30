@@ -135,8 +135,8 @@ describe("an empty result", () => {
     expect(screen.getByRole("status")).toHaveTextContent("No uncommitted changes.");
     await userEvent.click(toggle("Uncommitted"));
     expect(screen.queryByRole("status")).toBeNull();
-    await userEvent.type(search(), "zzz");
-    expect(screen.getByRole("status")).toHaveTextContent("No matches.");
+    await userEvent.type(search(), " zzz ");
+    expect(screen.getByRole("status")).toHaveTextContent('Nothing matches "zzz".');
   });
 
   it.each([
