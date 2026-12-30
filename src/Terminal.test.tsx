@@ -376,6 +376,16 @@ describe("TerminalPane renderer boundary", () => {
     expect(mocks.open).toHaveBeenCalledTimes(2); expect(second.write).not.toHaveBeenCalled(); expect(first.write).toHaveBeenCalledOnce();
     mocks.output(btoa("quest 3/7"), vi.fn()); expect(isPaneBusy("pane", Date.now())).toBe(false);
   });
+  it("types no startup command after a restart when the saved Herdr program still runs", async () => {
+    mocks.initial.mockImplementation((await vi.importActual<typeof import("./lib/terminalRuntime")>("./lib/terminalRuntime")).startInitialCommand);
+    const session = { ...connection(), created: false };
+    mocks.open.mockResolvedValueOnce(session);
+    const runtime = { kind: "herdr", executable: "hc", session: "work", key: "k", binding: { coreId: "core", address: "t7" } } as const;
+    render(<TerminalPane paneId="pane" startupCommand="quest-watch" runtime={runtime} />); await settle();
+    expect(mocks.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runtime }));
+    expect(mocks.state.setPaneSession).toHaveBeenCalledExactlyOnceWith("pane", 10); // connected
+    expect(session.write).not.toHaveBeenCalled();
+  });
   it("keeps the focus on the left while a startup command starts on the right", async () => {
     const frames: (() => void)[] = []; vi.stubGlobal("requestAnimationFrame", vi.fn((run: () => void) => frames.push(run)));
     mocks.state.terminals = [{ id: "t1", panes: [{ id: "left" }, { id: "right" }] }]; mocks.state.activeTabId = "t1";

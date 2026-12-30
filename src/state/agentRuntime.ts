@@ -65,6 +65,9 @@ export function noteCommandRun(paneId: string): void {
  * Record that the pane's startup command is typed into its new shell. Until something
  * else is typed or run there, whatever it prints or reports is neither an agent nor
  * work that closing the pane would interrupt.
+ *
+ * Known limit: after that, or when a restarted app attaches to a Herdr program that
+ * still runs, a command that itself reports a status can count as an agent.
  */
 export function noteStartupCommand(paneId: string): void {
   const r = entry(paneId);

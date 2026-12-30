@@ -52,7 +52,6 @@ const DiffPanel = lazy(() =>
   import("./components/DiffPanel").then((m) => ({ default: m.DiffPanel })),
 );
 
-
 /** Divider between the two panes of a split tab, to drag or to move with the arrow
  *  keys, Home and End. The terminals fit themselves to their new width. */
 function PaneDivider({ ratio, onResize }: { ratio: number; onResize: (ratio: number) => void }) {

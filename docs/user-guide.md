@@ -206,10 +206,11 @@ The pane, its command and the width you gave it come back when you restart Agent
 again in the new shell. If the pane runs in Herdr core and its program is still there, AgentPanel
 reconnects to it and doesn't type the command again.
 
-The command never counts as an agent: its pane shows no status, sends no alerts and doesn't name the tab.
+The command doesn't count as an agent: its pane shows no status, sends no alerts and doesn't name the tab.
 Closing it doesn't ask first either, until you type something in that pane. Then the
 [usual rules](#closing-terminals-and-the-app) apply, as they do after AgentPanel has reconnected to a
-Herdr program that kept running while AgentPanel was closed. If you start an agent there yourself,
+Herdr program that kept running while AgentPanel was closed. From then on, a command that itself reports
+a status, as some agents do, can show that status and send alerts like an agent. If you start an agent there yourself,
 AgentPanel doesn't offer to start it again after a restart, because the command runs there then.
 
 A change to the setting, or clearing it, affects only terminals you open later. To get the pane in a
