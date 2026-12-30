@@ -205,6 +205,29 @@ describe("refreshing the repository list", () => {
     expect(useStore.getState().repositoryErrors).toEqual({ a: "git failed" });
   });
 
+  it("applies the first load, and restores the saved tabs, though a refresh failed while it ran", async () => {
+    useStore.setState({ repositories: [], worktrees: {}, terminals: [], activeTabId: null });
+    localStorage.setItem("agentpanel.session", JSON.stringify({
+      tabs: [{ worktreeId: "a/main", repoId: "a", cwd: "/a/main", title: "saved", paneIds: ["p7"] }],
+      activeIndex: 0,
+    }));
+    const startup = deferred<Worktree[]>();
+    let loads = 0;
+    backend({
+      list_repositories: () => [repo("a")],
+      list_worktrees: () => { if (++loads === 1) return startup.promise; throw "git failed"; },
+    });
+    const loading = useStore.getState().loadRepositories();
+    await vi.waitFor(() => expect(calls("list_worktrees")).toHaveLength(1));
+    await refresh();
+    startup.resolve([wt("a", "main")]);
+    await loading;
+    expect(names("a")).toEqual(["main"]);
+    expect(useStore.getState().repositoryErrors).toEqual({});
+    expect(useStore.getState().terminals.map((t) => t.title)).toEqual(["saved"]);
+    localStorage.clear();
+  });
+
   it("says when it has finished, and whether a repository couldn't be read", async () => {
     let fail = false;
     const list = deferred<Worktree[]>();

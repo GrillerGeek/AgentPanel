@@ -820,7 +820,10 @@ export const useStore = create<AppState>((set, get) => ({
     } catch (err) {
       console.error(`list_worktrees failed for ${repoId}`, err);
       if (outdated()) return;
-      worktreesAsOf.set(repoId, started);
+      // A failure outranks older answers only when there is a list to protect (a
+      // repository that loaded has at least its own folder). Otherwise a slow
+      // first load must still arrive, or startup drops the saved tabs.
+      if (get().worktrees[repoId]?.length) worktreesAsOf.set(repoId, started);
       // What is listed already stays, possibly stale. A local repository that
       // never loaded shows as empty rather than loading for ever.
       set((s) => ({ worktrees: s.worktrees[repoId] || s.repositories.find((r) => r.id === repoId)?.remote ? s.worktrees : { ...s.worktrees, [repoId]: [] },
