@@ -303,6 +303,59 @@ describe("removing a worktree while the repositories still load", () => {
     await waitFor(() => expect(savedPanes()).toEqual(["p3", "p1+p2"]));
   });
 
+  describe("with one of its tabs in front when it was saved", () => {
+    /** "side" has tabs at the start, in the middle and at the end; the one in the middle was in front. */
+    async function failAfter(meanwhile: (s: Awaited<ReturnType<typeof start>>) => void) {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      save(tab("side", "p1"), tab("quick", "p2"), tab("side", "p3"), tab("side", "p4"), tab("quick", "p5"), tab("side", "p6"));
+      localStorage.setItem(SESSION, JSON.stringify({ ...JSON.parse(localStorage.getItem(SESSION)!), activeIndex: 2 }));
+      const s = await startRemoving();
+      await act(async () => slow([]));
+      expect(front(s)).toBe("p2");
+      act(() => meanwhile(s));
+      await act(async () => fail("Directory not empty"));
+      return s;
+    }
+    const front = (s: Awaited<ReturnType<typeof start>>) => s().terminals.find((t) => t.id === s().activeTabId)?.panes[0].id;
+    const go = (s: Awaited<ReturnType<typeof start>>, paneId: string) =>
+      s().setActiveTab(s().terminals.find((t) => t.panes[0].id === paneId)!.id);
+
+    it("puts that one in front again, and all of them in their places", async () => {
+      const s = await failAfter(() => {});
+      expect(paneIds(s)).toEqual(["p1", "p2", "p3", "p4", "p5", "p6"]);
+      expect(front(s)).toBe("p3");
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(SESSION)!).activeIndex).toBe(2));
+    });
+
+    it("stays on a tab that was chosen meanwhile", async () => {
+      expect(front(await failAfter((s) => go(s, "p5")))).toBe("p5");
+    });
+
+    it("stays on a tab that was opened meanwhile, after the saved ones", async () => {
+      const s = await failAfter((s) => s().duplicateActiveTerminal());
+      expect(front(s)).toBe("p7");
+      expect(paneIds(s)).toEqual(["p1", "p2", "p3", "p4", "p5", "p6", "p7"]);
+    });
+
+    it("finds their places when a tab beside them was closed", async () => {
+      const s = await failAfter((s) => s().closeTab(s().terminals[1].id));
+      expect(paneIds(s)).toEqual(["p1", "p2", "p3", "p4", "p6"]);
+      expect(front(s)).toBe("p3");
+    });
+  });
+
+  it("stays in a terminal opened before the restore when the removal fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    save(watched);
+    const s = await startRemoving();
+    act(() => s().openWorktreeTerminal(wt("quick", "quick")));
+    await act(async () => slow([]));
+    const early = s().activeTabId;
+    await act(async () => fail("Directory not empty"));
+    expect(paneIds(s)).toEqual(["p1+p2", "p3"]);
+    expect(s().activeTabId).toBe(early);
+  });
+
   it("leaves them for the restore when the removal fails before it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     save(watched);

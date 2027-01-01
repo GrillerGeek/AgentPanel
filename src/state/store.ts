@@ -179,6 +179,10 @@ try {
 /** Saved tabs that the restore left out, because their worktree was being removed. They
  *  stay in the saved session until it is known whether it is gone. */
 let heldTabs: SavedTab[] = [];
+/** For each of them, the ids of the open tabs that were saved before it. */
+let openBeforeHeld = new Map<SavedTab, string[]>();
+/** The one that was in front when it was saved, and the tab in front in its place, if any. */
+let heldActive: { tab: SavedTab; instead: string | null } | null = null;
 
 /** The saved tabs of this worktree that are not back yet. */
 function tabsToRestore(worktreeId: string): SavedTab[] {
@@ -202,11 +206,24 @@ function forgetSavedTabs(worktreeId: string): void {
   }
 }
 
-/** Open the tabs that were left out: their worktree stays after all. */
+/** Open the tabs that were left out, in their places: their worktree stays after all. The one
+ *  that was in front is again, unless the person has gone to another tab since. */
 function restoreHeldTabs(): void {
-  const tabs = heldTabs.map(savedToTab);
+  const held = heldTabs;
+  const tabs = held.map(savedToTab);
   heldTabs = [];
-  if (tabs.length) useStore.setState((s) => ({ terminals: [...s.terminals, ...tabs], activeTabId: s.activeTabId ?? tabs[0].id }));
+  if (!tabs.length) return;
+  useStore.setState((s) => {
+    const terminals = [...s.terminals];
+    // From the last one, so that those with the same place stay in order.
+    for (let i = tabs.length - 1; i >= 0; i--) {
+      const before = openBeforeHeld.get(held[i]) ?? [];
+      const place = terminals.reduce((after, t, at) => (before.includes(t.id) ? at + 1 : after), 0);
+      terminals.splice(place, 0, tabs[i]);
+    }
+    const inFront = heldActive?.instead === s.activeTabId ? tabs[held.indexOf(heldActive.tab)] : undefined;
+    return { terminals, activeTabId: inFront?.id ?? s.activeTabId ?? tabs[0].id };
+  });
 }
 
 /** The part of the width that the left pane of a split can have. */
@@ -1002,9 +1019,15 @@ export const useStore = create<AppState>((set, get) => ({
         const removing = removal?.busy === "remove" ? removal.worktree.id : undefined;
         heldTabs = usable.filter((t) => t.worktreeId === removing);
         const valid = usable.filter((t) => t.worktreeId !== removing);
+        const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
+        // Not if a terminal was opened while the repositories loaded: the person stays in that.
+        heldActive = heldTabs.includes(activeSaved) && !get().activeTabId ? { tab: activeSaved, instead: null } : null;
         if (valid.length) {
           const tabs = valid.map(savedToTab);
-          const activeSaved = saved.tabs[saved.activeIndex] ?? saved.tabs[0];
+          openBeforeHeld = new Map(heldTabs.map((held) =>
+            [held, tabs.filter((_, i) => usable.indexOf(valid[i]) < usable.indexOf(held))
+              // An imported terminal that is open already takes the place of its saved tab.
+              .map((t) => (get().terminals.find((open) => sameImport(open, t)) ?? t).id)]));
           const active = tabs[valid.indexOf(activeSaved)] ?? tabs.find((t) => t.worktreeId === activeSaved.worktreeId) ?? tabs[0];
           // A session may have been saved with an imported terminal in it twice.
           const single = tabs.reduce<TerminalTab[]>((kept, tab) =>
@@ -1021,6 +1044,7 @@ export const useStore = create<AppState>((set, get) => ({
     hydrated = true;
     if (!restored) return;
     const { tabs, activeTabId } = restored;
+    if (heldActive) heldActive.instead = activeTabId;
     // Terminals opened while the repositories loaded stay as they are, after the saved
     // ones, and the person stays in the one they are in. An imported terminal attached
     // meanwhile takes the place of its saved tab, or its program would be shown twice.
