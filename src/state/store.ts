@@ -40,6 +40,7 @@ import { alsoDeletesText, localRemovalText, repoWorktreeIds, reviewCounts } from
 
 /** Reads the status of every listed worktree of a git repository. */
 async function readStatuses(localOnly = false) {
+  const started = ++statusSeq;
   const { repositories, worktrees } = useStore.getState();
   const gitRepoIds = new Set(repositories.filter((r) => r.isGit).map((r) => r.id));
   const all: Worktree[] = [];
@@ -60,11 +61,22 @@ async function readStatuses(localOnly = false) {
     const statuses = { ...s.statuses };
     const worktreeErrors = { ...s.worktreeErrors };
     for (const [id, status, error] of results) {
+      if ((!status && !error) || started < (statusAsOf.get(id) ?? 0)) continue;
+      statusAsOf.set(id, started);
       if (status) { statuses[id] = status; delete worktreeErrors[id]; }
       else if (error) { delete statuses[id]; worktreeErrors[id] = error; }
     }
     return { statuses, worktreeErrors };
   });
+}
+
+/** A list that git has just given replaces what was listed, and any error about it. */
+function withWorktrees(
+  s: { worktrees: Record<string, Worktree[]>; repositoryErrors: Record<string, string> },
+  repoId: string,
+  list: Worktree[],
+) {
+  return { worktrees: { ...s.worktrees, [repoId]: list }, repositoryErrors: without(s.repositoryErrors, [repoId]) };
 }
 
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
@@ -84,6 +96,9 @@ const LOADS_AT_ONCE = 4;
 
 let toastSeq = 0;
 let statusPass: Promise<void> | null = null;
+// Two passes can overlap. Each worktree keeps the answer of the one that started last.
+let statusSeq = 0;
+const statusAsOf = new Map<string, number>();
 // Which answer about a repository's worktrees is the newest, so that a load that was
 // slow to answer can't undo what happened since it started.
 let worktreeSeq = 0;
@@ -813,10 +828,7 @@ export const useStore = create<AppState>((set, get) => ({
       const list = await invoke<Worktree[]>("list_worktrees", { repoId });
       if (outdated()) return;
       worktreesAsOf.set(repoId, started);
-      set((s) => {
-        const repositoryErrors = { ...s.repositoryErrors }; delete repositoryErrors[repoId];
-        return { worktrees: { ...s.worktrees, [repoId]: list }, repositoryErrors };
-      });
+      set((s) => withWorktrees(s, repoId, list));
     } catch (err) {
       console.error(`list_worktrees failed for ${repoId}`, err);
       if (outdated()) return;
@@ -976,7 +988,7 @@ export const useStore = create<AppState>((set, get) => ({
       : invoke<Worktree[]>("create_worktree", { repoId, branch, base, useExisting }));
     supersedeWorktrees(repoId);
     set((s) => ({
-      worktrees: { ...s.worktrees, [repoId]: list },
+      ...withWorktrees(s, repoId, list),
       expanded: { ...s.expanded, [repoId]: true },
       repositories: base && !remote && !useExisting
         ? s.repositories.map((r) => (r.id === repoId ? { ...r, defaultBranch: base } : r))
@@ -1035,8 +1047,11 @@ export const useStore = create<AppState>((set, get) => ({
       const list = await (remote
         ? invoke<Worktree[]>("remote_delete_worktree", { repoId, worktreePath })
         : invoke<Worktree[]>("delete_worktree", { repoId, worktreePath, acceptIgnored }));
-      if (remote) await get().closeWorktreeTerminals(wt.id);
+      // Before waiting for anything: a load that started earlier still has the row.
       supersedeWorktrees(repoId);
+      set((s) => withWorktrees(s, repoId, list));
+      // A list loaded while this waits is newer than `list` and stays.
+      if (remote) await get().closeWorktreeTerminals(wt.id);
       set((s) => {
         const stillThere = new Set(list.map((w) => w.id));
         const removedIds = prev.filter((w) => !stillThere.has(w.id)).map((w) => w.id);
@@ -1047,7 +1062,7 @@ export const useStore = create<AppState>((set, get) => ({
         const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
         const viewedFiles = without(s.viewedFiles, removedIds);
         const publish = without(s.publish, removedIds);
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles, publish, removal: null };
+        return { notes, diffComments, diffDrafts, viewedFiles, publish, removal: null };
       });
     } catch (err) {
       const error = String(err);
