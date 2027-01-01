@@ -34,7 +34,7 @@ beforeEach(() => {
     repositories: [repo("a"), repo("b")],
     worktrees: { a: [wt("a", "main"), wt("a", "gone")], b: [wt("b", "main")] },
     expanded: { a: true }, repositoryErrors: {}, worktreeErrors: {}, statuses: {}, prs: {},
-    notes: { "a/gone": "keep" }, diffComments: { "a/gone": [] }, diffDrafts: {}, toasts: [], confirmState: null,
+    notes: { "a/gone": "keep" }, diffComments: { "a/gone": [] }, diffDrafts: {}, toasts: [], confirmState: null, removal: null, checkingRemoval: null,
     terminals: [{ id: "t1", worktreeId: "a/gone", repoId: "a", cwd: "/a/gone", title: "agent", panes: [{ id: "p1" }] }],
     activeTabId: "t1", paneSessions: {}, refreshing: false,
   });
@@ -191,6 +191,77 @@ describe("refreshing the repository list", () => {
     slowList.resolve([]);
     slowStatus.resolve(status(0));
     await Promise.all([poll, running]);
+  });
+
+  const remoteRow = (name: string): Worktree => ({ ...wt("remote", name), remote: repo("remote", true).remote });
+  const confirmRemoval = async (repoId: string, path: string) => {
+    const removing = useStore.getState().deleteWorktree(repoId, path);
+    await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
+    useStore.getState().resolveConfirm(true);
+    return { removing };
+  };
+
+  it("keeps a removed remote worktree gone while its terminals detach, and accepts newer lists then", async () => {
+    useStore.setState({
+      repositories: [repo("remote", true)],
+      worktrees: { remote: [remoteRow("main"), remoteRow("gone")] },
+      notes: { "remote/gone": "n" },
+      terminals: [{ id: "t1", worktreeId: "remote/gone", cwd: "/remote/gone", title: "agent", panes: [{ id: "p1" }] }],
+      paneSessions: { p1: 42 },
+    });
+    const older = deferred<Worktree[]>();
+    const detach = deferred<void>();
+    let loads = 0;
+    backend({
+      list_worktrees: () => (++loads === 1 ? older.promise : [remoteRow("main"), remoteRow("later")]),
+      remote_delete_worktree: () => [remoteRow("main")],
+      pty_close: () => detach.promise,
+    });
+    const first = useStore.getState().loadWorktrees("remote");
+    const { removing } = await confirmRemoval("remote", "/remote/gone");
+    await vi.waitFor(() => expect(calls("pty_close")).toHaveLength(1));
+    older.resolve([remoteRow("main"), remoteRow("gone")]);
+    await first;
+    expect(names("remote")).toEqual(["main"]);
+    await useStore.getState().loadWorktrees("remote");
+    expect(names("remote")).toEqual(["main", "later"]);
+    detach.resolve();
+    await removing;
+    expect(names("remote")).toEqual(["main", "later"]);
+    expect(useStore.getState().notes).not.toHaveProperty("remote/gone");
+  });
+
+  it.each(["creating", "removing"])("clears a repository's error when %s a worktree gives a fresh list", async (action) => {
+    useStore.setState({ repositoryErrors: { a: "git failed", b: "still broken" } });
+    backend({ create_worktree: () => [wt("a", "main"), wt("a", "new")], delete_worktree: () => [wt("a", "main")] });
+    if (action === "creating") await useStore.getState().createWorktree("a", "new");
+    else await (await confirmRemoval("a", "/a/gone")).removing;
+    expect(useStore.getState().repositoryErrors).toEqual({ b: "still broken" });
+  });
+
+  it("doesn't let an older status pass overwrite newer statuses", async () => {
+    useStore.setState({
+      repositories: [repo("remote", true), repo("a")],
+      worktrees: { remote: [remoteRow("main")], a: [wt("a", "main")] },
+    });
+    const slowList = deferred<Worktree[]>();
+    const older = deferred<unknown>();
+    let passes = 0;
+    backend({
+      list_worktrees: ({ repoId }) => (repoId === "remote" ? slowList.promise : [wt("a", "main")]),
+      worktree_status: () => (++passes === 1 ? older.promise : status(2)),
+      remote_worktree_status: () => status(1),
+    });
+    const poll = useStore.getState().refreshStatuses();
+    const running = refresh();
+    await vi.waitFor(() => expect(useStore.getState().statuses["a/main"]).toEqual(status(2)));
+    older.resolve(status(0));
+    await poll;
+    expect(useStore.getState().statuses["a/main"]).toEqual(status(2));
+    // Rows only the older pass read still get its answer.
+    expect(useStore.getState().statuses["remote/main"]).toEqual(status(1));
+    slowList.resolve([remoteRow("main")]);
+    await running;
   });
 
   it("doesn't let an older success undo a newer failure", async () => {
