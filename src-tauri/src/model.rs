@@ -24,6 +24,15 @@ pub struct Repository {
     pub remote: Option<crate::herdr::RemoteTarget>,
 }
 
+/// A repository found directly inside a folder the user picked.
+#[derive(Debug, Clone, Serialize)]
+pub struct FoundRepo {
+    pub path: String,
+    pub name: String,
+    /// already in the list
+    pub added: bool,
+}
+
 /// An isolated work unit. For git repos this is a real git worktree; for plain
 /// folders a single synthesized "main" worktree (`id = "folder:" + path`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +121,35 @@ pub struct Uncommitted {
     pub files: Vec<UncommittedFile>,
     /// Folders that are repositories of their own, which can't be committed here.
     pub nested: Vec<String>,
+}
+
+/// A file that removing its worktree would lose.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blocker {
+    /// Ends in "/" for an ignored folder, or a repository inside the worktree.
+    pub path: String,
+    /// `changed`, `untracked`, `ignored`, or `hidden` if git was told to ignore the change.
+    pub kind: String,
+}
+
+impl Blocker {
+    pub const IGNORED: &'static str = "ignored";
+}
+
+/// What stands in the way of removing a worktree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovalCheck {
+    pub blockers: Vec<Blocker>,
+    /// What to commit to keep the changed and untracked files.
+    pub files: Vec<UncommittedFile>,
+    /// Why they can't be committed here; `files` is then empty.
+    pub no_commit: Option<String>,
+    /// The branch that a commit would go to, and that stays; none if HEAD is detached.
+    pub branch: Option<String>,
+    /// Why the worktree can't be removed, whatever its files are.
+    pub refused: Option<String>,
 }
 
 /// Where pushing a worktree's branch would take it.

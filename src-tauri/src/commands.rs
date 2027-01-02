@@ -2,7 +2,7 @@
 //! into the Rust core).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tauri::{AppHandle, State};
@@ -10,7 +10,7 @@ use tauri::{AppHandle, State};
 use crate::diff;
 use crate::git;
 use crate::gh;
-use crate::model::{DiffBase, DiffFile, PrInfo, PushTarget, Repository, Uncommitted, Worktree, WorktreeStatus};
+use crate::model::{DiffBase, DiffFile, FoundRepo, PrInfo, PushTarget, RemovalCheck, Repository, Uncommitted, UncommittedFile, Worktree, WorktreeStatus};
 use crate::publish;
 use crate::store::{self, AppStore};
 
@@ -107,11 +107,71 @@ pub fn add_repository(
     };
 
     let mut repos = store.repos.lock().map_err(|e| e.to_string())?;
-    if !repos.iter().any(|r| r.id == repo.id) {
+    if !is_listed(&repos, &repo.id) {
         repos.push(repo.clone());
         store::save(&app, &repos)?;
     }
     Ok(repo)
+}
+
+/// A repository's id is the path it was added by; two spellings of one folder
+/// count as two.
+fn is_listed(repos: &[Repository], id: &str) -> bool {
+    repos.iter().any(|r| r.id == id)
+}
+
+/// How many repositories a parent folder's checklist shows.
+const FOUND_LIMIT: usize = 200;
+
+/// The repositories directly inside `path`, to add several at once. Empty when
+/// `path` is itself a repository or inside one, which is added as it is.
+#[tauri::command]
+pub async fn find_repositories(store: State<'_, AppStore>, path: String) -> Result<Vec<FoundRepo>, String> {
+    let listed = store.repos.lock().map_err(|e| e.to_string())?.clone();
+    // A folder of many repositories, or on a network drive, takes a while to read.
+    tauri::async_runtime::spawn_blocking(move || {
+        let parent = Path::new(&path);
+        std::fs::read_dir(parent).map_err(|e| format!("can't read {path}: {e}"))?;
+        Ok(find_repositories_in(parent, &listed))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Child folders with a `.git` folder, sorted by name. A `.git` file (a linked
+/// worktree or a submodule), a bare repository and a link to a folder don't
+/// count, and what can't be read is skipped. Returns at most one more than
+/// `FOUND_LIMIT`, so the caller can tell that some were left out.
+fn find_repositories_in(parent: &Path, listed: &[Repository]) -> Vec<FoundRepo> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    if inside_repository(parent, home.as_deref().map(Path::new)) {
+        return Vec::new();
+    }
+    let mut folders: Vec<(String, PathBuf)> = std::fs::read_dir(parent)
+        .into_iter()
+        .flatten()
+        .flatten()
+        // The type of the entry itself, so a link is not a folder here.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
+        .collect();
+    folders.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
+    folders
+        .into_iter()
+        .filter(|(_, dir)| dir.join(".git").is_dir())
+        .take(FOUND_LIMIT + 1)
+        .map(|(name, dir)| {
+            let path = dir.to_string_lossy().to_string();
+            FoundRepo { added: is_listed(listed, &path), path, name }
+        })
+        .collect()
+}
+
+/// Whether `path` is a repository or lies in one. A home folder kept in git (for
+/// its dotfiles) doesn't count for the folders below it.
+fn inside_repository(path: &Path, home: Option<&Path>) -> bool {
+    git::is_git_repository(path)
+        || path.ancestors().skip(1).any(|a| Some(a) != home && a.join(".git").exists())
 }
 
 #[tauri::command]
@@ -309,27 +369,30 @@ pub async fn worktree_pr(path: String) -> Option<PrInfo> {
 }
 
 /// Read-only preflight before asking permission to stop a checkout's terminals.
+/// Lists the files that removal would lose.
 #[tauri::command]
 pub async fn check_worktree_removal(
     store: State<'_, AppStore>,
     repo_id: String,
     worktree_path: String,
-) -> Result<(), String> {
+) -> Result<RemovalCheck, String> {
     let (repo_path, _, _) = repo_handle(&store, &repo_id)?;
-    tauri::async_runtime::spawn_blocking(move || git::check_worktree_removal(&repo_path, &worktree_path))
+    tauri::async_runtime::spawn_blocking(move || publish::check_removal(&repo_path, &worktree_path))
         .await.map_err(|e| e.to_string())?
 }
 
-/// Remove a worktree (does not delete its branch). Returns the refreshed list.
+/// Remove a worktree (does not delete its branch). `accept_ignored` has the ignored
+/// files that the user agreed to lose. Returns the refreshed list.
 #[tauri::command]
 pub async fn delete_worktree(
     store: State<'_, AppStore>,
     repo_id: String,
     worktree_path: String,
+    accept_ignored: Vec<String>,
 ) -> Result<Vec<Worktree>, String> {
     let (repo_path, id, _) = repo_handle(&store, &repo_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        git::remove_worktree(&repo_path, &worktree_path)?;
+        git::remove_worktree(&repo_path, &worktree_path, &accept_ignored)?;
         git::list_worktrees(&repo_path, &id)
     }).await.map_err(|e| e.to_string())?
 }
@@ -388,6 +451,21 @@ pub async fn commit_files(
     env: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || publish::commit_files(&path, &files, &message, &env.unwrap_or_default()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// `commit_files` for everything there is to commit, if that is still `listed` and
+/// `branch` is still checked out.
+#[tauri::command]
+pub async fn commit_all_files(
+    path: String,
+    branch: String,
+    listed: Vec<UncommittedFile>,
+    message: String,
+    env: Option<HashMap<String, String>>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || publish::commit_all(&path, &branch, &listed, &message, &env.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -501,5 +579,135 @@ mod reorder_tests {
     fn unknown_and_duplicate_ids_are_ignored() {
         let out = apply_order(vec![repo("a"), repo("b")], &order(&["x", "b", "b", "a"]));
         assert_eq!(ids(&out), ["b", "a"]);
+    }
+}
+
+#[cfg(test)]
+mod find_repositories_tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use super::{find_repositories_in, inside_repository, FoundRepo, FOUND_LIMIT};
+    use crate::model::Repository;
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("agentpanel_find_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn repo(parent: &Path, name: &str) -> PathBuf {
+        let dir = parent.join(name);
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        dir
+    }
+
+    fn linked_worktree(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(".git"), "gitdir: elsewhere").unwrap();
+    }
+
+    fn names(found: &[FoundRepo]) -> Vec<&str> {
+        found.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    #[test]
+    fn finds_child_repositories_but_not_their_worktrees() {
+        let parent = temp("children");
+        repo(&parent, "b");
+        repo(&parent, "a");
+        linked_worktree(&parent.join("a-worktrees").join("x"));
+        linked_worktree(&parent.join("a-linked"));
+        fs::create_dir_all(parent.join("notes")).unwrap();
+        repo(&parent.join("notes"), "too-deep");
+        fs::write(parent.join("file"), "").unwrap();
+        // A bare repository has no .git folder, so it is left out.
+        for d in ["objects", "refs"] {
+            fs::create_dir_all(parent.join("bare.git").join(d)).unwrap();
+        }
+        fs::write(parent.join("bare.git").join("HEAD"), "ref: refs/heads/main").unwrap();
+
+        assert_eq!(names(&find_repositories_in(&parent, &[])), ["a", "b"]);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn sorts_by_name_without_regard_to_case() {
+        let parent = temp("sort");
+        for n in ["beta", "Gamma", "Alpha"] {
+            repo(&parent, n);
+        }
+        assert_eq!(names(&find_repositories_in(&parent, &[])), ["Alpha", "beta", "Gamma"]);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn marks_the_ones_already_in_the_list() {
+        let parent = temp("added");
+        let a = repo(&parent, "a").to_string_lossy().to_string();
+        repo(&parent, "b");
+        let listed = Repository { id: a.clone(), path: a.clone(), name: "a".into(), is_git: true, default_branch: None, remote: None };
+        let found = find_repositories_in(&parent, &[listed]);
+        assert_eq!(found.iter().map(|r| r.added).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(found[0].path, a);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn returns_one_more_than_is_shown_so_the_cut_can_be_told() {
+        let parent = temp("limit");
+        for i in 0..FOUND_LIMIT + 5 {
+            repo(&parent, &format!("r{i:03}"));
+        }
+        let found = find_repositories_in(&parent, &[]);
+        assert_eq!(found.len(), FOUND_LIMIT + 1);
+        assert_eq!(found[FOUND_LIMIT - 1].name, "r199");
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn finds_nothing_in_a_repository_or_inside_one() {
+        let parent = temp("inside");
+        let outer = repo(&parent, "outer");
+        repo(&outer, "vendored");
+        repo(&outer.join("src"), "nested");
+        let wt = parent.join("wt");
+        linked_worktree(&wt);
+        repo(&wt, "vendored");
+        assert!(find_repositories_in(&outer, &[]).is_empty());
+        assert!(find_repositories_in(&outer.join("src"), &[]).is_empty());
+        assert!(find_repositories_in(&wt, &[]).is_empty());
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn a_repository_in_the_home_folder_does_not_hide_those_below_it() {
+        let home = temp("home");
+        fs::create_dir_all(home.join(".git")).unwrap();
+        let code = home.join("code");
+        fs::create_dir_all(&code).unwrap();
+        assert!(!inside_repository(&code, Some(&home)));
+        assert!(inside_repository(&home, Some(&home)));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_linked_and_unreadable_folders() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = temp("skips");
+        let parent = base.join("parent");
+        repo(&parent, "real");
+        let outside = repo(&base, "outside");
+        std::os::unix::fs::symlink(&outside, parent.join("link")).unwrap();
+        let locked = repo(&parent, "locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let found = find_repositories_in(&parent, &[]);
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(names(&found), ["real"]);
+        let _ = fs::remove_dir_all(&base);
     }
 }

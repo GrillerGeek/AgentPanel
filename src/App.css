@@ -127,6 +127,17 @@ body {
   font-size: var(--t-md);
 }
 
+.palette-heading {
+  padding: 10px 14px 4px;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--fg-dim);
+}
+/* Scrolling to a group's first item keeps its heading in view. */
+.palette-group .palette-item {
+  scroll-margin-top: 2rem;
+}
+
 .palette-item {
   position: relative; /* for its text for screen readers */
   display: flex;
@@ -173,10 +184,8 @@ body {
   display: flex;
 }
 
-/* ---- Buttons (Button.tsx) ----
-   Settings still has buttons of its own that share this look. */
-.btn,
-.settings :is(.add-btn, .icon-btn, .danger-btn, .settings-check-update) {
+/* ---- Buttons (Button.tsx) ---- */
+.btn {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -193,40 +202,34 @@ body {
   white-space: nowrap;
   cursor: pointer;
 }
-.btn:disabled {
+.btn:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   cursor: default;
 }
-.btn-standard,
-.settings :is(.icon-btn, .settings-check-update) {
+.btn-standard {
   border-color: var(--border);
 }
 .btn-quiet {
   color: var(--fg-muted);
 }
-:is(.btn-standard, .btn-quiet):hover:not(:disabled),
-.settings :is(.icon-btn, .settings-check-update):hover {
+:is(.btn-standard, .btn-quiet):hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
-.btn-primary,
-.settings .add-btn {
+.btn-primary {
   background: var(--accent);
   color: var(--accent-fg);
   font-weight: 600;
 }
-.btn-primary:hover:not(:disabled),
-.settings .add-btn:hover {
+.btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--accent), var(--fg-strong) 15%);
 }
-.btn-danger,
-.settings .danger-btn {
+.btn-danger {
   background: var(--red);
   color: var(--danger-fg);
   font-weight: 600;
 }
-.btn-danger:hover:not(:disabled),
-.settings .danger-btn:hover {
+.btn-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--red), var(--fg-strong) 12%);
 }
 /* They only hold the focus until the first Tab; what is in them has a ring. */
@@ -234,14 +237,14 @@ body {
   outline-color: transparent;
 }
 /* On a filled control the ring needs a gap to show. */
-:is(.btn-primary, .btn-danger, .filter-chip, .tab-swatch):focus-visible,
-.settings :is(.add-btn, .danger-btn):focus-visible {
+:is(.btn-primary, .btn-danger, .filter-chip, .tab-swatch):focus-visible {
   outline-offset: 1px;
 }
 
 /* ---- Dialogs (Dialog.tsx) ---- */
-.dialog,
-.settings {
+.dialog {
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
   max-width: 90vw;
   /* The backdrop reserves 12vh above; cap height so the modal never extends
@@ -253,21 +256,14 @@ body {
   box-shadow: var(--shadow-pop);
   color: var(--fg);
 }
-.dialog {
-  display: flex;
-  flex-direction: column;
-}
-.dialog-title,
-.settings h2 {
+.dialog-title {
+  padding: 18px 20px 10px;
   margin: 0;
   font-size: var(--t-lg);
   font-weight: 600;
   line-height: 1.35;
   overflow-wrap: anywhere;
   color: var(--fg-strong);
-}
-.dialog-title {
-  padding: 18px 20px 10px;
 }
 .dialog-body {
   flex: 1 1 auto;
@@ -279,13 +275,23 @@ body {
 .dialog-body > :is(.muted, .palette-empty) {
   padding-inline: 0;
 }
-.dialog-footer,
-.settings-actions {
+.found-repos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.found-repos label,
+.found-all {
+  padding-block: 3px;
+  overflow-wrap: anywhere;
+}
+.found-all {
+  border-bottom: 1px solid var(--border);
+}
+.dialog-footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-.dialog-footer {
   padding: 16px 20px 18px;
 }
 
@@ -700,13 +706,52 @@ body {
   white-space: nowrap;
 }
 
-.settings {
-  width: 480px;
-  overflow-y: auto;
-  padding: 18px 20px;
+/* ---- Settings (SettingsDialog.tsx) ----
+   The title, the sections and Done stay; only what is in a section scrolls. The
+   height is the same for each, so nothing jumps. */
+.settings .dialog-body {
+  flex: 0 1 520px;
+  display: flex;
+  gap: 16px;
+  overflow: hidden;
+  padding: 0;
 }
-.settings h2 {
-  margin-bottom: 12px;
+.settings .dialog-footer {
+  border-top: 1px solid var(--border);
+  padding-block: 12px;
+}
+.settings-tabs {
+  flex: 0 0 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 0 0 12px 12px;
+}
+.settings-tab {
+  flex: 0 0 auto;
+  min-height: var(--ctl);
+  padding: 0 8px;
+  background: none;
+  border: none;
+  border-radius: var(--r-md);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.settings-tab:hover {
+  background: var(--bg-hover);
+}
+.settings-tab.active {
+  background: var(--selection);
+  color: var(--fg-strong);
+  font-weight: 500;
+}
+.settings-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 2px 20px 12px 0;
 }
 
 /* The sidebar's footer: it stays in view while the list above it scrolls. */
@@ -758,6 +803,15 @@ body {
 .settings-field small {
   color: var(--fg-dim);
   font-size: var(--t-xs);
+}
+.settings-note {
+  color: var(--yellow);
+  font-size: var(--t-xs);
+}
+.settings-row {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px;
 }
 .settings-input {
   background: var(--bg);
@@ -834,12 +888,11 @@ kbd {
 
 /* Settings that belong together, under a heading. */
 .settings-group {
-  margin-bottom: 14px;
-  border-block: 1px solid var(--border);
+  border-top: 1px solid var(--border);
   padding-top: 12px;
 }
-/* The line of the one before is enough. */
-.settings-group + .settings-group {
+/* It is the whole section. */
+.settings-group:first-child {
   border-top: none;
   padding-top: 0;
 }
@@ -860,6 +913,11 @@ kbd {
   align-items: baseline;
   gap: 10px;
   padding: 3px 0;
+  color: var(--fg-muted);
+  line-height: 1.4;
+}
+.symbols p {
+  margin: 6px 0 0;
   color: var(--fg-muted);
   line-height: 1.4;
 }
@@ -920,9 +978,15 @@ kbd {
     opacity: 1;
   }
 }
-.row-action:hover {
+.row-action:hover:not([aria-disabled="true"]) {
   background: var(--bg-elevated);
   color: var(--fg-strong);
+}
+.row-action[aria-disabled="true"] {
+  cursor: default;
+}
+.row-action.checking {
+  opacity: 1;
 }
 
 .worktrees {
@@ -1119,6 +1183,16 @@ kbd {
   color: var(--accent-fg);
   border-color: var(--accent);
 }
+.repositories-load {
+  padding: 8px 12px;
+  color: var(--fg-muted);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.repositories-load p {
+  margin: 0 0 8px;
+}
 .first-run {
   padding: 12px;
   color: var(--fg-muted);
@@ -1158,10 +1232,75 @@ kbd {
   flex-direction: column;
   gap: 12px;
   align-items: center;
-  justify-content: center;
+  box-sizing: border-box;
   height: 100%;
+  overflow: auto;
+  padding: 16px;
   color: var(--fg-dim);
   font-size: var(--t-md);
+}
+/* Centred, and still scrolls from the top when there is too little room. */
+.placeholder > * {
+  flex-shrink: 0;
+}
+.placeholder > :first-child {
+  margin-top: auto;
+}
+.placeholder > :last-child {
+  margin-bottom: auto;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.empty-state h2 {
+  margin: 0;
+  font-size: var(--t-md);
+  color: var(--fg-strong);
+}
+.empty-state p {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+}
+.empty-state ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.empty-worktree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 10px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.empty-worktree:hover {
+  background: var(--bg-hover);
+}
+.empty-worktree-name {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+.empty-worktree-detail {
+  display: block;
+  color: var(--fg-muted);
+  font-size: var(--t-sm);
 }
 
 .placeholder-settings {
@@ -2355,7 +2494,7 @@ button.diff-lineno:is(:hover, :focus-visible) {
   white-space: nowrap;
   font-family: var(--mono);
 }
-.commit-box textarea {
+:is(.commit-box, .removal) textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 56px;
@@ -2390,6 +2529,46 @@ button.diff-lineno:is(:hover, :focus-visible) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* ---- What stands in the way of removing a worktree ---- */
+.removal {
+  padding-bottom: 4px;
+  line-height: 1.5;
+}
+.removal p {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.removal h3 {
+  margin: 0 0 4px;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.removal-files {
+  max-height: 200px;
+  margin-bottom: 12px;
+  overflow-y: auto;
+}
+.removal-files ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A name in full and as it is: it may be the only warning before the file is deleted. */
+.removal-files li {
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.removal label {
+  display: block;
+  margin-bottom: 4px;
+}
+/* It only holds the focus while there is nothing to press. */
+.removal-status:focus-visible {
+  outline-color: transparent;
 }
 
 .runtime-status {

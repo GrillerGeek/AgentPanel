@@ -1,21 +1,30 @@
 import type { ReactNode } from "react";
+import { sessionStatusText, type SessionState } from "../state/activity";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { CheckIcon, StatusIcon } from "./StatusIcon";
 
 type Row = [symbol: ReactNode, name: string, meaning: string];
 
-const GROUPS: { title: string; rows: Row[] }[] = [
+// A Record, so that a new state doesn't compile until it has a row. The rows are in this order.
+const AGENT_MEANINGS: Record<SessionState, string> = {
+  awaiting: "the agent waits for an answer",
+  running: "the agent is busy",
+  finished: "the agent is done and you have not looked at it yet",
+  failed: "the agent reported an error",
+  idle: "nothing new is happening",
+  disconnected: "the connection to the terminal is lost",
+  exited: "the terminal's program has ended",
+  unknown: "nothing is known yet, or the program does not report it",
+};
+
+const GROUPS: { title: string; rows: Row[]; note?: string }[] = [
   {
     title: "Agents, in sessions and tabs",
-    rows: [
-      [<StatusIcon state="awaiting" />, "Needs your input", "the agent waits for an answer"],
-      [<StatusIcon state="running" />, "Working", "the agent is busy"],
-      [<StatusIcon state="finished" />, "Finished", "and you have not looked at it yet"],
-      [<StatusIcon state="failed" />, "Failed", "the agent reported an error"],
-      [<StatusIcon state="idle" />, "Idle", "nothing new is happening"],
-      [<StatusIcon state="unknown" />, "Exited, disconnected or no status", "the words in the session or the tab's tooltip say which"],
-    ],
+    rows: (Object.keys(AGENT_MEANINGS) as SessionState[]).map(
+      (state): Row => [<StatusIcon state={state} />, sessionStatusText(state), AGENT_MEANINGS[state]],
+    ),
+    note: `${sessionStatusText("disconnected")}, ${sessionStatusText("exited")} and ${sessionStatusText("unknown")} have the same symbol. The words in the session or in the tab's tooltip say which it is.`,
   },
   {
     title: "Pull requests",
@@ -29,9 +38,9 @@ const GROUPS: { title: string; rows: Row[] }[] = [
   {
     title: "Worktrees",
     rows: [
-      ["↑", "Ahead", "commits that upstream does not have"],
-      ["↓", "Behind", "upstream commits that are not here"],
-      ["●", "Changed files", "not committed yet"],
+      ["↑", "Commits to push", "the upstream branch does not have them yet"],
+      ["↓", "Commits to pull", "the upstream branch has them and this worktree does not"],
+      ["●", "Uncommitted files", "changed files that are not committed yet"],
       ["", "primary", "the repository's own folder"],
       ["", "Unavailable", "Git's status could not be read"],
     ],
@@ -42,7 +51,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
 export function SymbolsHelp({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="What the symbols mean" onClose={onClose} width={440} footer={<Button onClick={onClose}>Close</Button>}>
-      {GROUPS.map(({ title, rows }) => (
+      {GROUPS.map(({ title, rows, note }) => (
         <section key={title} className="symbols">
           <h3>{title}</h3>
           <ul className="row-list" role="list">
@@ -53,6 +62,7 @@ export function SymbolsHelp({ onClose }: { onClose: () => void }) {
               </li>
             ))}
           </ul>
+          {note && <p>{note}</p>}
         </section>
       ))}
     </Dialog>

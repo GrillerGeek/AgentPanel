@@ -1,19 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
-import { NOT_PUBLISHED, useStore } from "../state/store";
-import type { Publish, PushTarget, Uncommitted } from "../types";
+import { checkRemoval, NOT_PUBLISHED, useStore } from "../state/store";
+import type { Publish, PushTarget, Uncommitted, WorktreeRemoval } from "../types";
 import { resolveSpawnEnv } from "./spawnEnv";
 
 /** Run one commit or push of a worktree, unless one is running already. What comes of it
- *  goes to the store, as the panel can be closed or show another worktree by then. */
+ *  goes to the store, as the panel can be closed or show another worktree by then.
+ *  Returns why it failed, if it did. */
 async function run(
   worktreeId: string,
   busy: NonNullable<Publish["busy"]>,
   work: (env: Record<string, string> | null) => Promise<Partial<Publish>>,
   explain: (error: string) => string = (error) => error,
-): Promise<void> {
+): Promise<string | undefined> {
   const { setPublish, refreshStatuses, settings } = useStore.getState();
   const before = useStore.getState().publish[worktreeId] ?? NOT_PUBLISHED;
-  if (before.busy) return;
+  if (before.busy) return "Another commit or push is still running in this worktree.";
   setPublish(worktreeId, { busy, error: undefined, done: undefined, seen: undefined });
   const ended = (before.ended ?? 0) + 1;
   try {
@@ -22,20 +23,48 @@ async function run(
     setPublish(worktreeId, { ...result, busy: undefined, ended });
     void refreshStatuses();
   } catch (err) {
-    setPublish(worktreeId, { busy: undefined, error: explain(String(err)), ended });
+    const error = explain(String(err));
+    setPublish(worktreeId, { busy: undefined, error, ended });
+    return error;
   }
 }
 
 /** Commit `files`, and only those. The message is cleared once that worked. */
-export function commitFiles(worktreeId: string, path: string, files: string[], message: string): Promise<void> {
+export function commitFiles(worktreeId: string, path: string, files: string[], message: string): Promise<string | undefined> {
   return run(worktreeId, "commit", async (env) => {
     const hash = await invoke<string>("commit_files", { path, files, message, env });
     return { message: "", done: { committed: hash } };
   });
 }
 
+/** Commit everything that the open removal lists, then remove that worktree. If something
+ *  is still in the way after the commit, the dialog shows that instead. */
+export async function commitAndRemove(message: string): Promise<void> {
+  const { removal } = useStore.getState();
+  if (!removal?.check || removal.busy) return;
+  const { worktree, check } = removal;
+  const { id, path } = worktree;
+  const running: WorktreeRemoval = { worktree, check, busy: "commit" };
+  useStore.setState({ removal: running });
+  let committed: string | undefined;
+  const error = await run(id, "commit", async (env) => {
+    committed = await invoke<string>("commit_all_files", { path, branch: check.branch, listed: check.files, message, env });
+    return { message: "", done: { committed } };
+  });
+  // Cancelled: the commit stays, and so does the worktree.
+  const cancelled = () => useStore.getState().removal !== running;
+  if (cancelled()) return;
+  const next = await checkRemoval(worktree, { error, committed });
+  if (cancelled()) return;
+  useStore.setState({ removal: next });
+  if (next.error || !next.check || next.check.refused || next.check.blockers.length) return;
+  await useStore.getState().finishRemoval(worktree, []);
+  const { removal: left, pushToast } = useStore.getState();
+  if (!left) pushToast(`Committed as ${committed} on ${check.branch} and removed the worktree.`, "info");
+}
+
 /** Push to the target that the user confirmed. */
-export function pushBranch(worktreeId: string, path: string, target: PushTarget): Promise<void> {
+export function pushBranch(worktreeId: string, path: string, target: PushTarget): Promise<string | undefined> {
   return run(
     worktreeId,
     "push",

@@ -77,6 +77,18 @@ export function deletedText({ notes, comments }: ReviewCounts): string {
   return deleted.length ? `deletes ${deleted.join(" and ")}` : "";
 }
 
+/** The same as a sentence to put after another one. */
+export function alsoDeletesText(counts: ReviewCounts): string {
+  const deleted = deletedText(counts);
+  return deleted && ` Also ${deleted}.`;
+}
+
+/** What removing a local worktree does; `branch` is the one that is checked out, if any. */
+export function localRemovalText(counts: ReviewCounts, branch: string | null | undefined): string {
+  const kept = branch ? "The branch is kept." : "No branch is checked out here, but a branch or tag has all its commits.";
+  return `Stops all terminals in this worktree and deletes its directory.${alsoDeletesText(counts)} ${kept}`;
+}
+
 export function repoRemovalRequest({
   name, localTerminals, attachedTerminals, unconnectedTerminals = 0, notes, comments,
 }: RepoRemovalCounts & { name: string }): ConfirmRequest {

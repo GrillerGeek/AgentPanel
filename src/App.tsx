@@ -7,7 +7,10 @@ import { TabBar } from "./components/TabBar";
 import { Icon } from "./components/Icon";
 import { Toasts } from "./components/Toasts";
 import { ResizeHandle } from "./components/ResizeHandle";
+import { StoreEmptyState } from "./components/EmptyState";
+import { AddRepositoriesDialog } from "./components/AddRepositoriesDialog";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { RemoveWorktreeDialog } from "./components/RemoveWorktreeDialog";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
 import { NotesPanel } from "./components/NotesPanel";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -37,8 +40,8 @@ const TerminalPane = lazy(() => import("./Terminal").then((m) => ({ default: m.T
 const CommandPalette = lazy(() =>
   import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
 );
-const SettingsModal = lazy(() =>
-  import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })),
+const SettingsDialog = lazy(() =>
+  import("./components/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
 );
 const MachineBrowser = lazy(() => import("./components/MachineBrowser").then((m) => ({ default: m.MachineBrowser })));
 const SymbolsHelp = lazy(() => import("./components/SymbolsHelp").then((m) => ({ default: m.SymbolsHelp })));
@@ -324,8 +327,9 @@ function App() {
       if (!mode) return;
       e.preventDefault();
       e.stopPropagation();
-      // A question is always on top, so the palette would open behind it.
-      if (useStore.getState().confirmState) return;
+      // These are always on top, so the palette would open behind them.
+      const { confirmState, removal, repositoryChoice } = useStore.getState();
+      if (confirmState || removal || repositoryChoice) return;
       setPaletteMode((cur) => (cur === mode ? null : mode));
     };
     window.addEventListener("keydown", onKey, { capture: true });
@@ -424,7 +428,7 @@ function App() {
       {symbolsOpen && <Suspense fallback={null}><SymbolsHelp onClose={() => setSymbolsOpen(false)} /></Suspense>}
       {settingsOpen && (
         <Suspense fallback={null}>
-          <SettingsModal onClose={() => setSettingsOpen(false)} />
+          <SettingsDialog onClose={() => setSettingsOpen(false)} />
         </Suspense>
       )}
       {prDashOpen && (
@@ -451,6 +455,8 @@ function App() {
           />
         </Suspense>
       )}
+      <AddRepositoriesDialog />
+      <RemoveWorktreeDialog />
       <ConfirmDialog />
       <div className="body" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
         <Sidebar onBrowseMachines={() => setMachinesOpen(true)} onShowSymbols={() => setSymbolsOpen(true)} />
@@ -466,7 +472,7 @@ function App() {
         <main className="content">
           {terminals.length === 0 ? (
             <div className="placeholder" data-region="terminal" role="region" aria-label="Terminal">
-              <span>Select a worktree to open a terminal.</span>
+              <StoreEmptyState />
               {/* The tab bar (and its Settings button) isn't rendered without terminals, so
                   settings needs a home on the empty screen too. */}
               <button

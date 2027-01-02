@@ -30,7 +30,7 @@ beforeEach(async () => {
   Element.prototype.scrollIntoView = vi.fn(); // jsdom has none; the palette calls it
   render(<App />);
   // Let startup finish first: it restores the saved session over the tabs.
-  await waitFor(() => expect(screen.getByText("Select a worktree to open a terminal.")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Nothing to open yet")).toBeInTheDocument());
   await new Promise((r) => setTimeout(r));
   useStore.setState({
     terminals: [{ id: "t1", worktreeId: "/wt1", cwd: "/wt1", title: "feature", panes: [{ id: "p1" }, { id: "p2" }] }],
@@ -96,10 +96,40 @@ describe("window layout", () => {
   });
 });
 
+describe("under the dialogs that remove a worktree or add repositories", () => {
+  const worktree = { id: "/wt1", repoId: "r", path: "/wt1", name: "feature", branch: "feature", isPrimary: false };
+  const check = { blockers: [{ path: ".env", kind: "ignored" as const }], files: [], noCommit: null, branch: "feature", refused: null };
+  afterEach(() => act(() => useStore.setState({ removal: null, repositoryChoice: null })));
+
+  it.each([
+    ["the question about files", { removal: { worktree, check } }],
+    ["a removal that runs", { removal: { worktree, check: null, busy: "remove" as const } }],
+    ["the found repositories", { repositoryChoice: { path: "/code", found: [{ path: "/code/api", name: "api", added: false }] } }],
+  ])("shortcuts open no palette and touch no terminal: %s", async (_, state) => {
+    forgetPanes(); // or closing would ask first
+    act(() => useStore.setState({
+      ...state,
+      closedTabs: [{ worktreeId: "/wt1", cwd: "/wt1", title: "old" }],
+      worktrees: { r: [worktree] },
+    }));
+    const dialog = screen.getByRole("dialog");
+    const before = s().terminals;
+    const keys = [["P", true], ["p", false], ["w", false], ["t", false], ["T", true]] as const;
+    for (const [key, shiftKey] of keys) {
+      await act(async () => { fireEvent.keyDown(document.activeElement!, { key, ctrlKey: true, shiftKey }); });
+    }
+    await new Promise((r) => setTimeout(r)); // the palette loads when it is first opened
+    expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+    expect(s().terminals).toBe(before);
+    expect(s().confirmState).toBeNull();
+  });
+});
+
 describe("the palette over Settings", () => {
-  it("is on top, and Escape closes only it, so unsaved settings stay", async () => {
+  it("is on top, and Escape closes only it, so Settings stays open", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const editor = await screen.findByRole("textbox", { name: /^Editor command/ });
+    fireEvent.click(await screen.findByRole("tab", { name: "Agents" }));
+    const editor = screen.getByRole("textbox", { name: "Editor command" });
     await userEvent.type(editor, "-insiders");
     fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
     const input = await screen.findByPlaceholderText(/run a command/);
@@ -138,7 +168,7 @@ describe("Settings from the palette", () => {
     await openFromPalette("Pull requests across all repos…");
     await screen.findByRole("dialog", { name: "Pull requests across all repos" });
     await openFromPalette("Open settings…");
-    await screen.findByRole("textbox", { name: /^Editor command/ });
+    await screen.findByRole("dialog", { name: "Settings" });
     expect(screen.queryByRole("dialog", { name: "Pull requests across all repos" })).toBeNull();
   });
 });
@@ -210,7 +240,8 @@ describe("changed shortcuts", () => {
 
   it("do nothing while a new one is recorded in Settings, which stays open", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Shortcuts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Change Command palette" }));
     const before = s().settings.uiZoom;
     for (const key of ["=", "w", "t", "p", "1"]) press(key);
     press("B", { shiftKey: true });
@@ -226,7 +257,8 @@ describe("changed shortcuts", () => {
 
   it("don't act on the key that recorded them while it is held", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Shortcuts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Change Command palette" }));
     press("k");
     press("k", { repeat: true });
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
@@ -236,7 +268,8 @@ describe("changed shortcuts", () => {
 
   it("move on with Tab from the field, inside Settings", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Change Command palette" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Shortcuts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Change Command palette" }));
     press("Tab", { ctrlKey: false });
     expect(screen.getByRole("button", { name: "Change Quick open" })).toHaveFocus();
     expect(screen.queryByRole("textbox", { name: /^New shortcut/ })).toBeNull();

@@ -20,6 +20,9 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "worktree_diff_base") return { label: "origin/main", commits: 1, rev: "abc" };
     if (cmd === "worktree_file_patch") return PATCH;
     if (cmd === "worktree_uncommitted") return { files: [{ path: "src/a.ts", kept: false, stamp: "1" }], nested: [] };
+    if (cmd === "check_worktree_removal") {
+      return { blockers: [{ path: ".env", kind: "ignored" }], files: [], noCommit: null, branch: "feat/search", refused: null };
+    }
     if (cmd === "herdr_terminate") return mocks.terminate();
     if (cmd === "worktree_files") return mocks.files();
     return ["list_repositories", "list_shells", "list_fonts"].includes(cmd) ? [] : undefined;
@@ -68,7 +71,7 @@ const scrolled = vi.fn(function (this: Element) { return this; });
 async function renderWholeApp({ tabs = [terminal(1, { panes: [{ id: "p1" }, { id: "p1b" }] }), terminal(2)] }: { tabs?: TerminalTab[] } = {}) {
   render(<App />);
   // Let startup finish first: it restores the saved session over the tabs.
-  await screen.findByText("Select a worktree to open a terminal.");
+  await screen.findByText("Nothing to open yet");
   await act(() => new Promise((r) => setTimeout(r)));
   act(() => useStore.setState({
     repositories: [{ id: "r", path: "/api", name: "shop-api", isGit: true, defaultBranch: null }],
@@ -130,8 +133,11 @@ describe("names", () => {
     expectNames();
 
     fireEvent.click(button("Settings"));
-    await screen.findByRole("dialog", { name: /Settings/ });
-    expectNames();
+    const settings = await screen.findByRole("dialog", { name: /Settings/ });
+    for (const section of within(settings).getAllByRole("tab")) {
+      fireEvent.click(section);
+      expectNames();
+    }
     await userEvent.keyboard("{Escape}");
 
     press("P", { ctrlKey: true, shiftKey: true });
@@ -150,6 +156,23 @@ describe("names", () => {
     act(() => useStore.setState({ agentStatus: { p1: "awaiting", p2: "running" } }));
     expect(tab("claude, needs your input")).toBeInTheDocument();
     expect(tab("Terminal, working").closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+  });
+});
+
+describe("a worktree that can't be removed yet", () => {
+  it("gives the focus back to its button, or to the terminal that it opens", async () => {
+    await renderWholeApp();
+    const remove = button("Remove worktree feat/search in shop-api");
+    focus(remove);
+    await userEvent.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: 'Remove worktree "feat/search"?' });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(remove).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Open terminal" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pane("p1")).toHaveFocus();
   });
 });
 
@@ -449,7 +472,7 @@ describe("sidebar lists", () => {
     const [repo] = within(list).getAllByRole("listitem");
     const nested = within(repo).getByRole("list", { name: "Worktrees of shop-api" });
     expect(within(nested).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(nested).getByRole("button", { name: /^feat\/search 2 ahead of upstream 3 changed files$/ })).toBeInTheDocument();
+    expect(within(nested).getByRole("button", { name: /^feat\/search 2 commits to push 3 uncommitted files$/ })).toBeInTheDocument();
     const toggle = within(repo).getByRole("button", { name: "shop-api" });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(toggle);

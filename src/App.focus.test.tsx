@@ -49,7 +49,7 @@ beforeEach(async () => {
   Element.prototype.scrollIntoView = vi.fn(); // jsdom has none
   render(<App />);
   // Let startup finish first: it restores the saved session over the tabs.
-  await screen.findByText("Select a worktree to open a terminal.");
+  await screen.findByText("Nothing to open yet");
   await new Promise((r) => setTimeout(r));
   act(() => useStore.setState({
     terminals: [{ id: "t1", worktreeId: "/wt1", cwd: "/wt1", title: "feature", panes: [{ id: "p1" }, { id: "p2" }] }],
@@ -263,10 +263,12 @@ describe("F6", () => {
     expect(document.activeElement!.closest("[data-region]")).toHaveAttribute("aria-label", "Sidebar");
   });
 
-  it("goes to Settings on the empty screen", () => {
+  it("goes to the next step on the empty screen, with Settings after it", async () => {
     act(() => s().closeTab("t1"));
     focus(button("Machines & terminals"));
     f6();
+    expect(button("Add repository")).toHaveFocus();
+    await userEvent.tab();
     expect(button("Settings")).toHaveFocus();
   });
 });

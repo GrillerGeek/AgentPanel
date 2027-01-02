@@ -4,7 +4,8 @@ import { useStore } from "./store";
 import type { HerdrRuntime, RemoteTarget, TerminalTab, Worktree } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "delete_worktree" ? [] : undefined)),
+  invoke: vi.fn(async (cmd: string) =>
+    ({ delete_worktree: [], check_worktree_removal: { blockers: [], files: [], noCommit: null, branch: "b", refused: null } })[cmd]),
 }));
 
 const herdr: HerdrRuntime = { kind: "herdr", executable: "herdr-core", session: "agentpanel", key: "k" };

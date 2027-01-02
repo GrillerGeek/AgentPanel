@@ -2,6 +2,14 @@ import type { Shortcuts } from "./lib/shortcuts";
 
 // Mirrors the Rust `model.rs` structs (serialized camelCase).
 
+/** A repository found directly inside a folder the user picked. */
+export interface FoundRepo {
+  path: string;
+  name: string;
+  /** already in the list */
+  added: boolean;
+}
+
 export interface Repository {
   id: string;
   path: string;
@@ -209,6 +217,41 @@ export interface UncommittedFile {
   kept: boolean;
   /** different once the content is */
   stamp: string;
+}
+
+/** A file that removing its worktree would lose (mirrors Rust `Blocker`). */
+export interface Blocker {
+  /** ends in "/" for an ignored folder, or a repository inside the worktree */
+  path: string;
+  /** hidden: git was told to ignore the change */
+  kind: "changed" | "untracked" | "ignored" | "hidden";
+}
+
+/** What stands in the way of removing a worktree (mirrors Rust `RemovalCheck`). */
+export interface RemovalCheck {
+  blockers: Blocker[];
+  /** what to commit to keep the changed and untracked files */
+  files: UncommittedFile[];
+  /** why they can't be committed here; `files` is then empty */
+  noCommit: string | null;
+  /** the branch that a commit would go to, and that stays; null if none is checked out */
+  branch: string | null;
+  /** why the worktree can't be removed, whatever its files are */
+  refused: string | null;
+}
+
+/** A worktree that is being removed, or can't be without another answer. */
+export interface WorktreeRemoval {
+  worktree: Worktree;
+  /** null when it could not be read, and for a remote worktree */
+  check: RemovalCheck | null;
+  busy?: "commit" | "remove";
+  /** why the last step failed */
+  error?: string;
+  /** the commit that was just made */
+  committed?: string;
+  /** its folder no longer exists, or git no longer lists it: there is no worktree left to work in */
+  gone?: boolean;
 }
 
 /** Where pushing a worktree's branch would take it (mirrors Rust `PushTarget`). */

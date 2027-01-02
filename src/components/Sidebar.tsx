@@ -8,13 +8,16 @@ import {
 import { useStore, selectActiveWorktreeId } from "../state/store";
 import { needsAttention, panesNeedAttention, sortWorktrees } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
+import { AddRepositoryButton } from "./AddRepositoryButton";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { PrLink } from "./PrLink";
+import { RepositoriesLoad } from "./RepositoriesLoad";
 import { CheckIcon } from "./StatusIcon";
 import { normalizeBranchName } from "../lib/branchName";
 import { prStateLabel } from "../lib/prState";
 import { IS_WINDOWS } from "../lib/platform";
+import { keepFocusInDialog } from "../lib/useEscapeToClose";
 import { repoRemovalCounts, repoRemovalRequest } from "../lib/repoRemoval";
 import logoIcon from "../../resources/AgentPanelIcon-NoText.png";
 import type { Repository, Worktree } from "../types";
@@ -39,6 +42,21 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<WorktreeFormError | null>(null);
+  const requested = useStore((s) => s.newWorktreeRequest === repo.id);
+  const nameField = useRef<HTMLInputElement>(null);
+
+  // The palette asks for the form. It opens first, and then has a field to focus.
+  useEffect(() => {
+    if (!requested) return;
+    if (!open) {
+      setOpen(true);
+      return;
+    }
+    useStore.getState().requestNewWorktree(null);
+    const field = nameField.current!;
+    // Behind a dialog, the field gets the focus when that closes.
+    if (!keepFocusInDialog([field])) field.focus();
+  }, [requested, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -75,8 +93,10 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
   const pathPreview = repo.remote ? `${repo.path}-worktrees/${safeBranch || "<branch>"} · ${repo.remote.machine}`
     : `${repo.name}-worktrees${IS_WINDOWS ? "\\" : "/"}${safeBranch || "<branch>"}`;
 
+  // What Cancel throws away; the base is chosen afresh each time the form opens.
   const close = () => {
     setOpen(false);
+    setBranch("");
     setError(null);
   };
 
@@ -90,7 +110,6 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
     try {
       if (useExisting) await createWorktree(repo.id, name, undefined, true);
       else await createWorktree(repo.id, name, base || undefined);
-      setBranch("");
       close();
     } catch (e) {
       setError(
@@ -118,6 +137,7 @@ export function NewWorktreeForm({ repo }: { repo: Repository }) {
         never your branch or commits.
       </p>
       <input
+        ref={nameField}
         autoFocus
         className="wt-input"
         aria-label="New branch name"
@@ -251,6 +271,7 @@ function RepoRow({
   const openWorktreeTerminal = useStore((s) => s.openWorktreeTerminal);
   const removeRepository = useStore((s) => s.removeRepository);
   const deleteWorktree = useStore((s) => s.deleteWorktree);
+  const checkingRemoval = useStore((s) => s.checkingRemoval);
   const requestConfirm = useStore((s) => s.requestConfirm);
 
   const repoLabel = repo.name + (repo.remote ? ` · ${repo.remote.machine}` : "");
@@ -297,9 +318,10 @@ function RepoRow({
           {worktrees?.length === 0 && <div className="muted">No worktrees</div>}
           {rows.length > 0 && <ul className="row-list" role="list" aria-label={`Worktrees of ${repoLabel}`}>{rows.map((wt) => {
             const { ahead = 0, behind = 0, dirty = 0, lastCommit } = statuses[wt.id] ?? {};
-            const sync = [ahead > 0 && `${ahead} ahead of upstream`, behind > 0 && `${behind} behind upstream`]
+            const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+            const sync = [ahead > 0 && `${commits(ahead)} to push`, behind > 0 && `${commits(behind)} to pull`]
               .filter(Boolean).join(", ");
-            const changed = `${dirty} changed file${dirty === 1 ? "" : "s"}`;
+            const changed = `${dirty} uncommitted file${dirty === 1 ? "" : "s"}`;
             const pr = prs[wt.id];
             return (
               <li key={wt.id} className={`worktree-row ${activeWorktreeId === wt.id ? "selected" : ""}`}>
@@ -309,7 +331,7 @@ function RepoRow({
                   title={[wt.name + (wt.isPrimary ? " (primary)" : ""), wt.path, lastCommit, sync].filter(Boolean).join("\n")}
                 >
                   <Icon name={repo.isGit ? "branch" : "folder"} />
-                  {/* In a narrow row the ahead and behind counts go first, then the badge,
+                  {/* In a narrow row the counts to push and pull go first, then the badge,
                       then the end of the name (App.css). The tooltip has all of them. */}
                   <span className="wt-label">
                     <span className="wt-name">{wt.name}</span>{" "}
@@ -337,12 +359,13 @@ function RepoRow({
                 )}
                 {!wt.isPrimary && (
                   <button
-                    className="icon-btn row-action"
+                    className={`icon-btn row-action ${checkingRemoval === wt.id ? "checking" : ""}`}
                     aria-label={`Remove worktree ${wt.name} in ${repoLabel}`}
+                    aria-disabled={checkingRemoval !== null || undefined}
                     title={`Remove worktree ${wt.name} in ${repoLabel} (deletes its folder, keeps the branch)`}
                     onClick={() => void deleteWorktree(repo.id, wt.path)}
                   >
-                    <Icon name="close" />
+                    {checkingRemoval === wt.id ? "…" : <Icon name="close" />}
                   </button>
                 )}
               </li>
@@ -418,7 +441,10 @@ function useRepoDrag(): RepoDragHandlers {
 
 export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?: () => void; onShowSymbols?: () => void } = {}) {
   const repositories = useStore((s) => s.repositories);
-  const addRepository = useStore((s) => s.addRepository);
+  const repositoriesLoad = useStore((s) => s.repositoriesLoad);
+  const searchingFolder = useStore((s) => s.addStep === "search");
+  const checkedName = useStore((s) => s.checkingRemoval
+    && Object.values(s.worktrees).flat().find((w) => w.id === s.checkingRemoval)?.name);
   const setAllExpanded = useStore((s) => s.setAllExpanded);
   const toggleExpand = useStore((s) => s.toggleExpand);
   const sortRepositoriesByName = useStore((s) => s.sortRepositoriesByName);
@@ -444,6 +470,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
   }));
   const emptyText = (): string => {
     if (results.some((r) => r.unsure)) return "Nothing found, but some worktrees have not been checked.";
+    if (searching && !attention && !uncommitted) return `Nothing matches "${query.trim()}".`;
     if (searching || attention === uncommitted) return "No matches.";
     if (uncommitted) return "No uncommitted changes.";
     // With no row to show, what needs you is in no repository here, such as an imported terminal.
@@ -451,6 +478,17 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
       ? "Nothing here needs you. See Sessions above."
       : "Nothing needs you right now.";
   };
+
+  // For a new worktree from the palette, the repository's form has to be on screen:
+  // no filter, which hides forms, and the repository open.
+  const newWorktreeRequest = useStore((s) => s.newWorktreeRequest);
+  useEffect(() => {
+    if (!newWorktreeRequest) return;
+    setQuery("");
+    setAttention(false);
+    setUncommitted(false);
+    if (!useStore.getState().expanded[newWorktreeRequest]) void toggleExpand(newWorktreeRequest);
+  }, [newWorktreeRequest]);
 
   // A filter opens every repository it shows. Closing them then lasts as long as any
   // filter is on, and leaves what is expanded without one alone.
@@ -500,10 +538,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
           >
             <Icon name="help" />
           </button>
-          <Button title="Add a repository or folder" onClick={() => addRepository()}>
-            <Icon name="plus" />
-            Add
-          </Button>
+          <AddRepositoryButton title="Add a repository or folder">Add</AddRepositoryButton>
         </span>
       </div>
       {repositories.length > 0 && (
@@ -535,7 +570,10 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
         </div>
       )}
       <div className="repo-list">
-        {repositories.length === 0 && (
+        {repositoriesLoad.state !== "loaded" && (repositories.length === 0 || repositoriesLoad.error !== undefined) && (
+          <div className="repositories-load"><RepositoriesLoad announce /></div>
+        )}
+        {repositoriesLoad.state === "loaded" && repositories.length === 0 && (
           <div className="first-run">
             <img className="first-run-logo" src={logoIcon} alt="AgentPanel" />
             <p className="first-run-title">Run AI coding agents in parallel.</p>
@@ -555,10 +593,7 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
                 Start an agent with the <strong>claude</strong> or <strong>codex</strong> button above the terminal.
               </li>
             </ol>
-            <Button variant="primary" onClick={() => addRepository()}>
-              <Icon name="plus" />
-              Add your first repository
-            </Button>
+            <AddRepositoryButton variant="primary">Add your first repository</AddRepositoryButton>
           </div>
         )}
         {results.some((r) => !r.hidden) && (
@@ -588,6 +623,10 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
         <Icon name="machine" />
         Machines &amp; terminals
       </button>
+      <div className="visually-hidden" role="status">
+        {searchingFolder ? "Looking for repositories in the folder…"
+          : checkedName ? `Checking what removing worktree "${checkedName}" would delete…` : ""}
+      </div>
     </aside>
   );
 }

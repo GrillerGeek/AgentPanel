@@ -20,7 +20,7 @@ pub(crate) fn resolve(executable: &str) -> Result<PathBuf, String> {
     resolve_in(executable, &path, home.as_deref(), &["/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into()])
 }
 
-fn executable_file(path: &Path) -> std::io::Result<bool> {
+pub(crate) fn executable_file(path: &Path) -> std::io::Result<bool> {
     let metadata = std::fs::metadata(path)?;
     if !metadata.is_file() { return Ok(false); }
     #[cfg(unix)] {

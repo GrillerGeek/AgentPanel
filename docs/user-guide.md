@@ -15,9 +15,16 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
 1. Install AgentPanel using the [platform instructions](../README.md#install). Install Git and
    any agent CLIs you want to use separately.
 2. Click **Add** in the sidebar and choose a local folder. Git repositories show their
-   worktrees; ordinary folders can also have terminals. Adding a folder that is already in
-   your list expands it in the sidebar and tells you so.
-3. Select a worktree to open a terminal. Use **+** in the tab bar for another terminal or the
+   worktrees; ordinary folders can also have terminals. If you choose a repository or folder that
+   is already in your list, it isn't added twice: AgentPanel expands it in the sidebar and tells you
+   so. To add several repositories at once, choose the folder they are in; see
+   [Add several repositories](#add-several-repositories). While AgentPanel looks through the folder,
+   the button says **Searching…**, and you can't add another one.
+3. Select a worktree to open a terminal. While no terminal is open, the middle of the window offers
+   up to five worktrees to open: those whose terminals you closed last since AgentPanel started,
+   then others in the order of the sidebar. Before you have added anything, it offers
+   **Add repository** instead. If your list of repositories can't be loaded, AgentPanel says why and
+   offers **Try again**. Use **+** in the tab bar for another terminal or the
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
    buttons run their configured command in the open terminal if it is a Local PTY one that is
@@ -28,7 +35,8 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    name, choose **based on**, and click **Create**. For local repositories the base choice is
    remembered. The checkout goes in a sibling `<repo>-worktrees/<branch>` directory, with
    slashes in the branch name replaced by hyphens. See
-   [Branch names and existing branches](#branch-names-and-existing-branches).
+   [Branch names and existing branches](#branch-names-and-existing-branches). **Cancel** or **Escape**
+   in the name field clears the form.
 5. Use **Review** to inspect changes and leave comments, **Notes** for task notes (its header
    names the branch they belong to), and
    **Open in editor** for a local checkout. Review, Notes and Settings stay at the right end of
@@ -43,7 +51,9 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
 
 The default **Local PTY** runtime starts a shell owned by AgentPanel. Closing the app stops
 those shells. Session restore can reopen tabs and restore saved terminal text, but that text
-is not a running process or an agent conversation resumed in place.
+is not a running process or an agent conversation resumed in place. If you open a terminal while
+AgentPanel is still starting, it stays open and in front, and the restored tabs appear before it.
+An existing terminal that you attach meanwhile takes the place of its restored tab.
 
 If an agent was running in a Local PTY terminal when you closed the app, a bar below that
 terminal says so, such as **claude stopped when AgentPanel closed**. **Start claude again** runs
@@ -56,7 +66,7 @@ quit before closing the app can still be offered, and one that AgentPanel did no
 
 If saved text cannot be restored, the pane shows an error and **Retry**. Its saved archive
 stays untouched, and the shell does not start. Resolve the reported problem and retry, or
-turn off **Remember terminal scrollback between launches** in Settings, then retry to start
+turn off **Remember terminal text between launches** in Settings, under **Terminal**, then retry to start
 without restoring that text.
 
 ### Read the sidebar
@@ -90,7 +100,7 @@ unless you are looking at its tab in a window that has focus. Nor do you get one
 just watched before leaving. An agent that needs your input again within 10 seconds of such an alert
 gets the next one when they are over, if it still waits. Each alert names the agent and where it
 runs, and also comes from your system if you allow that. Click the one in AgentPanel to go to the
-terminal. **Agent notifications** in Settings turns alerts off; **Finished** still shows.
+terminal. **Agent notifications** in Settings, under **Notifications**, turns alerts off; **Finished** still shows.
 
 Some agents, such as Claude Code, tell the terminal what they are doing. In a Local PTY terminal
 AgentPanel shows what they report, however you started them, until they quit. If an agent reports
@@ -108,15 +118,19 @@ of any agent that is killed instead of quitting; one killed while it waits for y
 **Needs your input**. Other programs, such as a build, show **Idle** even while they print.
 
 **Repositories** lists each repository with its worktrees, its own folder first and the rest by
-name. **primary** marks the repository's own folder. ↑ and ↓ count commits ahead of and behind
-upstream, ● counts changed files, and # is the pull request. Before it, a tick means
+name. **primary** marks the repository's own folder. ↑ counts commits to push and ↓ commits to
+pull, ● counts uncommitted files, and # is the pull request. Before it, a tick means
 that its checks passed, a cross that some failed, and a filled circle that they still run; without a
 symbol it has none. The **?** button above the list shows every symbol with its meaning.
 **Unavailable** means Git's status could not be read; point at it for the reason. A narrow sidebar
 hides ↑ and ↓ first. Point at a row to see its full name and those counts, or drag the sidebar's
 edge to widen it.
 
-Type in **Filter repositories** to find a repository or branch by name. **Needs attention** shows
+AgentPanel remembers which repositories you expanded, and expands them again the next time you open
+it.
+
+Type in **Filter repositories** to find a repository or branch by name. If nothing matches, the list
+says so with what you typed. **Needs attention** shows
 only worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks
 fail. **Uncommitted** shows only those with changed files. With both on, a worktree that matches
 either is shown. Collapsed repositories are searched too, and open while a filter is on. Closing one
@@ -167,6 +181,57 @@ then use the arrow keys, **Home** and **End**.
 Messages in the corner go away by themselves after 6 seconds, but not while you point at one or are in
 one with the keyboard. Each has a button to dismiss it, which shows when you do either.
 
+### Command palette
+
+The palette lists what you can do under four headings: **Sessions** (those that need you come first),
+**Actions**, **Worktrees** and **Themes**. **Actions** has, among others, **Start claude** (one for
+each agent command in Settings), **Open in editor** for a local worktree, and **New worktree in …**
+for each Git repository. The last one opens that repository in the sidebar, clears any filter there,
+and puts you in the branch name field. Shortcuts are shown on the right.
+
+Type any words of what you want, in any order, such as `light github`; all of them have to match.
+A word may leave out letters, as `gthb` does. A single word may also skip from one word to the next,
+as `newterm` does. The best match is selected first, and its heading moves to the top. A match in a
+name counts for more than one that needs the smaller text beside it, and words side by side, near the
+start, for more than words apart. Type the whole name of a branch to go to it. Between matches that
+are equally good, and before you type, the headings keep the order above.
+
+### Change settings
+
+Open **Settings** at the right end of the tab bar, or with **Open settings…** in the command palette. The
+sections are on the left; with the keyboard, go to them with **Tab** and move with the arrow keys.
+
+Everything saves as you go, so there is nothing to confirm: **Done** and **Escape** both just close
+Settings. Text is saved when you leave its field, press **Enter** or close Settings. If it can't be used, you
+see why and the value from before stays. If you close Settings anyway, a message names the field.
+
+- **Appearance** has the theme, the font and size of terminal text, and the size of the whole interface.
+  A Nerd Font, such as FiraCode Nerd Font or CaskaydiaCove Nerd Font, has the icons that some prompts use.
+  Terminals don't show ligatures.
+- **Agents** has the commands behind the agent buttons, the command for **Open in editor**, and whether
+  agent tabs are named after their session. A tab that you rename keeps your name.
+- **Terminal** has what new local terminals start with; open ones keep what they have.
+  - **Shell**: the system default is PowerShell on Windows and your login shell on macOS and Linux.
+    For **Custom…**, enter a full path, or the name of a program on your PATH. AgentPanel checks that the
+    program is there, without running it, before it saves the path.
+  - **Environment variables**: one `KEY=VALUE` on each line. Lines that start with `#` are notes. Other
+    lines are ignored, and Settings says which. It also points out lines such as `export FOO=bar`: leave
+    out `export`, or terminals don't get `FOO`. Set `PATH` here if terminals can't find tools like
+    `starship` or `fnm`, or choose **Import PATH from login shell** on macOS to fill it in.
+  - **Use PATH from your login shell** does the same for each new terminal on macOS, where an app
+    started from Finder doesn't get the PATH that Terminal.app has. A `PATH` you set yourself wins.
+  - **Remember terminal text between launches** keeps up to 256 KB for each terminal, as plain text in
+    AgentPanel's data folder. It is never sent anywhere. Turning it off deletes what was saved. **Clear
+    saved scrollback** asks first and deletes it once: terminals that are open save their text again when
+    you hide or close the window.
+  - **GPU acceleration** is fastest on your own computer. Turn it off if AgentPanel is slow over remote
+    desktop, such as RustDesk or RDP.
+  - **Advanced** has the runtime for new local terminals; see
+    [Set up persistent local terminals](#set-up-persistent-local-terminals).
+- **Notifications**, **Shortcuts** and **Privacy** have the alerts, the keyboard shortcuts and the crash
+  reports. A change to crash reports takes effect when you restart AgentPanel.
+- **About** has your version and **Check for updates**.
+
 ### Keyboard shortcuts
 
 These are the shortcuts at first. Tooltips, the command palette and Settings show the ones you have now.
@@ -190,7 +255,7 @@ On macOS, ⌘ is Cmd, ⇧ is Shift, ⌥ is Option and ⌃ is Ctrl. AgentPanel no
 palette, quick open, find, new terminals and selecting a tab. **Ctrl+T**, **Ctrl+P**, **Ctrl+Shift+P**,
 **Ctrl+F** and **Ctrl+1–9**, which did this before, go to the program in the terminal.
 
-To change a shortcut, open **Settings** and go to **Keyboard shortcuts**. Choose **Change** next to the
+To change a shortcut, open **Settings** and go to **Shortcuts**. Choose **Change** next to the
 action and press the new shortcut. It works at once, also in open terminals. If it can't be used, you see
 why and can press another one; **Escape** cancels. **Remove** leaves the action without a shortcut, so the
 key goes to the terminal. **Reset** brings the default back, unless another action has it by now, and
@@ -217,8 +282,8 @@ Press **Ctrl++** to zoom in, **Ctrl+-** to zoom out and **Ctrl+0** to go back to
 The sizes are 90, 100, 110, 125 and 150%. They apply to the whole app, terminals included, and stay
 when you restart. The keys work everywhere, also in a terminal, so programs there don't get them; in
 Bash, use **Ctrl+X Ctrl+U** to undo where **Ctrl+-** did that. You can also choose
-**Interface size** under **Accessibility** in Settings, or **Zoom in**, **Zoom out** and **Reset zoom** in
-the command palette. To change only the text in terminals, use their font size in Settings.
+**Interface size** in Settings, under **Appearance**, or **Zoom in**, **Zoom out** and **Reset zoom** in
+the command palette. To change only the text in terminals, use **Font size** there.
 
 If a small window gets too narrow for both, Review or Notes covers the terminal, and the sidebar can
 be narrower than you made it. **F6** switches between the terminal and the panel. So does the panel's
@@ -227,7 +292,7 @@ widths come back when there is room.
 
 ### Use a screen reader
 
-Turn on **Screen reader mode** under **Accessibility** in Settings to have your screen reader read
+Turn on **Screen reader mode** in Settings, under **Appearance**, to have your screen reader read
 the terminal: new output as it comes, and the lines on the screen when you move through them. It
 applies at once, to the terminals you can see. It can slow down very busy terminals, so it is off at first.
 
@@ -247,6 +312,23 @@ start a new branch instead, edit the name. If Git cannot create the worktree for
 reason, for example because the branch is already open in another worktree, Git's message is
 under **Details**.
 
+## Add several repositories
+
+Click **Add** and choose a folder that is not a git repository itself but has some directly
+inside it, such as your `code` folder. AgentPanel lists them, sorted by name. Tick the ones
+you want, or **Select all**, and click **Add**; the button says how many will be added.
+You also get this list for such a folder that you have added before.
+Repositories already in your list are ticked and marked **Already added**. If some can't be
+added, the others still are, and the dialog says which failed and why.
+
+**Add this folder as it is** adds the chosen folder as a plain folder instead. A folder with no
+repositories directly inside it is added that way without asking.
+
+AgentPanel looks one level down only, and lists folders that have a `.git` folder. It leaves
+out linked worktrees and submodules (their `.git` is a file), bare repositories, links to
+folders and folders it can't read; add one of those by choosing it itself. Only the first 200
+are shown.
+
 ## Set up persistent local terminals
 
 1. Install [herdr-core](https://herdr.dev/core/) separately on your computer. AgentPanel does
@@ -254,9 +336,10 @@ under **Details**.
    provide the compatible generation 1 API.
 2. In a normal terminal, check `hc --version` (or use the executable name your installation
    provides). On macOS/Linux, `command -v hc` gives its path if it is on your shell's PATH.
-3. Open AgentPanel **Settings**. Under **Runtime for new local terminals**, select
-   **Herdr core (experimental)**.
-4. AgentPanel looks for an untouched default `hc` or `herdr-core` executable automatically.
+3. Open AgentPanel **Settings** and go to **Terminal**. Under **Advanced**, set **Runtime for new
+   local terminals** to **Herdr core (experimental)**. It does not work on Windows.
+4. AgentPanel looks for an untouched default `hc` or `herdr-core` executable automatically, and
+   saves the full path if it finds one.
    Use **Find automatically** to search again, or **Browse…** to select the installed file.
    Discovery checks your app's PATH, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`,
    and `/usr/bin` without starting core or connecting to a session. The requested command
@@ -265,7 +348,7 @@ under **Details**.
    You can still enter a custom executable name or full path, without arguments. Custom
    paths are left untouched and never replaced as a fallback if invalid. **Install Herdr
    core ↗** opens the installation instructions in your browser; AgentPanel does not install it.
-5. Set **Herdr core session** to a dedicated name such as `agentpanel`, then click **Save**.
+5. Set **Herdr core session** to a dedicated name such as `agentpanel`.
    Names contain 1–32 letters, numbers, hyphens, or underscores.
 6. Create a new terminal. Its status strip identifies the Herdr session. Existing panes keep
    their previous runtime and session; changing Settings affects new local panes.
@@ -273,7 +356,7 @@ under **Details**.
 **Machines & terminals** has the same discovery and file picker. Detection updates only its
 editable executable field; choose **Refresh terminals** yourself to connect and read inventory.
 If launch reports a missing or nonexecutable file, use Find or Browse to select an executable
-file and save the corrected path. An explicitly entered relative path is relative to the app's
+file. An explicitly entered relative path is relative to the app's
 working directory; prefer an absolute path or Browse. Shell expansions such as `~/bin/hc` are
 not applied to custom paths.
 
@@ -281,7 +364,7 @@ Quit and reopen AgentPanel to reconnect to the saved program. This is attachment
 runtime-owned process; AgentPanel does not replay the agent launch command. A missing program
 or changed runtime identity produces an error instead of silently starting a replacement.
 
-Herdr owns persistent terminal history. **Remember terminal scrollback between launches**
+Herdr owns persistent terminal history. **Remember terminal text between launches**
 controls saved text for Local PTY panes, not Herdr's history. Turning it off or clearing
 AgentPanel's saved scrollback does not erase core's history, which can contain terminal output.
 
@@ -340,6 +423,38 @@ action that deletes a checkout directory after safety checks, along with the wor
 review comments, including drafts. It always asks, and says how many notes and comments will be
 deleted. For local worktrees, removal stops connected AgentPanel terminals after confirmation;
 remote removal follows the rules below.
+
+### When a local worktree has files that would be lost
+
+AgentPanel first looks for files that are in no commit. If there are any, it lists them and stops
+no terminals:
+
+- **Changed and new files**: type a commit message and choose **Commit and remove**. This commits
+  every listed file to the worktree's branch, then removes the worktree. If a file has changed since
+  it was listed, or git or a hook refuses, the reason is shown and nothing is removed. A commit is
+  not offered during a merge, with merge conflicts, without a branch checked out, when staged content
+  differs from the file on disk, or for a repository inside the worktree and other changes that
+  can't be committed here; the dialog says why. If another branch has been checked out since the list
+  was made, nothing is committed.
+- **Changes that git was told to ignore**, with `git update-index --assume-unchanged` or
+  `--skip-worktree`: these files are listed too if they are on disk and differ from what git has. Save
+  them elsewhere, or let git see them again, in a terminal first.
+- **Files that git ignores**, such as `.env` or `node_modules`: choose **Delete these files and
+  remove** only if you don't need them, as they can't be restored. An ignored folder is listed once,
+  and everything in it is deleted. If there are more than 20, **Show all** lists the rest. After a
+  commit, AgentPanel asks about these files separately.
+- **Open terminal** goes to the worktree's terminal, to sort it out yourself. **Cancel** keeps
+  everything. While a commit runs, **Cancel** keeps the worktree, but the commit still finishes.
+
+AgentPanel looks again right before it deletes the folder, and never forces git. If other files have
+turned up by then, nothing is deleted and you see the new list; terminals that were stopped stay
+stopped. If git can't delete all of the folder, it can take the worktree off its list anyway. The
+dialog then says so, and you delete what is left yourself.
+
+Some worktrees can't be removed here at all, and the dialog says why before anything is stopped or
+committed: one that is locked, with the reason if git has one; one with submodules that are set up;
+and one without a branch checked out whose commits are on no branch or tag, since they would be lost.
+Create a branch for those commits first. If a branch or tag has them, the worktree can be removed.
 
 ## Connect a remote machine
 
@@ -408,7 +523,7 @@ program is on this computer.
    create programs on that same machine even if your default local runtime is Local PTY.
 
 The remote server chooses the shell and its environment. Your computer's Shell setting,
-PATH import, and terminal environment overrides are not forwarded. Install/configure your
+PATH import, and environment variables are not forwarded. Install/configure your
 agent CLI and authenticate it on the remote machine before quick-launching it there.
 
 Remote Quick Open, local editor launch, commit and push from **Review**, and remote GitHub PR lookup
@@ -425,7 +540,7 @@ lines were removed.
 
 Added lines start with + and deleted ones with −, which are not copied with the code. Long lines
 wrap. To scroll them sideways instead, untick **Wrap lines** below the top of **Review**, or turn
-off **Wrap long lines in Review** in **Settings**. The keyboard can't scroll them sideways, so turn
+off **Wrap long lines in Review** in **Settings**, under **Appearance**. The keyboard can't scroll them sideways, so turn
 wrapping on to read long lines without a mouse.
 
 The line at the top says what a local worktree is compared with, such as **Compared with
@@ -635,7 +750,7 @@ an agent launch after a remote creation attempt.
 | Remote worktree removal blocked by programs | Attach to and exit every remaining program in that machine's selected session. Detached tabs still count. |
 | Removal blocked by files or locks | Preserve the files first, or resolve the lock deliberately on the remote host. AgentPanel does not override these checks. |
 | Creation/removal timeout or output/size limit | Refresh and inspect remote state before retrying a mutation. Large/slow repositories can exceed the prototype's command and display limits. |
-| Quick-launch command missing remotely | Install/configure the CLI on the remote machine. Local PATH and environment overrides do not apply. |
+| Quick-launch command missing remotely | Install/configure the CLI on the remote machine. Local PATH and environment variables do not apply. |
 
 For a bug report, include the AgentPanel/core versions, OS, runtime type, action, and error
 message. Redact credentials, private paths, and terminal output before sharing.

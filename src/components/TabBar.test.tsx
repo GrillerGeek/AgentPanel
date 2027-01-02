@@ -122,10 +122,10 @@ describe("TabBar status dot", () => {
     const { container } = renderTabBar({ tabs: 2 });
     act(() => useStore.setState({ agentStatus: { p2: "idle" }, unseenFinished: { p2: true } }));
     const tab = container.querySelector<HTMLElement>("[data-tabid=t2]")!;
-    expect(tab.title).toContain("— finished");
+    expect(tab.title).toContain("— Finished");
     expect(tab.querySelector(".agent-finished")).not.toBeNull();
     act(() => useStore.getState().setActiveTab("t2"));
-    expect(tab.title).toContain("— idle");
+    expect(tab.title).toContain("— Idle");
   });
 });
 

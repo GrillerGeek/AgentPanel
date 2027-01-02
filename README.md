@@ -8,7 +8,7 @@ terminal. Built on Tauri (Rust) + React + xterm.js.
 
 ## Features
 
-- **Repositories & worktrees** — add any folder/git repo; create, list, and remove git worktrees
+- **Repositories & worktrees** — add any folder/git repo, or several repositories from a parent folder at once; create, list, and remove git worktrees
   from the sidebar (an isolated branch per agent). Pick which branch a new worktree is *based
   on*; the choice is remembered for local repos. Experimental remote worktrees support new branches.
 - **Parallel terminal tabs** — a real PTY shell per pane (ConPTY on Windows), all running at
@@ -45,7 +45,7 @@ terminal. Built on Tauri (Rust) + React + xterm.js.
 | Zoom in, out, reset | `Ctrl++`, `Ctrl+-`, `Ctrl+0` | `⌘+`, `⌘-`, `⌘0` |
 
 macOS now uses Cmd (⌘) for most of these, so `Ctrl+T`, `Ctrl+P`, `Ctrl+F` and `Ctrl+1–9` go to the shell there.
-Change or remove any but the tab numbers in **Settings → Keyboard shortcuts**; see the
+Change or remove any but the tab numbers in **Settings → Shortcuts**; see the
 [user guide](docs/user-guide.md#keyboard-shortcuts).
 
 ## User guide
@@ -57,10 +57,10 @@ It includes the close-versus-detach rules and troubleshooting.
 ## Experimental persistent terminals and remote projects
 
 AgentPanel can use [herdr-core](https://herdr.dev/core/) to keep programs running when you
-close the app. Install core separately, then choose **Settings → Runtime for new local
-terminals → Herdr core (experimental)**. AgentPanel detects common `hc`/`herdr-core` install
-locations; use **Find automatically** or **Browse…** to choose the executable, then save a
-dedicated session. Discovery checks files without starting core or connecting to a session.
+close the app. Install core separately, then open **Settings → Terminal → Advanced** and set
+**Runtime for new local terminals** to **Herdr core (experimental)**. AgentPanel detects common
+`hc`/`herdr-core` install locations; use **Find automatically** or **Browse…** to choose the
+executable, then enter a dedicated session. Discovery checks files without starting core or connecting to a session.
 Existing panes keep their runtime; the built-in local PTY remains the default.
 
 Use **Machines & terminals** to browse a core's configured machines, attach to existing
@@ -116,9 +116,9 @@ Applications; no security workarounds needed.
 
 ### macOS shell PATH tip
 
-If a GUI-launched terminal cannot find tools like `starship` or `fnm`, open **Settings → Terminal
-environment overrides** and click **Import PATH from login shell**. You can also enable
-**Auto-sync PATH from login shell** so new terminals inherit a Terminal.app-like PATH.
+If a GUI-launched terminal cannot find tools like `starship` or `fnm`, open **Settings → Terminal**
+and turn on **Use PATH from your login shell**, so new terminals get the PATH that Terminal.app has.
+Or click **Import PATH from login shell** to put it in **Environment variables**, where you can edit it.
 
 ### Linux blank-window tip
 
@@ -202,8 +202,8 @@ sent until you say yes.
   note this is a project-level setting on the receiving end, not something the app itself can
   enforce over the network
 - Terminal scrollback saved for session restore — it is written only to AgentPanel's local
-  app-data folder and is never transmitted (turn it off in Settings → "Remember terminal
-  scrollback")
+  app-data folder and is never transmitted (turn it off in Settings → Terminal → "Remember
+  terminal text between launches")
 
 **How it works:** consent lives in a small local file
 (`telemetry.json` in AgentPanel's app-data directory), not in browser storage, because the choice
@@ -212,7 +212,7 @@ on your next launch. Reporting is also only wired up in official released builds
 endpoint is baked in at release-build time, so builds from source (including forks and
 `npm run tauri dev`) have none configured and send nothing, regardless of the toggle.
 
-**To disable it:** uncheck "Send anonymous crash reports" in Settings, or answer "No" on the
+**To disable it:** uncheck "Send anonymous crash reports" in Settings → Privacy, or answer "No" on the
 first-run prompt. To change your answer later, use the Settings toggle — either way, restart
 AgentPanel for the change to take effect.
 

@@ -66,12 +66,12 @@ describe("requestCloseTab", () => {
     noteExit("p1", 0);
     agent("p2", "running");
     void s().requestCloseTab("t1");
-    expect(s().confirmState?.detail).toBe("An agent here is running — closing ends its session.");
+    expect(s().confirmState?.detail).toBe("An agent here is working — closing ends its session.");
   });
 
   it("calls whatever Herdr reports as working or waiting an agent, marked or not", () => {
     useStore.setState({ terminals: [{ ...t1, panes: [{ id: "p1", runtime: herdr }] }] });
-    for (const [state, doing] of [["running", "running"], ["awaiting", "waiting for input"]] as const) {
+    for (const [state, doing] of [["running", "working"], ["awaiting", "waiting for your input"]] as const) {
       noteRuntimeState("p1", state);
       void s().requestCloseTab("t1");
       expect(s().confirmState?.detail).toBe(`An agent here is ${doing} — closing ends its session.`);
@@ -85,7 +85,7 @@ describe("requestCloseTab", () => {
     for (const state of ["unknown", "idle"] as const) {
       noteRuntimeState("p1", state);
       void s().requestCloseTab("t1");
-      expect(s().confirmState?.detail).toBe("An agent here is waiting for input — closing ends its session.");
+      expect(s().confirmState?.detail).toBe("An agent here is waiting for your input — closing ends its session.");
       s().resolveConfirm(false);
     }
   });
@@ -103,7 +103,7 @@ describe("requestCloseTab", () => {
     busy("p1");
     agent("p2", "awaiting");
     void s().requestCloseTab("t1");
-    expect(s().confirmState?.detail).toBe("An agent here is waiting for input — closing ends its session.");
+    expect(s().confirmState?.detail).toBe("An agent here is waiting for your input — closing ends its session.");
   });
 
   it("names the tab as the tab bar does, and closes it when confirmed", async () => {

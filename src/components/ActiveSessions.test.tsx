@@ -86,7 +86,7 @@ describe("status in words", () => {
   it("says Finished until the finish has been seen, in the tooltip too", () => {
     renderSessions({ branch: "main", repo: "shop-api", state: "idle", tabs: [1, 1] });
     act(() => useStore.setState({ unseenFinished: { "shop-api/main#0.0": true } }));
-    expect(session(/^main .* Finished$/)).toHaveAttribute("title", "shop-api / main, 2 terminals — finished");
+    expect(session(/^main .* Finished$/)).toHaveAttribute("title", "shop-api / main, 2 terminals — Finished");
     act(() => useStore.getState().markSeen("shop-api/main#0"));
     expect(session(/^main .* Idle$/)).toBeInTheDocument();
   });
@@ -114,7 +114,7 @@ describe("terminal count", () => {
 describe("row", () => {
   it("has the full names in its tooltip", () => {
     renderSessions({ branch: "feat/a-very-long-branch-name", repo: "shop-api", state: "awaiting", tabs: [2] });
-    expect(session(/^feat/)).toHaveAttribute("title", "shop-api / feat/a-very-long-branch-name, 2 terminals — waiting for input");
+    expect(session(/^feat/)).toHaveAttribute("title", "shop-api / feat/a-very-long-branch-name, 2 terminals — Needs your input");
   });
 
   it("closes its own session, by keyboard too", async () => {

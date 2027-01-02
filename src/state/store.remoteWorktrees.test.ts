@@ -10,7 +10,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined); localStorage.clear();
   useStore.setState({ repositories: [{ id: wt.repoId, path: "/project", name: "project", isGit: true, defaultBranch: null, remote }],
     worktrees: { [wt.repoId]: [wt] }, terminals: [], activeTabId: null, paneSessions: {}, notes: { [wt.id]: "keep" }, diffComments: {},
-    toasts: [], confirmState: null, repositoryErrors: {}, worktreeErrors: {} });
+    toasts: [], confirmState: null, removal: null, repositoryErrors: {}, worktreeErrors: {} });
 });
 it("creates on the remote host and opens a machine-pinned terminal without changing the saved base", async () => {
   vi.mocked(invoke).mockResolvedValue([wt]);
@@ -29,6 +29,8 @@ it("blocks at preflight without detaching or discarding notes", async () => {
   expect(useStore.getState().terminals).toHaveLength(1);
   expect(useStore.getState().notes[wt.id]).toBe("keep");
   expect(useStore.getState().confirmState).toBeNull();
+  expect(useStore.getState().removal).toMatchObject({ worktree: wt, error: "Exit all programs" });
+  expect(useStore.getState().toasts).toEqual([]);
 });
 it("keeps remote viewers and notes if recheck rejects after consent", async () => {
   useStore.getState().openWorktreeTerminal(wt);
@@ -37,6 +39,7 @@ it("keeps remote viewers and notes if recheck rejects after consent", async () =
   await vi.waitFor(() => expect(useStore.getState().confirmState).not.toBeNull());
   expect(useStore.getState().confirmState?.message).toContain("linux");
   useStore.getState().resolveConfirm(true); await pending;
+  expect(useStore.getState().removal?.error).toBe("changed since preflight");
   expect(useStore.getState().terminals).toHaveLength(1);
   expect(useStore.getState().notes[wt.id]).toBe("keep");
   expect(invoke).not.toHaveBeenCalledWith("herdr_detach", expect.anything());
