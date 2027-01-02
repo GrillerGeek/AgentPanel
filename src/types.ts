@@ -35,6 +35,9 @@ export interface Pane {
   id: string;
   /** command auto-run once this pane's shell spawns (agent quick-launch) */
   initialCommand?: string;
+  /** the user's own command that is typed into each new shell of this pane; not an
+   *  agent. Saved with the session. */
+  startupCommand?: string;
   runtime?: HerdrRuntime;
   /** command that starts the agent running in this local pane again, or the one
    *  that ran there when the app closed; saved with the session */
@@ -102,6 +105,8 @@ export interface Settings {
   terminalEnv: string;
   /** on macOS, auto-inject PATH from a login shell when PATH isn't set above */
   syncLoginPath: boolean;
+  /** what a second pane runs beside the first terminal of a local worktree; "" for no such pane */
+  sidePaneCommand: string;
   /** true once we've shown the macOS PATH onboarding tip */
   pathSyncHintShown: boolean;
   agentCommands: string[];

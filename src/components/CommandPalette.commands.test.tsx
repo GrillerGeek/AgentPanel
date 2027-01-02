@@ -167,6 +167,16 @@ describe("new worktree", () => {
     expect(screen.queryByText("New worktree in docs…")).toBeNull();
   });
 
+  it("is not offered while the repository's worktrees can't be read, as in the sidebar", () => {
+    useStore.setState({ worktrees: { r1: [] }, repositoryErrors: { r1: "fatal: made up" } });
+    const { rerender } = render(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
+    expect(screen.queryByText("New worktree in shop-api…")).toBeNull();
+    act(() => useStore.setState({ worktrees: { r1: [worktree("main")] } }));
+    rerender(<CommandPalette mode="commands" onClose={noop} onOpenSettings={noop} onOpenPrDashboard={noop} />);
+    expect(screen.getByText("New worktree in shop-api…")).toBeInTheDocument();
+    useStore.setState({ repositoryErrors: {} });
+  });
+
   it("expands the repository and focuses the branch name", async () => {
     render(<Harness />);
     await choose();
@@ -291,5 +301,35 @@ describe("what Enter runs", () => {
       expect(groupHeadings()).toEqual(["Sessions", "Actions", "Worktrees", "Themes"]);
       expect(titles("Sessions")[0]).toBe("Go to feat/settings-page");
     });
+  });
+});
+
+describe("Split and run", () => {
+  const title = "Split and run quest-watch";
+  const actions = () => titles("Actions");
+  const change = (over: object) => act(() => useStore.setState((st) => ({ terminals: st.terminals.map((t) => ({ ...t, ...over })) })));
+  beforeEach(() => useStore.getState().updateSettings({ sidePaneCommand: "quest-watch" }));
+  afterEach(() => useStore.getState().updateSettings({ sidePaneCommand: "" }));
+
+  it("splits the terminal and runs the command there, while a plain split stays the first for split", async () => {
+    openPalette();
+    await type("split");
+    expect(actions().slice(0, 2)).toEqual(["Split: second terminal beside this one", title]);
+    await userEvent.click(screen.getByText(title));
+    expect(useStore.getState().terminals[0].panes[1].startupCommand).toBe("quest-watch");
+  });
+
+  it("is there only with a command, for a local terminal that isn't split", () => {
+    openPalette();
+    expect(actions()).toContain(title);
+    change({ panes: [{ id: "a" }, { id: "b" }] });
+    expect(actions()).not.toContain(title);
+    const endpoint = { executable: "hc", session: "work" };
+    change({ panes: [{ id: "a" }], remote: { endpoint, coreId: "c", machine: "box", machineId: "m", session: null } });
+    expect(actions()).not.toContain(title);
+    change({ remote: undefined });
+    expect(actions()).toContain(title);
+    act(() => useStore.getState().updateSettings({ sidePaneCommand: "" }));
+    expect(actions().join()).not.toContain("Split and run");
   });
 });

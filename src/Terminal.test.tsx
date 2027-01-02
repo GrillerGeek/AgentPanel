@@ -2,21 +2,21 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ state: {} as any, term: {} as any, open: vi.fn(), initial: vi.fn(), factory: vi.fn(), invoke: vi.fn(), output: undefined as any, failure: undefined as any, report: undefined as any, exit: undefined as any }));
+const mocks = vi.hoisted(() => ({ mac: false, state: {} as any, term: {} as any, open: vi.fn(), initial: vi.fn(), factory: vi.fn(), invoke: vi.fn(), output: undefined as any, failure: undefined as any, report: undefined as any, exit: undefined as any }));
 vi.mock("./state/store", () => ({ useStore: Object.assign((selector: any) => selector(mocks.state), { getState: () => mocks.state }) }));
 vi.mock("./lib/terminalRenderer/xtermRenderer", () => ({ createXtermRenderer: mocks.factory }));
 vi.mock("./lib/terminalRuntime", () => ({ openTerminal: mocks.open, startInitialCommand: mocks.initial }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async (_: string, listener: any) => { mocks.exit = listener; return vi.fn(); }) }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: vi.fn(), writeText: vi.fn() }));
-vi.mock("./lib/platform", () => ({ IS_MAC: false, IS_WINDOWS: false }));
+vi.mock("./lib/platform", () => ({ get IS_MAC() { return mocks.mac; }, IS_WINDOWS: false }));
 vi.mock("./state/agentRuntime", async (original) => {
   const real = await original<typeof import("./state/agentRuntime")>();
   return { ...real, markAgentPane: vi.fn(real.markAgentPane), noteInput: vi.fn(real.noteInput) };
 });
 import { Dialog } from "./components/Dialog";
 import { TerminalPane } from "./Terminal";
-import { agentCommand, agentName, forgetPane, isAgentPane, isUntouched, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
+import { agentCommand, agentName, forgetPane, isAgentPane, isPaneBusy, isUntouched, markAgentPane, noteInput, snapshotStates, submittedAt, takeReportedDone } from "./state/agentRuntime";
 import { PROGRAM_STATUS_SUPPORT } from "./lib/programStatus";
 import { bracketedPaste, focusPane, pasteToPane, runInPane } from "./lib/paneWriters";
 import { focusActiveTerminal } from "./lib/focusRegions";
@@ -350,6 +350,61 @@ describe("TerminalPane renderer boundary", () => {
     mocks.invoke.mockResolvedValue(""); mocks.initial.mockReturnValue(new Promise(() => {}));
     render(<TerminalPane paneId="pane" initialCommand="claude" />); await settle();
     expect(mocks.initial).toHaveBeenCalledOnce(); expect(isUntouched("pane")).toBe(false);
+  });
+  it("types a startup command into its new shell after the restored text, without taking it for an agent", async () => {
+    render(<TerminalPane paneId="pane" startupCommand="quest-watch" />); await settle();
+    expect(mocks.initial).toHaveBeenCalledExactlyOnceWith(await mocks.open.mock.results[0].value, "quest-watch");
+    expect(mocks.initial.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.term.write.mock.invocationCallOrder.at(-1));
+    expect(markAgentPane).not.toHaveBeenCalled(); expect(isUntouched("pane")).toBe(false);
+    mocks.output(btoa("quest 3/7"), vi.fn()); mocks.report("state=working:app=quest-watch");
+    expect(isAgentPane("pane")).toBe(false); expect(snapshotStates(Date.now()).pane).toBe("idle"); expect(isPaneBusy("pane", Date.now())).toBe(false);
+  });
+  it("runs a startup command again in the new shell after Retry", async () => {
+    const view = render(<TerminalPane paneId="pane" startupCommand="quest-watch" />); await settle();
+    act(() => { mocks.failure(new Error("parse failed")); });
+    fireEvent.click(view.getByRole("button", { name: "Retry" })); await settle();
+    expect(mocks.initial).toHaveBeenCalledTimes(2); expect(mocks.initial).toHaveBeenLastCalledWith(await mocks.open.mock.results[1].value, "quest-watch");
+  });
+  it("does not type a startup command again into a Herdr program that still runs", async () => {
+    mocks.initial.mockImplementation((await vi.importActual<typeof import("./lib/terminalRuntime")>("./lib/terminalRuntime")).startInitialCommand);
+    const [first, second] = [connection(), { ...connection(), created: false }];
+    mocks.open.mockResolvedValueOnce(first).mockImplementationOnce(async (options) => { mocks.output = options.output; return second; });
+    const view = render(<TerminalPane paneId="pane" startupCommand="quest-watch" runtime={{ kind: "herdr", executable: "hc", session: "work" } as any} />); await settle();
+    expect(first.write).toHaveBeenCalledExactlyOnceWith("quest-watch\r");
+    act(() => { mocks.open.mock.calls[0][0].disconnected("connection lost"); });
+    fireEvent.click(view.getByRole("button", { name: "Reconnect" })); await settle();
+    expect(mocks.open).toHaveBeenCalledTimes(2); expect(second.write).not.toHaveBeenCalled(); expect(first.write).toHaveBeenCalledOnce();
+    mocks.output(btoa("quest 3/7"), vi.fn()); expect(isPaneBusy("pane", Date.now())).toBe(false);
+  });
+  it("types no startup command after a restart when the saved Herdr program still runs", async () => {
+    mocks.initial.mockImplementation((await vi.importActual<typeof import("./lib/terminalRuntime")>("./lib/terminalRuntime")).startInitialCommand);
+    const session = { ...connection(), created: false };
+    mocks.open.mockResolvedValueOnce(session);
+    const runtime = { kind: "herdr", executable: "hc", session: "work", key: "k", binding: { coreId: "core", address: "t7" } } as const;
+    render(<TerminalPane paneId="pane" startupCommand="quest-watch" runtime={runtime} />); await settle();
+    expect(mocks.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runtime }));
+    expect(mocks.state.setPaneSession).toHaveBeenCalledExactlyOnceWith("pane", 10); // connected
+    expect(session.write).not.toHaveBeenCalled();
+  });
+  it("keeps the focus on the left while a startup command starts on the right", async () => {
+    const frames: (() => void)[] = []; vi.stubGlobal("requestAnimationFrame", vi.fn((run: () => void) => frames.push(run)));
+    mocks.state.terminals = [{ id: "t1", panes: [{ id: "left" }, { id: "right" }] }]; mocks.state.activeTabId = "t1";
+    const [left, right] = [vi.fn(), vi.fn()];
+    mocks.factory.mockReturnValueOnce({ ...mocks.term, focus: left }).mockReturnValueOnce({ ...mocks.term, focus: right });
+    let connected!: (value: any) => void;
+    mocks.open.mockResolvedValueOnce(connection()).mockImplementationOnce(() => new Promise((resolve) => { connected = resolve; }));
+    render(<><TerminalPane paneId="left" active autoFocus /><TerminalPane paneId="right" active startupCommand="quest-watch" /></>); await settle();
+    frames.splice(0).forEach((run) => run());
+    await act(async () => { connected(connection()); }); await settle(); frames.splice(0).forEach((run) => run());
+    expect(mocks.initial).toHaveBeenCalledWith(expect.anything(), "quest-watch");
+    expect(left).toHaveBeenCalledOnce(); expect(right).not.toHaveBeenCalled();
+  });
+  it("shows the PATH hint once when two panes start together", async () => {
+    mocks.mac = true; mocks.state.settings.pathSyncHintShown = false;
+    mocks.state.updateSettings.mockImplementation((change: object) => { mocks.state.settings = { ...mocks.state.settings, ...change }; });
+    try { render(<><TerminalPane paneId="left" /><TerminalPane paneId="right" /></>); await settle(); }
+    finally { mocks.mac = false; }
+    expect(mocks.state.pushToast).toHaveBeenCalledOnce();
   });
   it("offers a stopped agent once the shell is there, and says whether the text is history", async () => {
     mocks.state.terminals = [{ panes: [{ id: "pane", stopped: true, lastAgentCommand: "claude" }] }];

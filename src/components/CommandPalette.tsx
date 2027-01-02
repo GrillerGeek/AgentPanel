@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useStore, selectActiveWorktreeId, worktreeLabels } from "../state/store";
+import { useStore, selectActiveWorktreeId, worktreeLabels, worktreesUnread } from "../state/store";
 import { compareRanks, fuzzyScore, rankCommand } from "../lib/fuzzy";
 import { openInEditor } from "../lib/openInEditor";
 import { panesNeedAttention, sortActiveSessions } from "../state/activity";
@@ -42,12 +42,14 @@ export function CommandPalette({
   useFocusTrap(dialogRef, { fallback: focusFallback });
   const repositories = useStore((s) => s.repositories);
   const worktrees = useStore((s) => s.worktrees);
+  const repositoryErrors = useStore((s) => s.repositoryErrors);
   const terminals = useStore((s) => s.terminals);
   const activeTabId = useStore((s) => s.activeTabId);
   const attached = useStore((s) => !!s.terminals.find((t) => t.id === s.activeTabId)?.attachment);
   const remoteActive = useStore((s) => !!s.terminals.find((t) => t.id === s.activeTabId)?.remote);
   const activeWorktreeId = useStore(selectActiveWorktreeId);
   const agentCommands = useStore((s) => s.settings.agentCommands);
+  const sidePaneCommand = useStore((s) => s.settings.sidePaneCommand);
   const addRepository = useStore((s) => s.addRepository);
   const openWorktreeTerminal = useStore((s) => s.openWorktreeTerminal);
   const duplicateActiveTerminal = useStore((s) => s.duplicateActiveTerminal);
@@ -88,13 +90,16 @@ export function CommandPalette({
         action({ id: `agent:${cmd}`, title: `Start ${cmd}`, subtitle: "in a new terminal, or in this one if it can be reused", run: () => runAgentInActive(cmd) });
       }
       action({ id: "new-term", title: "New terminal (current worktree)", action: "newTerminal", run: duplicateActiveTerminal });
-      action({ id: "split", title: "Split: second terminal beside this one", run: splitActiveTab });
+      action({ id: "split", title: "Split: second terminal beside this one", run: () => splitActiveTab() });
+      if (sidePaneCommand && !remoteActive && terminals.find((t) => t.id === activeTabId)?.panes.length === 1) {
+        action({ id: "split-run", title: `Split and run ${sidePaneCommand}`, run: () => splitActiveTab(sidePaneCommand) });
+      }
     }
     // The same rule as the tab bar's button: local worktrees only.
     if (activeWorktree && !activeWorktree.remote && !remoteActive) {
       action({ id: "editor", title: "Open in editor", run: () => openInEditor(editorCommand, activeWorktree.path) });
     }
-    for (const repo of repositories.filter((r) => r.isGit)) {
+    for (const repo of repositories.filter((r) => r.isGit && !worktreesUnread({ worktrees, repositoryErrors }, r.id))) {
       const name = repo.remote ? `${repo.name} · ${repo.remote.machine}` : repo.name;
       action({ id: `new-wt:${repo.id}`, title: `New worktree in ${name}…`, run: () => useStore.getState().requestNewWorktree(repo.id) });
     }
@@ -148,11 +153,13 @@ export function CommandPalette({
   }, [
     repositories,
     worktrees,
+    repositoryErrors,
     terminals,
     activeTabId,
     attached,
     activeWorktreeId,
     agentCommands,
+    sidePaneCommand,
     addRepository,
     onOpenSettings,
     onOpenPrDashboard,

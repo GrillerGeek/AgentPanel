@@ -271,6 +271,14 @@ body {
   overflow-y: auto;
   padding: 0 20px;
   font-size: var(--t-md);
+  /* An edge at the top or bottom while there is more that way: the first two layers move
+     with the content, and cover the edge where that begins or ends. */
+  --edge: color-mix(in srgb, var(--fg-dim), transparent 50%);
+  background:
+    linear-gradient(var(--bg-alt), var(--bg-alt)) top / 100% 12px no-repeat local,
+    linear-gradient(var(--bg-alt), var(--bg-alt)) bottom / 100% 12px no-repeat local,
+    linear-gradient(var(--edge) 1px, color-mix(in srgb, var(--edge), transparent 60%) 1px, transparent) top / 100% 10px no-repeat,
+    linear-gradient(to top, var(--edge) 1px, color-mix(in srgb, var(--edge), transparent 60%) 1px, transparent) bottom / 100% 10px no-repeat;
 }
 .dialog-body > :is(.muted, .palette-empty) {
   padding-inline: 0;
@@ -287,6 +295,12 @@ body {
 }
 .found-all {
   border-bottom: 1px solid var(--border);
+}
+.found-added {
+  flex: none;
+}
+.found-failures {
+  margin-bottom: 12px;
 }
 .dialog-footer {
   display: flex;
@@ -352,7 +366,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 4px 6px;
-  padding: 7px 10px 7px 12px;
+  padding: 7px 8px 7px 12px;
   font-size: var(--t-sm);
   font-weight: 600;
   color: var(--fg-muted);
@@ -780,6 +794,10 @@ body {
 .machine-endpoint > .herdr-executable-field { flex: 1 1 320px; min-width: 0; margin-bottom: 0; }
 .herdr-executable-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .herdr-executable-field [role="status"] { overflow-wrap: anywhere; }
+/* As high as the label and its input, so the button is beside the input, whatever the
+   field for the executable has below its own. */
+.machine-session { display: flex; flex: 1 1 280px; align-self: start; align-items: end; gap: 12px; }
+.machine-session label { gap: 4px; }
 .machine-group .machine-endpoint { margin: 12px 0; }
 .machine-help, .machine-source { font-size: var(--t-sm); color: var(--fg-muted); }
 .machine-group { border-top: 1px solid var(--border); margin-top: 18px; padding-top: 10px; }
@@ -905,8 +923,13 @@ kbd {
 }
 
 /* ---- What the symbols mean ---- */
-.symbols + .symbols {
-  margin-top: 14px;
+.symbol-groups {
+  columns: 2 280px;
+  column-gap: 32px;
+}
+.symbols {
+  break-inside: avoid;
+  padding-bottom: 14px;
 }
 .symbols li {
   display: flex;
@@ -1110,7 +1133,6 @@ kbd {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 2px;
 }
 .header-actions .icon-btn {
   display: inline-flex;
@@ -1122,14 +1144,27 @@ kbd {
   border-radius: var(--r-sm);
   color: var(--fg-dim);
 }
-.header-actions .icon-btn:hover:not(:disabled) {
+.header-actions .icon-btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--bg-hover);
   color: var(--fg);
 }
-.header-actions .icon-btn:disabled {
+.header-actions .icon-btn:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   color: var(--fg-dim);
   cursor: default;
+}
+/* Works, rather than being off: it turns, and stands still with reduced motion (base.css). */
+.header-actions .icon-btn[aria-busy="true"] {
+  opacity: 1;
+  color: var(--fg-muted);
+}
+.header-actions .icon-btn[aria-busy="true"] .icon {
+  animation: turn 1s linear infinite;
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .first-run .btn {
   padding-left: 7px;
@@ -1137,7 +1172,7 @@ kbd {
 .header-actions .btn {
   height: var(--ctl-row);
   margin-left: 4px;
-  padding: 0 8px 0 5px;
+  padding: 0 6px 0 4px;
 }
 
 /* ---- Sidebar search + filter (fleet scale) ---- */
@@ -2547,9 +2582,7 @@ button.diff-lineno:is(:hover, :focus-visible) {
   color: var(--fg-strong);
 }
 .removal-files {
-  max-height: 200px;
   margin-bottom: 12px;
-  overflow-y: auto;
 }
 .removal-files ul {
   margin: 0;

@@ -5,7 +5,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useStore, selectActiveWorktreeId } from "../state/store";
+import { useStore, selectActiveWorktreeId, worktreesUnread } from "../state/store";
 import { needsAttention, panesNeedAttention, sortWorktrees } from "../state/activity";
 import { ActiveSessions } from "./ActiveSessions";
 import { AddRepositoryButton } from "./AddRepositoryButton";
@@ -263,6 +263,7 @@ function RepoRow({
   const worktrees = useStore((s) => s.worktrees[repo.id]);
   const statuses = useStore((s) => s.statuses);
   const repositoryError = useStore((s) => s.repositoryErrors[repo.id]);
+  const unread = useStore((s) => worktreesUnread(s, repo.id));
   const worktreeErrors = useStore((s) => s.worktreeErrors);
   const loadWorktrees = useStore((s) => s.loadWorktrees);
   const refreshStatuses = useStore((s) => s.refreshStatuses);
@@ -313,9 +314,14 @@ function RepoRow({
       {open && (
         <div className="worktrees">
           {repo.remote && <button className="remote-refresh" onClick={() => void loadWorktrees(repo.id).then(refreshStatuses)}>Refresh remote project</button>}
-          {repositoryError && <div className="muted" role="status">Worktrees unavailable: {repositoryError}. Existing entries may be stale.</div>}
+          {repositoryError && (
+            <div className="muted" role="status">
+              {unread ? `Couldn't read the worktrees: ${repositoryError}`
+                : `Worktrees unavailable: ${repositoryError}. Existing entries may be stale.`}
+            </div>
+          )}
           {worktrees === undefined && !repositoryError && <div className="muted">Loading…</div>}
-          {worktrees?.length === 0 && <div className="muted">No worktrees</div>}
+          {worktrees?.length === 0 && !unread && <div className="muted">No worktrees</div>}
           {rows.length > 0 && <ul className="row-list" role="list" aria-label={`Worktrees of ${repoLabel}`}>{rows.map((wt) => {
             const { ahead = 0, behind = 0, dirty = 0, lastCommit } = statuses[wt.id] ?? {};
             const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
@@ -371,7 +377,7 @@ function RepoRow({
               </li>
             );
           })}</ul>}
-          {repo.isGit && !filtering && <NewWorktreeForm repo={repo} />}
+          {repo.isGit && !filtering && !unread && <NewWorktreeForm repo={repo} />}
         </div>
       )}
     </li>
@@ -447,6 +453,9 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
     && Object.values(s.worktrees).flat().find((w) => w.id === s.checkingRemoval)?.name);
   const setAllExpanded = useStore((s) => s.setAllExpanded);
   const toggleExpand = useStore((s) => s.toggleExpand);
+  const refreshRepositories = useStore((s) => s.refreshRepositories);
+  const refreshing = useStore((s) => s.refreshing);
+  const refreshResult = useStore((s) => s.refreshResult);
   const sortRepositoriesByName = useStore((s) => s.sortRepositoriesByName);
   const repoDrag = useRepoDrag();
   const expanded = useStore((s) => s.expanded);
@@ -503,9 +512,24 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
   return (
     <aside className="sidebar" data-region="sidebar" aria-label="Sidebar">
       <ActiveSessions />
+      {/* Always here: a status that appears with its text already in it is not read out. */}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">{refreshResult}</div>
       <div className="sidebar-header">
         <span>Repositories</span>
         <span className="header-actions">
+          {repositories.length > 0 && (
+            // Not `disabled`, which would drop the keyboard focus; the store ignores a second press.
+            <button
+              className="icon-btn"
+              aria-label="Refresh repositories"
+              title="Refresh repositories"
+              aria-disabled={refreshing}
+              aria-busy={refreshing}
+              onClick={() => { if (!refreshing) void refreshRepositories(); }}
+            >
+              <Icon name="refresh" />
+            </button>
+          )}
           {repositories.length > 1 && (
             <button
               className="icon-btn"

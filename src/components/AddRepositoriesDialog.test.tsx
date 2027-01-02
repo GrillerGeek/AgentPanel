@@ -217,3 +217,27 @@ it("announces that they are being added", async () => {
   await act(async () => finish());
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("keeps the focus in the dialog while it adds, and adds only once", async () => {
+  await pick();
+  let finish!: () => void;
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "add_repository") await new Promise<void>((resolve) => { finish = resolve; });
+    return answer(cmd, args);
+  });
+  await click(box("web"));
+  // As WebKit, which doesn't focus a button on a click, and leaves it on the checkbox.
+  box("web").focus();
+  await click(button("Add 1 repository"));
+  const adding = button("Adding…");
+  expect(document.activeElement).toBe(adding);
+  expect(adding.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.keyDown(adding, { key: "Tab" });
+  expect(document.activeElement).toBe(adding);
+  await click(adding);
+  failing = ["/code/web"];
+  await act(async () => finish());
+  expect(document.activeElement).toBe(screen.getByRole("alert"));
+  expect(added()).toEqual(["/code/web"]);
+});

@@ -147,6 +147,9 @@ describe("ignored files only", () => {
     expect(button("Cancel")).toHaveFocus();
     await click("Show all 34");
     expect(files()).toEqual(ignored);
+    expect(screen.getByText("out/20.log")).toHaveFocus();
+    await userEvent.tab();
+    expect(button("Show the first 20")).toHaveFocus();
     await click("Delete these files and remove");
     expect(calls("delete_worktree")).toEqual([{ repoId: "r", worktreePath: "/wt", acceptIgnored: ignored }]);
   });
