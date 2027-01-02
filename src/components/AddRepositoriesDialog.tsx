@@ -48,7 +48,10 @@ function OpenDialog({ choice: { path, found, error } }: { choice: Choice }) {
     setPicked(next);
   };
 
-  const add = async () => {
+  const add = async (button: HTMLElement) => {
+    if (busy || !chosen.length) return;
+    // WebKit doesn't on a click. This button keeps it while all others are disabled.
+    button.focus();
     setAdding(chosen.length);
     setFailures([]);
     const failed = await addRepositories(chosen);
@@ -79,7 +82,7 @@ function OpenDialog({ choice: { path, found, error } }: { choice: Choice }) {
             Add this folder as it is
           </Button>
           {!error && (
-            <Button variant="primary" disabled={busy || !chosen.length} onClick={() => void add()}>
+            <Button variant="primary" disabled={!busy && !chosen.length} aria-disabled={busy || undefined} onClick={(e) => void add(e.currentTarget)}>
               {busy ? "Adding…" : chosen.length ? `Add ${count(chosen.length)}` : "Add repositories"}
             </Button>
           )}
@@ -88,7 +91,7 @@ function OpenDialog({ choice: { path, found, error } }: { choice: Choice }) {
     >
       <div className="visually-hidden" role="status">{busy ? `Adding ${count(adding)}…` : ""}</div>
       {failures.length > 0 && (
-        <div ref={failureRef} className="commit-error" role="alert" tabIndex={-1}>
+        <div ref={failureRef} className="commit-error found-failures" role="alert" tabIndex={-1}>
           Couldn't add {count(failures.length)}:
           {failures.map((f) => <div key={f}>{f}</div>)}
         </div>
@@ -129,7 +132,7 @@ function OpenDialog({ choice: { path, found, error } }: { choice: Choice }) {
                     onChange={() => toggle(r.path)}
                   />
                   <span>{r.name}</span>
-                  {isAdded(r) && <span className="commit-note"> Already added</span>}
+                  {isAdded(r) && <span className="commit-note found-added"> Already added</span>}
                 </label>
               </li>
             ))}

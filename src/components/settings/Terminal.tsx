@@ -80,8 +80,11 @@ function ShellSetting() {
   );
 }
 
+const checkOneLine = (text: string) =>
+  /[\r\n]/.test(text.trim()) ? "The command has to be on one line, without line breaks." : null;
+
 export function Terminal() {
-  const { syncLoginPath, persistScrollback, webgl } = useStore((s) => s.settings);
+  const { syncLoginPath, sidePaneCommand, persistScrollback, webgl } = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
   const pushToast = useStore((s) => s.pushToast);
   const requestConfirm = useStore((s) => s.requestConfirm);
@@ -109,6 +112,9 @@ export function Terminal() {
       <CheckSetting label="Use PATH from your login shell" checked={syncLoginPath}
         onChange={(on) => updateSettings({ syncLoginPath: on })}
         help="On macOS, new terminals then find the same commands as Terminal.app, unless you set PATH above." />
+      <TextSetting label="Command for a side pane" value={sidePaneCommand} validate={checkOneLine}
+        onCommit={(v) => updateSettings({ sidePaneCommand: v.trim() })}
+        help="The first terminal you open in a local worktree gets a second pane on the right that runs this command, and runs it again when AgentPanel restarts." />
       <CheckSetting label="Remember terminal text between launches" checked={persistScrollback}
         onChange={(on) => updateSettings({ persistScrollback: on })}
         help="Saves it as plain text on this computer only; turning this off deletes it." />

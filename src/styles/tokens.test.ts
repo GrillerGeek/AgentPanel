@@ -118,6 +118,12 @@ it("sets hunk headings in the interface font, inside a view set in the code font
   expect(ui).toContain(".diff-hunk-header");
 });
 
+it("scrolls the files that a removal deletes with the dialog, so that showing all of them makes the list longer", () => {
+  const rule = css.match(/\n\.removal-files \{[^}]*\}/)?.[0];
+  expect(rule).toBeDefined();
+  expect(rule).not.toMatch(/max-height|overflow/);
+});
+
 it("takes every font from a token", () => {
   const families = [...css.matchAll(/font-family:([^;}]*)/g)].map((m) => m[1].trim());
   expect(families.filter((v) => !/^var\(--(ui|mono)\)$/.test(v))).toEqual([]);

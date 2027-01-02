@@ -93,6 +93,8 @@ export interface PaneRuntime {
   shellConnected?: boolean;
   /** The pane is no longer as a new terminal is (see `isUntouched`). */
   used?: boolean;
+  /** The pane's startup command was typed, and nothing since (see `noteStartupCommand`). */
+  startup?: boolean;
   /** What Herdr says, or that the connection is lost. */
   externalState?: AgentState;
   /** The state as Herdr names it, which tells "done" from "idle". Null when it has

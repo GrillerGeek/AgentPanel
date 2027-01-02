@@ -20,6 +20,25 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe("a repository whose worktrees can't be read", () => {
+  beforeEach(() => useStore.setState({ expanded: { a: true }, repositoryErrors: { a: "fatal: made up" } }));
+  afterEach(() => useStore.setState({ repositoryErrors: {} }));
+
+  it("shows only that and why while nothing of it is listed", () => {
+    render(<Sidebar />);
+    expect(screen.getByText("Couldn't read the worktrees: fatal: made up")).toHaveAttribute("role", "status");
+    expect(screen.queryByText(/stale|No worktrees|Loading/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "New worktree" })).toBeNull();
+  });
+
+  it("says that what is listed may be stale, and can still add to it", () => {
+    useStore.setState({ worktrees: { a: [{ id: "w", repoId: "a", path: "/a", name: "a", branch: "main", isPrimary: true }] } });
+    render(<Sidebar />);
+    expect(screen.getByText(/fatal: made up.*may be stale/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "New worktree" })).toBeVisible();
+  });
+});
+
 describe("the Refresh repositories button", () => {
   it("is named and has a tooltip, and works from the keyboard", async () => {
     render(<Sidebar />);

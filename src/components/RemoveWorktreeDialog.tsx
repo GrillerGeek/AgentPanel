@@ -13,15 +13,18 @@ const FIRST = 20;
 function BlockerList({ title, blockers }: { title: string; blockers: Blocker[] }) {
   const [all, setAll] = useState(false);
   const titleId = useId();
+  const firstNew = useRef<HTMLLIElement>(null);
+  // The button is now below the rows it added, out of view. They start where it was.
+  useEffect(() => { if (all) firstNew.current?.focus(); }, [all]);
   const shown = all ? blockers : blockers.slice(0, FIRST);
   return (
     <>
       <h3 id={titleId}>{title}</h3>
-      {/* Can take the focus, so the arrow keys scroll it. */}
+      {/* Can take the focus, so the arrow keys scroll the dialog along it. */}
       <div className="removal-files" role="group" aria-labelledby={titleId} tabIndex={0}>
         <ul>
-          {shown.map(({ path, kind }) => (
-            <li key={`${kind} ${path}`}>
+          {shown.map(({ path, kind }, i) => (
+            <li key={`${kind} ${path}`} ref={i === FIRST ? firstNew : undefined} tabIndex={i === FIRST ? -1 : undefined}>
               {path}
               {kind === "untracked" && <span className="commit-note"> new</span>}
               {kind === "hidden" && <span className="commit-note"> hidden from git</span>}

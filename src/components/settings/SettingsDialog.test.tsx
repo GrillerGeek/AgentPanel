@@ -222,3 +222,44 @@ it("applies the theme and the font at once", async () => {
   await replace("Terminal font", "Menlo");
   expect(s().settings.fontFamily).toBe("Menlo");
 });
+
+describe("the command for a side pane", () => {
+  const label = "Command for a side pane";
+  const field = () => screen.getByLabelText(label);
+
+  it("is off at first, and says what it does", async () => {
+    await openSection("Terminal");
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveAccessibleDescription(/first terminal you open in a local worktree.*second pane on the right.*again when AgentPanel restarts/);
+  });
+
+  it("is saved without the spaces around it, and can be cleared", async () => {
+    await openSection("Terminal");
+    await replace(label, "  quest-watch --all ");
+    await userEvent.tab();
+    expect(s().settings.sidePaneCommand).toBe("quest-watch --all");
+    await userEvent.clear(field());
+    await userEvent.tab();
+    expect(s().settings.sidePaneCommand).toBe("");
+  });
+
+  it("refuses pasted text with a line break, says why and keeps what was there", async () => {
+    await openSection("Terminal");
+    await replace(label, "quest-watch");
+    await userEvent.paste("one\ntwo");
+    expect(screen.getByRole("alert")).toHaveTextContent("The command has to be on one line, without line breaks.");
+    expect(field()).toBeInvalid();
+    expect(field()).toHaveValue("quest-watch");
+    await userEvent.tab();
+    expect(s().settings.sidePaneCommand).toBe("quest-watch");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("takes a pasted line with its line break at the end", async () => {
+    await openSection("Terminal");
+    await userEvent.click(field());
+    await userEvent.paste("quest-watch\n");
+    await userEvent.tab();
+    expect(s().settings.sidePaneCommand).toBe("quest-watch");
+  });
+});

@@ -50,21 +50,23 @@ const GROUPS: { title: string; rows: Row[]; note?: string }[] = [
 /** Each symbol in the sidebar and the tabs with its meaning. */
 export function SymbolsHelp({ onClose }: { onClose: () => void }) {
   return (
-    <Dialog title="What the symbols mean" onClose={onClose} width={440} footer={<Button onClick={onClose}>Close</Button>}>
-      {GROUPS.map(({ title, rows, note }) => (
-        <section key={title} className="symbols">
-          <h3>{title}</h3>
-          <ul className="row-list" role="list">
-            {rows.map(([symbol, name, meaning]) => (
-              <li key={name}>
-                <span className="symbol" aria-hidden="true">{symbol}</span>
-                <span><strong>{name}</strong>{meaning && `: ${meaning}`}</span>
-              </li>
-            ))}
-          </ul>
-          {note && <p>{note}</p>}
-        </section>
-      ))}
+    <Dialog title="What the symbols mean" onClose={onClose} width={800} footer={<Button onClick={onClose}>Close</Button>}>
+      <div className="symbol-groups">
+        {GROUPS.map(({ title, rows, note }) => (
+          <section key={title} className="symbols">
+            <h3>{title}</h3>
+            <ul className="row-list" role="list">
+              {rows.map(([symbol, name, meaning]) => (
+                <li key={name}>
+                  <span className="symbol" aria-hidden="true">{symbol}</span>
+                  <span><strong>{name}</strong>{meaning && `: ${meaning}`}</span>
+                </li>
+              ))}
+            </ul>
+            {note && <p>{note}</p>}
+          </section>
+        ))}
+      </div>
     </Dialog>
   );
 }

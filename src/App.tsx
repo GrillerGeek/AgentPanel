@@ -15,7 +15,7 @@ import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
 import { NotesPanel } from "./components/NotesPanel";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { TelemetryBanner } from "./components/TelemetryBanner";
-import { useStore, selectActiveWorktreeId } from "./state/store";
+import { useStore, selectActiveWorktreeId, SPLIT_MAX, SPLIT_MIN } from "./state/store";
 import { sortActiveSessions } from "./state/activity";
 import { tickAgents } from "./state/agentTicker";
 import { applyTheme, schemeBySlug } from "./themes/apply";
@@ -51,9 +51,6 @@ const PrDashboard = lazy(() =>
 const DiffPanel = lazy(() =>
   import("./components/DiffPanel").then((m) => ({ default: m.DiffPanel })),
 );
-
-const SPLIT_MIN = 0.15;
-const SPLIT_MAX = 0.85;
 
 /** Divider between the two panes of a split tab, to drag or to move with the arrow
  *  keys, Home and End. The terminals fit themselves to their new width. */
@@ -539,6 +536,7 @@ function App() {
                                   locationLabel={t.attachment ? `${t.attachment.machine} · session ${t.attachment.session} · ${t.cwd}`
                                     : t.remote ? `${t.remote.machine} · session ${t.remote.session ?? "default"} · ${t.cwd}` : undefined}
                                   initialCommand={pane.initialCommand}
+                                  startupCommand={pane.startupCommand}
                                   active={t.id === activeTabId}
                                   autoFocus={t.id === activeTabId && paneIndex === 0}
                                 />

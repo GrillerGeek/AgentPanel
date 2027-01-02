@@ -28,7 +28,8 @@ coverage; physical-machine, WAN, and sleep/wake acceptance remains pending.
    split button for a second pane. If the tabs do not all fit, use the
    mouse wheel or trackpad over them; a faded edge shows there are more. Agent quick-launch
    buttons run their configured command in the open terminal if it is a Local PTY one that is
-   not split and has not been used: nothing was typed, run or restored in it. Otherwise, or while
+   not split and has not been used: nothing was typed, run or restored in it. A pane on the right that
+   [runs a command by itself](#run-a-command-beside-each-worktree) doesn't count as a split. Otherwise, or while
    its shell is still starting or asks a question, they open a new terminal for the active
    worktree. They always open a new one if Settings has new local terminals run in Herdr core.
 4. For a separate task, expand the repository and choose **New worktree**. Enter a branch
@@ -134,8 +135,9 @@ added or removed worktrees or branches, choose **Refresh repositories** (the cir
 list). It reads every repository's worktrees again, then their statuses and pull requests. What is
 expanded, the order and the filters stay as they are, and so do open terminals, notes and review
 comments, also those of a worktree that is gone. A repository that can't be read keeps what was
-listed and says why. A worktree whose folder you deleted by hand stays listed until you run
-`git worktree prune` in the repository.
+listed and says why; with nothing listed, it shows only the reason, and **New worktree** comes back once
+it can be read. A worktree whose folder you deleted by hand stays listed until you run
+`git worktree prune` in the repository, then choose **Refresh repositories** again.
 
 Type in **Filter repositories** to find a repository or branch by name. If nothing matches, the list
 says so with what you typed. **Needs attention** shows
@@ -189,6 +191,33 @@ then use the arrow keys, **Home** and **End**.
 Messages in the corner go away by themselves after 6 seconds, but not while you point at one or are in
 one with the keyboard. Each has a button to dismiss it, which shows when you do either.
 
+### Run a command beside each worktree
+
+AgentPanel can open worktrees with a second pane on the right that runs a command of yours, such as
+`quest-watch` to follow an agent's progress. In **Settings**, under **Terminal**, enter `quest-watch` in
+**Command for a side pane**. It has to be one line.
+
+From then on, the first terminal you open in a local worktree, also a new one, is split. You start in
+the shell on the left. The right pane opens your usual shell in the worktree's folder and types the command
+there, so functions and aliases from files such as `~/.zshrc` work. When the command ends, or if it isn't
+found, the shell stays open for you to use. More terminals in the same worktree, remote worktrees and
+imported terminals get no such pane.
+
+The pane, its command and the width you gave it come back when you restart AgentPanel, and the command runs
+again in the new shell. If the pane runs in Herdr core and its program is still there, AgentPanel
+reconnects to it and doesn't type the command again.
+
+The command doesn't count as an agent: its pane shows no status, sends no alerts and doesn't name the tab.
+Closing it doesn't ask first either, until you type something in that pane. Then the
+[usual rules](#closing-terminals-and-the-app) apply, as they do after AgentPanel has reconnected to a
+Herdr program that kept running while AgentPanel was closed. From then on, a command that itself reports
+a status, as some agents do, can show that status and send alerts like an agent. If you start an agent there yourself,
+AgentPanel doesn't offer to start it again after a restart, because the command runs there then.
+
+A change to the setting, or clearing it, affects only terminals you open later. To get the pane in a
+terminal that is open and not split, run **Split and run quest-watch** from the command palette. The command
+only ever comes from your settings, never from a file in a repository.
+
 ### Command palette
 
 The palette lists what you can do under four headings: **Sessions** (those that need you come first),
@@ -228,6 +257,8 @@ see why and the value from before stays. If you close Settings anyway, a message
     `starship` or `fnm`, or choose **Import PATH from login shell** on macOS to fill it in.
   - **Use PATH from your login shell** does the same for each new terminal on macOS, where an app
     started from Finder doesn't get the PATH that Terminal.app has. A `PATH` you set yourself wins.
+  - **Command for a side pane** runs beside the first terminal of each local worktree; see
+    [Run a command beside each worktree](#run-a-command-beside-each-worktree).
   - **Remember terminal text between launches** keeps up to 256 KB for each terminal, as plain text in
     AgentPanel's data folder. It is never sent anywhere. Turning it off deletes what was saved. **Clear
     saved scrollback** asks first and deletes it once: terminals that are open save their text again when
@@ -369,8 +400,9 @@ working directory; prefer an absolute path or Browse. Shell expansions such as `
 not applied to custom paths.
 
 Quit and reopen AgentPanel to reconnect to the saved program. This is attachment to the same
-runtime-owned process; AgentPanel does not replay the agent launch command. A missing program
-or changed runtime identity produces an error instead of silently starting a replacement.
+runtime-owned process; AgentPanel does not replay the agent launch command or the command of a
+side pane. A missing program or changed runtime identity produces an error instead of silently
+starting a replacement.
 
 Herdr owns persistent terminal history. **Remember terminal text between launches**
 controls saved text for Local PTY panes, not Herdr's history. Turning it off or clearing
@@ -411,7 +443,8 @@ To bring back a terminal you closed, press **Ctrl+Shift+T** on Windows and Linux
 **⇧⌘T** on macOS, or run **Reopen closed terminal** from the command palette. It
 starts a fresh shell in the same worktree with the tab's name and color; it does not restart
 the agent or restore what was on screen. An agent's tab comes back with the worktree's name,
-unless you renamed the tab yourself. A split tab comes back as a single terminal. Press
+unless you renamed the tab yourself. A split tab comes back as a single terminal,
+also if its right pane ran a command by itself. Press
 again to go further back, up to the last 10 tabs. The list is forgotten when you quit, and
 does not include Herdr, imported or remote terminals, or tabs closed by removing a worktree.
 
@@ -422,7 +455,8 @@ previously detached. AgentPanel currently has no remote stop/kill button.
 
 To remove a repository, point at it in the sidebar and click the button at the end of its row.
 This does not change your folder, code or git history. It does close that repository's terminals
-in AgentPanel and delete its notes and review comments, including drafts. Local terminals are
+in AgentPanel, also in worktrees that are no longer listed, and delete its notes and review comments,
+including drafts. Local terminals are
 stopped; remote and imported programs keep running. A Herdr terminal that is not connected may
 also keep running, so reconnect it first if you want to stop it. When terminals will stop, notes
 or comments will be deleted, or a terminal is not connected, AgentPanel always asks and says how
@@ -449,14 +483,16 @@ no terminals:
   them elsewhere, or let git see them again, in a terminal first.
 - **Files that git ignores**, such as `.env` or `node_modules`: choose **Delete these files and
   remove** only if you don't need them, as they can't be restored. An ignored folder is listed once,
-  and everything in it is deleted. If there are more than 20, **Show all** lists the rest. After a
-  commit, AgentPanel asks about these files separately.
+  and everything in it is deleted. If there are more than 20, **Show all** makes the list longer and
+  goes to the first of the rest. After a commit, AgentPanel asks about these files separately.
 - **Open terminal** goes to the worktree's terminal, to sort it out yourself. **Cancel** keeps
   everything. While a commit runs, **Cancel** keeps the worktree, but the commit still finishes.
 
 AgentPanel looks again right before it deletes the folder, and never forces git. If other files have
 turned up by then, nothing is deleted and you see the new list; terminals that were stopped stay
-stopped. If git can't delete all of the folder, it can take the worktree off its list anyway. The
+stopped. While AgentPanel is still starting, the worktree's saved tabs stay away until the removal has
+ended, and come back only if the worktree is still there. If one of them may still run in Herdr, nothing
+is deleted until it is open. If git can't delete all of the folder, it can take the worktree off its list anyway. The
 dialog then says so, and you delete what is left yourself.
 
 Some worktrees can't be removed here at all, and the dialog says why before anything is stopped or
