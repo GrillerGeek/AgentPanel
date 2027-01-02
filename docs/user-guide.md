@@ -129,6 +129,14 @@ edge to widen it.
 AgentPanel remembers which repositories you expanded, and expands them again the next time you open
 it.
 
+The list does not follow changes made outside AgentPanel by itself. When an agent or a terminal has
+added or removed worktrees or branches, choose **Refresh repositories** (the circular arrow above the
+list). It reads every repository's worktrees again, then their statuses and pull requests. What is
+expanded, the order and the filters stay as they are, and so do open terminals, notes and review
+comments, also those of a worktree that is gone. A repository that can't be read keeps what was
+listed and says why. A worktree whose folder you deleted by hand stays listed until you run
+`git worktree prune` in the repository.
+
 Type in **Filter repositories** to find a repository or branch by name. If nothing matches, the list
 says so with what you typed. **Needs attention** shows
 only worktrees with an agent that needs you, as counted in the heading, or a pull request whose checks

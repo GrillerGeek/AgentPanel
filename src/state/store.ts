@@ -38,6 +38,47 @@ import { parseDraftKey, withoutDrafts } from "../lib/diffDrafts";
 import { nearestZoom, nextZoom } from "../lib/uiZoom";
 import { alsoDeletesText, localRemovalText, repoWorktreeIds, reviewCounts } from "../lib/repoRemoval";
 
+/** Reads the status of every listed worktree of a git repository. */
+async function readStatuses(localOnly = false) {
+  const started = ++statusSeq;
+  const { repositories, worktrees } = useStore.getState();
+  const gitRepoIds = new Set(repositories.filter((r) => r.isGit).map((r) => r.id));
+  const all: Worktree[] = [];
+  for (const [repoId, list] of Object.entries(worktrees)) {
+    if (gitRepoIds.has(repoId)) all.push(...list.filter((wt) => !localOnly || !wt.remote));
+  }
+  const results = await Promise.all(
+    all.map(async (wt): Promise<[string, WorktreeStatus | null, string | null]> => {
+      try {
+        return [wt.id, await invoke<WorktreeStatus>(wt.remote ? "remote_worktree_status" : "worktree_status",
+          wt.remote ? { repoId: wt.repoId, path: wt.path } : { path: wt.path }), null];
+      } catch (err) {
+        return [wt.id, null, wt.remote ? String(err) : null];
+      }
+    }),
+  );
+  useStore.setState((s) => {
+    const statuses = { ...s.statuses };
+    const worktreeErrors = { ...s.worktreeErrors };
+    for (const [id, status, error] of results) {
+      if ((!status && !error) || started < (statusAsOf.get(id) ?? 0)) continue;
+      statusAsOf.set(id, started);
+      if (status) { statuses[id] = status; delete worktreeErrors[id]; }
+      else if (error) { delete statuses[id]; worktreeErrors[id] = error; }
+    }
+    return { statuses, worktreeErrors };
+  });
+}
+
+/** A list that git has just given replaces what was listed, and any error about it. */
+function withWorktrees(
+  s: { worktrees: Record<string, Worktree[]>; repositoryErrors: Record<string, string> },
+  repoId: string,
+  list: Worktree[],
+) {
+  return { worktrees: { ...s.worktrees, [repoId]: list }, repositoryErrors: without(s.repositoryErrors, [repoId]) };
+}
+
 /** What it takes to reopen a closed tab. Kept in memory only, never saved. */
 export interface ClosedTab {
   worktreeId: string;
@@ -54,7 +95,15 @@ const CLOSED_TABS_LIMIT = 10;
 const LOADS_AT_ONCE = 4;
 
 let toastSeq = 0;
-let refreshingStatuses = false;
+let statusPass: Promise<void> | null = null;
+// Two passes can overlap. Each worktree keeps the answer of the one that started last.
+let statusSeq = 0;
+const statusAsOf = new Map<string, number>();
+// Which answer about a repository's worktrees is the newest, so that a load that was
+// slow to answer can't undo what happened since it started.
+let worktreeSeq = 0;
+const worktreesAsOf = new Map<string, number>();
+const supersedeWorktrees = (repoId: string) => worktreesAsOf.set(repoId, ++worktreeSeq);
 // Resolver for the in-flight confirmation Promise (kept off-store; not serializable).
 let confirmResolver: ((ok: boolean) => void) | null = null;
 
@@ -347,6 +396,12 @@ interface AppState {
   /** sort repositories A→Z by name and persist */
   sortRepositoriesByName: () => Promise<void>;
   loadWorktrees: (repoId: string) => Promise<void>;
+  /** reload every repository's worktrees, then their statuses and pull requests */
+  refreshRepositories: () => Promise<void>;
+  /** true while refreshRepositories runs */
+  refreshing: boolean;
+  /** how the last refreshRepositories ended, for screen readers; empty while one runs */
+  refreshResult: string;
   toggleExpand: (repoId: string) => Promise<void>;
   /** expand or collapse every repository at once */
   setAllExpanded: (expanded: boolean) => void;
@@ -572,6 +627,8 @@ export const useStore = create<AppState>((set, get) => ({
   statuses: {},
   repositoryErrors: {},
   worktreeErrors: {},
+  refreshing: false,
+  refreshResult: "",
   prs: {},
   terminals: [],
   activeTabId: null,
@@ -727,6 +784,7 @@ export const useStore = create<AppState>((set, get) => ({
       get().pushToast(`Couldn't remove repository: ${err}`);
       return;
     }
+    supersedeWorktrees(id);
     set((s) => {
       const wtIds = repoWorktreeIds(s, id);
       const worktrees = { ...s.worktrees };
@@ -764,16 +822,48 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   loadWorktrees: async (repoId) => {
+    const started = ++worktreeSeq;
+    const outdated = () => started < (worktreesAsOf.get(repoId) ?? 0);
     try {
       const list = await invoke<Worktree[]>("list_worktrees", { repoId });
-      set((s) => {
-        const repositoryErrors = { ...s.repositoryErrors }; delete repositoryErrors[repoId];
-        return { worktrees: { ...s.worktrees, [repoId]: list }, repositoryErrors };
-      });
+      if (outdated()) return;
+      worktreesAsOf.set(repoId, started);
+      set((s) => withWorktrees(s, repoId, list));
     } catch (err) {
       console.error(`list_worktrees failed for ${repoId}`, err);
-      set((s) => ({ worktrees: s.repositories.find((r) => r.id === repoId)?.remote ? s.worktrees : { ...s.worktrees, [repoId]: [] },
+      if (outdated()) return;
+      // A failure outranks older answers only when there is a list to protect (a
+      // repository that loaded has at least its own folder). Otherwise a slow
+      // first load must still arrive, or startup drops the saved tabs.
+      if (get().worktrees[repoId]?.length) worktreesAsOf.set(repoId, started);
+      // What is listed already stays, possibly stale. A local repository that
+      // never loaded shows as empty rather than loading for ever.
+      set((s) => ({ worktrees: s.worktrees[repoId] || s.repositories.find((r) => r.id === repoId)?.remote ? s.worktrees : { ...s.worktrees, [repoId]: [] },
         repositoryErrors: { ...s.repositoryErrors, [repoId]: String(err) } }));
+    }
+  },
+
+  refreshRepositories: async () => {
+    if (get().refreshing) return;
+    set({ refreshing: true, refreshResult: "" });
+    try {
+      const { repositories } = get();
+      const load = (remote: boolean) =>
+        Promise.all(repositories.filter((r) => !!r.remote === remote).map((r) => get().loadWorktrees(r.id)));
+      // As at startup, an unavailable host must not hold back anything local.
+      const remoteLoads = load(true);
+      await load(false);
+      const prs = get().refreshPrs();
+      // Local rows get their statuses now. Not through a running pass, which
+      // may itself be waiting for a remote host.
+      if (repositories.some((r) => r.remote)) await readStatuses(true);
+      await remoteLoads;
+      // A pass that is running may have started before the new rows were listed.
+      while (statusPass) await statusPass;
+      await Promise.all([get().refreshStatuses(), prs]);
+    } finally {
+      const unread = get().repositories.some((r) => get().repositoryErrors[r.id]);
+      set({ refreshing: false, refreshResult: unread ? "Some repositories couldn't be read" : "Repositories refreshed" });
     }
   },
 
@@ -793,34 +883,10 @@ export const useStore = create<AppState>((set, get) => ({
     }),
 
   refreshStatuses: async () => {
-    if (refreshingStatuses) return;
-    refreshingStatuses = true;
-    try {
-    const gitRepoIds = new Set(get().repositories.filter((r) => r.isGit).map((r) => r.id));
-    const all: Worktree[] = [];
-    for (const [repoId, list] of Object.entries(get().worktrees)) {
-      if (gitRepoIds.has(repoId)) all.push(...list);
-    }
-    const results = await Promise.all(
-      all.map(async (wt): Promise<[string, WorktreeStatus | null, string | null]> => {
-        try {
-          return [wt.id, await invoke<WorktreeStatus>(wt.remote ? "remote_worktree_status" : "worktree_status",
-            wt.remote ? { repoId: wt.repoId, path: wt.path } : { path: wt.path }), null];
-        } catch (err) {
-          return [wt.id, null, wt.remote ? String(err) : null];
-        }
-      }),
-    );
-    set((s) => {
-      const statuses = { ...s.statuses };
-      const worktreeErrors = { ...s.worktreeErrors };
-      for (const [id, status, error] of results) {
-        if (status) { statuses[id] = status; delete worktreeErrors[id]; }
-        else if (error) { delete statuses[id]; worktreeErrors[id] = error; }
-      }
-      return { statuses, worktreeErrors };
-    });
-    } finally { refreshingStatuses = false; }
+    // Polling never piles up: while a pass runs, another is not started.
+    if (statusPass) return;
+    statusPass = readStatuses().finally(() => { statusPass = null; });
+    await statusPass;
   },
 
   refreshPrs: async () => {
@@ -920,8 +986,9 @@ export const useStore = create<AppState>((set, get) => ({
     const list = await (remote
       ? invoke<Worktree[]>("remote_create_worktree", { repoId, branch, base })
       : invoke<Worktree[]>("create_worktree", { repoId, branch, base, useExisting }));
+    supersedeWorktrees(repoId);
     set((s) => ({
-      worktrees: { ...s.worktrees, [repoId]: list },
+      ...withWorktrees(s, repoId, list),
       expanded: { ...s.expanded, [repoId]: true },
       repositories: base && !remote && !useExisting
         ? s.repositories.map((r) => (r.id === repoId ? { ...r, defaultBranch: base } : r))
@@ -980,6 +1047,10 @@ export const useStore = create<AppState>((set, get) => ({
       const list = await (remote
         ? invoke<Worktree[]>("remote_delete_worktree", { repoId, worktreePath })
         : invoke<Worktree[]>("delete_worktree", { repoId, worktreePath, acceptIgnored }));
+      // Before waiting for anything: a load that started earlier still has the row.
+      supersedeWorktrees(repoId);
+      set((s) => withWorktrees(s, repoId, list));
+      // A list loaded while this waits is newer than `list` and stays.
       if (remote) await get().closeWorktreeTerminals(wt.id);
       set((s) => {
         const stillThere = new Set(list.map((w) => w.id));
@@ -991,7 +1062,7 @@ export const useStore = create<AppState>((set, get) => ({
         const diffDrafts = withoutDrafts(s.diffDrafts, (d) => removedIds.includes(d.worktreeId));
         const viewedFiles = without(s.viewedFiles, removedIds);
         const publish = without(s.publish, removedIds);
-        return { worktrees: { ...s.worktrees, [repoId]: list }, notes, diffComments, diffDrafts, viewedFiles, publish, removal: null };
+        return { notes, diffComments, diffDrafts, viewedFiles, publish, removal: null };
       });
     } catch (err) {
       const error = String(err);

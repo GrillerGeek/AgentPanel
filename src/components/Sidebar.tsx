@@ -447,6 +447,9 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
     && Object.values(s.worktrees).flat().find((w) => w.id === s.checkingRemoval)?.name);
   const setAllExpanded = useStore((s) => s.setAllExpanded);
   const toggleExpand = useStore((s) => s.toggleExpand);
+  const refreshRepositories = useStore((s) => s.refreshRepositories);
+  const refreshing = useStore((s) => s.refreshing);
+  const refreshResult = useStore((s) => s.refreshResult);
   const sortRepositoriesByName = useStore((s) => s.sortRepositoriesByName);
   const repoDrag = useRepoDrag();
   const expanded = useStore((s) => s.expanded);
@@ -503,9 +506,24 @@ export function Sidebar({ onBrowseMachines, onShowSymbols }: { onBrowseMachines?
   return (
     <aside className="sidebar" data-region="sidebar" aria-label="Sidebar">
       <ActiveSessions />
+      {/* Always here: a status that appears with its text already in it is not read out. */}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">{refreshResult}</div>
       <div className="sidebar-header">
         <span>Repositories</span>
         <span className="header-actions">
+          {repositories.length > 0 && (
+            // Not `disabled`, which would drop the keyboard focus; the store ignores a second press.
+            <button
+              className="icon-btn"
+              aria-label="Refresh repositories"
+              title="Refresh repositories"
+              aria-disabled={refreshing}
+              aria-busy={refreshing}
+              onClick={() => { if (!refreshing) void refreshRepositories(); }}
+            >
+              <Icon name="refresh" />
+            </button>
+          )}
           {repositories.length > 1 && (
             <button
               className="icon-btn"
